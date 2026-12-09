@@ -1,0 +1,18 @@
+{
+  // Type-checks source and tests. The build uses tsconfig.build.json, which
+  // leaves tests out of dist. Runs on Node (Lambda, CI), so it loads Node types.
+  // content-core resolves to its source here, so a type check needs no build
+  // first. The build sets rootDir and resolves the built package instead (see
+  // tsconfig.build.json).
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "../..",
+    "types": ["node"],
+    "paths": {
+      "@bates-solutions/content-core": ["../content-core/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

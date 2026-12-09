@@ -1,0 +1,48 @@
+{
+  "name": "@bates-solutions/content-dynamodb",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DynamoDB storage for the Bates Solutions content libraries: articles and pages in the host's own table, one site per key prefix",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "lint": "eslint src",
+    "lint:fix": "eslint src --fix",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
+  },
+  "author": "Bates Solutions",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Bates-Solutions/content.git",
+    "directory": "packages/content-dynamodb"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@bates-solutions/content-core": "^0.1.0"
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-dynamodb": "^3.0.0",
+    "@aws-sdk/lib-dynamodb": "^3.0.0"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1187.0",
+    "@aws-sdk/lib-dynamodb": "^3.1187.0",
+    "vitest": "^5.1.2"
+  }
+}
