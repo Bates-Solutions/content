@@ -14,4 +14,5 @@ export {
   type SubmitResult,
   keyFile,
   submitUrls,
+  urlsToSend,
 } from './submit.js';

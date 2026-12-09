@@ -121,6 +121,18 @@ describe('content-indexnow CLI', () => {
     expect(t.lines.filter((l) => l.startsWith('IndexNow no-op'))).toHaveLength(2);
   });
 
+  it('lists only the URLs a real run would send with --noop', async () => {
+    const t = io({
+      'urls.txt':
+        'https://www.example.com/a\nhttps://other.example.net/b\nhttps://www.example.com/a',
+    });
+    await main(t.value(['--host', 'www.example.com', '--urls', 'urls.txt', '--noop']));
+    expect(t.lines).toStrictEqual([
+      'IndexNow no-op: would submit 1 URL(s) for www.example.com (2 skipped: off host or repeated)',
+      '  https://www.example.com/a',
+    ]);
+  });
+
   it('exits 0 on a failed submission unless --strict', async () => {
     const t = io({ 'urls.txt': 'https://www.example.com/a' });
     const args = ['--host', 'www.example.com', '--urls', 'urls.txt', '--key', 'bad'];

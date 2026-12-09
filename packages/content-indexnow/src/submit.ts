@@ -70,15 +70,12 @@ export async function submitUrls(
       return { submitted: 0, failed: all.length, skipped: 0, batches: [] };
     }
 
-    const host = config.host.toLowerCase();
-    const unique = new Set<string>();
-    for (const url of all) {
-      if (onHost(url, host)) unique.add(url);
+    const list = urlsToSend(config.host, all);
+    const skipped = all.length - list.length;
+    if (skipped > 0) {
+      log(`IndexNow skipped ${String(skipped)} URL(s) off ${config.host} or repeated`);
     }
-    const skipped = all.length - unique.size;
-    if (skipped > 0) log(`IndexNow skipped ${String(skipped)} URL(s) off ${host} or repeated`);
 
-    const list = [...unique];
     const batches: BatchResult[] = [];
     for (let i = 0; i < list.length; i += MAX_URLS_PER_REQUEST) {
       batches.push(await sendBatch(config, list.slice(i, i + MAX_URLS_PER_REQUEST), log));
@@ -94,6 +91,19 @@ export async function submitUrls(
 /** The key file a site serves so engines can verify submissions. */
 export function keyFile(key: string): { path: string; body: string } {
   return { path: `/${key}.txt`, body: key };
+}
+
+/**
+ * The URLs {@link submitUrls} would send for `host`: http(s) URLs on that host,
+ * first occurrence of each, in order. A dry run uses it so its list matches.
+ */
+export function urlsToSend(host: string, urls: Iterable<string>): string[] {
+  const lower = host.toLowerCase();
+  const unique = new Set<string>();
+  for (const url of urls) {
+    if (onHost(url, lower)) unique.add(url);
+  }
+  return [...unique];
 }
 
 function onHost(url: string, host: string): boolean {

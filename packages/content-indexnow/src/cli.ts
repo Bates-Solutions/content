@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { type SitemapEntry, diffSitemaps, parseSitemap } from './sitemap.js';
-import { type IndexNowConfig, submitUrls } from './submit.js';
+import { type IndexNowConfig, submitUrls, urlsToSend } from './submit.js';
 
 const USAGE = `Usage: content-indexnow --host <host> (--sitemap <new> [--previous <deployed>] | --urls <file|->)
 
@@ -22,7 +22,10 @@ Options:
   --strict                 Exit 1 when a submission fails (default: exit 0,
                            so a search engine outage never fails a deploy)
   --endpoint <url>         Override the IndexNow endpoint
-  -h, --help               Show this help`;
+  -h, --help               Show this help
+
+Exit codes: 0 done (even if a submission failed), 1 a submission failed with
+--strict, 2 a usage error.`;
 
 export interface Io {
   argv: string[];
@@ -116,8 +119,14 @@ export async function main(io: Io): Promise<number> {
     return 0;
   }
   if (noop) {
-    io.out(`IndexNow no-op: would submit ${String(urls.length)} URL(s) for ${values.host}`);
-    for (const url of urls) io.out(`  ${url}`);
+    // The same filter submitUrls applies, so the count matches a real run.
+    const toSend = urlsToSend(values.host, urls);
+    const skipped = urls.length - toSend.length;
+    io.out(
+      `IndexNow no-op: would submit ${String(toSend.length)} URL(s) for ${values.host}` +
+        (skipped > 0 ? ` (${String(skipped)} skipped: off host or repeated)` : '')
+    );
+    for (const url of toSend) io.out(`  ${url}`);
     return 0;
   }
 
