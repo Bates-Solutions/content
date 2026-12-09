@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    // No ambient @types/* (the root installs @types/node for tooling): core must
+    // type-check against the language alone, so a Buffer or process reference
+    // fails here rather than in a browser or an edge runtime.
+    "types": []
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist", "src/**/__tests__/**"]
+}
