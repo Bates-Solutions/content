@@ -1,0 +1,146 @@
+import { toUtcTimestamp } from '@bates-solutions/content-core';
+import type { ContentStatus } from '@bates-solutions/content-core';
+
+/**
+ * Attribute and index names in the host's table. The library needs a string
+ * partition and sort key, and one global secondary index with a string
+ * partition and sort key that projects ALL attributes. Hosts with other names
+ * (say `PK` and `SK`) pass them here.
+ */
+export interface KeyNames {
+  pk: string;
+  sk: string;
+  gsi1pk: string;
+  gsi1sk: string;
+  /** The index name. */
+  gsi1: string;
+}
+
+export const DEFAULT_KEY_NAMES: KeyNames = {
+  pk: 'pk',
+  sk: 'sk',
+  gsi1pk: 'gsi1pk',
+  gsi1sk: 'gsi1sk',
+  gsi1: 'gsi1',
+};
+
+/** The content items this package stores. */
+export type ItemKind = 'article' | 'page';
+
+/** Letters, digits and `_ . : -`: no `#`, so one prefix can never read into another. */
+const PREFIX = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+export function assertPrefix(prefix: string): void {
+  if (!PREFIX.test(prefix)) {
+    throw new RangeError(
+      'prefix must be 1 to 64 letters, digits or _ . : - (no #), so sites cannot overlap'
+    );
+  }
+}
+
+/**
+ * Key parts are URI-encoded, so an id or slug holding `#` cannot forge another
+ * item's key. Ids and slugs that need no encoding (most) read as they are.
+ */
+function part(value: string): string {
+  return encodeURIComponent(value);
+}
+
+export interface Key {
+  pk: string;
+  sk: string;
+}
+
+/** The item itself: `<prefix>#<kind>#<id>`, sort key `item`. */
+export function itemKey(prefix: string, kind: ItemKind, id: string): Key {
+  return { pk: `${prefix}#${kind}#${part(id)}`, sk: 'item' };
+}
+
+/**
+ * The claim that makes a slug unique: one item per key, written in the same
+ * transaction as the item. Articles share one slug space; a page's slug is
+ * unique among its siblings, so the parent is part of the key.
+ */
+export function slugKey(prefix: string, kind: ItemKind, slug: string, parentId?: string): Key {
+  const scope = kind === 'page' ? `${part(parentId ?? '')}#` : '';
+  return { pk: `${prefix}#slug#${kind}#${scope}${part(slug)}`, sk: 'slug' };
+}
+
+/** The index partition listing one kind of item in one status. */
+export function statusPartition(prefix: string, kind: ItemKind, status: ContentStatus): string {
+  return `${prefix}#${kind}#status#${status}`;
+}
+
+/**
+ * The index sort key: the time that orders the status's list, then the id.
+ * Published and archived items sort by `publishedAt` (archived drafts by
+ * `updatedAt`), scheduled ones by `scheduledFor`, the rest by `updatedAt`.
+ * Timestamps are UTC ISO strings of one shape, so they sort as text.
+ */
+export function statusSortKey(item: SortFields): string {
+  const time = timeFor(item);
+  // Schemas accept any offset; the key needs UTC so `+02:00` times sort right.
+  return `${toUtcTimestamp(time) ?? time}#${part(item.id)}`;
+}
+
+/** The fields `statusSortKey` reads. */
+export interface SortFields {
+  id: string;
+  status: ContentStatus;
+  updatedAt: string;
+  publishedAt?: string | undefined;
+  scheduledFor?: string | undefined;
+}
+
+function timeFor(item: SortFields): string {
+  switch (item.status) {
+    case 'published':
+    case 'archived':
+      return item.publishedAt ?? item.updatedAt;
+    case 'scheduled':
+      return item.scheduledFor ?? item.updatedAt;
+    case 'draft':
+    case 'in_review':
+      return item.updatedAt;
+  }
+}
+
+/**
+ * Pagination cursors are the query's LastEvaluatedKey, base64url-encoded. They
+ * are opaque to callers, but they come back from clients, so `decodeCursor`
+ * accepts only non-empty string values whose index partition is the one being
+ * queried and whose item key is one of the list's items (`itemKeyPrefix` is
+ * `<prefix>#<kind>#`): a cursor can't move a query into another site or status.
+ */
+export function encodeCursor(key: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(key), 'utf8').toString('base64url');
+}
+
+export function decodeCursor(
+  cursor: string,
+  names: KeyNames,
+  partition: string,
+  itemKeyPrefix: string
+): Record<string, string> | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value);
+  const allowed = new Set([names.pk, names.sk, names.gsi1pk, names.gsi1sk]);
+  if (entries.length !== allowed.size) return undefined;
+  const key: Record<string, string> = {};
+  for (const [name, v] of entries) {
+    if (!allowed.has(name) || typeof v !== 'string' || v === '') return undefined;
+    key[name] = v;
+  }
+  // The item key too must be one of this list's items, or DynamoDB rejects it with a 500.
+  const ours =
+    key[names.gsi1pk] === partition &&
+    key[names.sk] === 'item' &&
+    key[names.pk]?.startsWith(itemKeyPrefix) === true;
+  return ours ? key : undefined;
+}

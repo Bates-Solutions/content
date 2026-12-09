@@ -18,6 +18,7 @@ on:
         type: choice
         options:
           - content-core
+          - content-dynamodb
           - content-indexnow
 
 permissions: {}
