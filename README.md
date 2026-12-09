@@ -1,0 +1,44 @@
+# Bates Solutions content libraries
+
+WordPress-style content features for TypeScript apps on AWS and DynamoDB: articles, standalone
+pages, categories, tags and authors, an editorial workflow (draft, in review, scheduled,
+published), slug-change redirects, RSS, sitemaps and JSON-LD, and a TipTap editor with a portable
+block format.
+
+The libraries add these features to an existing app. They don't replace it: the host app keeps its
+own framework, admin screens, public templates, auth and infrastructure, and calls into the
+libraries for the content model, storage and feeds.
+
+**Status:** early development, private. Nothing is published yet.
+
+## Design
+
+- **One instance is one site.** The host passes a DynamoDB table name and a key prefix. A
+  multi-tenant app gives each tenant's site its own prefix; the libraries have no multi-site
+  concept of their own.
+- **Framework-free core.** The model, workflow and generators are plain TypeScript with no
+  framework or Node dependency, so they run in Lambda, edge runtimes and browsers. Angular and
+  React apps add thin bindings of their own.
+- **AWS-only storage.** DynamoDB is the one storage backend, with the AWS SDK as a peer dependency.
+
+## Packages
+
+| Package                                                  | Contents                                                         | State   |
+| -------------------------------------------------------- | ---------------------------------------------------------------- | ------- |
+| [`@bates-solutions/content-core`](packages/content-core) | Types and schemas, workflow, slugs and redirects                 | Started |
+| `@bates-solutions/content-seo`                           | RSS, sitemap and JSON-LD generators                              | Planned |
+| `@bates-solutions/content-dynamodb`                      | DynamoDB repository, keyed by table name and prefix              | Planned |
+| `@bates-solutions/content-lambda`                        | Handler factories: admin write API, scheduled publish, redirects | Planned |
+| `@bates-solutions/content-tiptap`                        | TipTap extensions and schema, blocks-to-HTML renderer            | Planned |
+
+## Development
+
+Node 22 or later. npm workspaces, no Nx.
+
+```bash
+npm install
+npm run check          # format, lint, typecheck, build, test
+npm test -w packages/content-core
+```
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
