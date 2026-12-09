@@ -1,0 +1,30 @@
+{
+  // Shared compiler options for every package. Each packages/<name>/tsconfig.json
+  // extends this and sets its own outDir, rootDir, include and exclude (those paths
+  // resolve against the file that declares them, so they cannot live here). The
+  // base has no DOM lib: the core packages run in Lambda, edge runtimes and
+  // browsers alike, so a package that needs the DOM (the TipTap bindings) adds it.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "strict": true,
+    "noImplicitOverride": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  }
+}

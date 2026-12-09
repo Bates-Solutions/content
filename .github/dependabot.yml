@@ -1,0 +1,33 @@
+# The root package-lock.json covers every workspace, so one npm entry at / is enough.
+version: 2
+updates:
+  - package-ecosystem: 'npm'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+      day: 'monday'
+    open-pull-requests-limit: 10
+    ignore:
+      # typescript-eslint pins an upper bound on typescript, so a TS minor or
+      # major breaks `npm ci` until it catches up. Bump TS by hand alongside
+      # typescript-eslint; patches still come through.
+      - dependency-name: 'typescript'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    groups:
+      dev-dependencies:
+        patterns:
+          - '*'
+    labels:
+      - 'dependencies'
+    commit-message:
+      prefix: 'chore(deps):'
+
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    labels:
+      - 'dependencies'
+      - 'github-actions'
+    commit-message:
+      prefix: 'chore(ci):'
