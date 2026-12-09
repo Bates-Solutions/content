@@ -8,7 +8,9 @@ export {
 } from './sitemap.js';
 export {
   type BatchResult,
+  DEFAULT_DEADLINE_MS,
   DEFAULT_ENDPOINT,
+  DEFAULT_TIMEOUT_MS,
   type IndexNowConfig,
   MAX_URLS_PER_REQUEST,
   type SubmitResult,

@@ -2,9 +2,17 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { type SitemapEntry, diffSitemaps, parseSitemap } from './sitemap.js';
-import { type IndexNowConfig, submitUrls, urlsToSend } from './submit.js';
+import {
+  DEFAULT_DEADLINE_MS,
+  DEFAULT_TIMEOUT_MS,
+  type IndexNowConfig,
+  submitUrls,
+  urlsToSend,
+} from './submit.js';
+import { within } from './timeout.js';
 
-const USAGE = `Usage: content-indexnow --host <host> (--sitemap <new> [--previous <deployed>] | --urls <file|->)
+const USAGE =
+  () => `Usage: content-indexnow --host <host> (--sitemap <new> [--previous <deployed>] | --urls <file|->)
 
 Submits changed URLs to IndexNow. With --sitemap, diffs the new sitemap against
 the previously deployed one (a path or URL; missing means first deploy) and
@@ -21,6 +29,10 @@ Options:
                            also INDEXNOW_NOOP=1)
   --strict                 Exit 1 when a submission fails (default: exit 0,
                            so a search engine outage never fails a deploy)
+  --timeout <ms>           Longest wait for one request, sitemap downloads
+                           included (default ${String(DEFAULT_TIMEOUT_MS)})
+  --deadline <ms>          Longest the whole submission may take, retries
+                           included (default ${String(DEFAULT_DEADLINE_MS)})
   --endpoint <url>         Override the IndexNow endpoint
   -h, --help               Show this help
 
@@ -73,15 +85,17 @@ export async function main(io: Io): Promise<number> {
         noop: { type: 'boolean' },
         strict: { type: 'boolean' },
         endpoint: { type: 'string' },
+        timeout: { type: 'string' },
+        deadline: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     }));
   } catch (error) {
-    io.out(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
+    io.out(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE()}`);
     return 2;
   }
   if (values.help) {
-    io.out(USAGE);
+    io.out(USAGE());
     return 0;
   }
 
@@ -91,11 +105,17 @@ export async function main(io: Io): Promise<number> {
     key === undefined ||
     (values.sitemap ?? values.urls) === undefined
   ) {
-    io.out(`--host, a key and one of --sitemap or --urls are required\n\n${USAGE}`);
+    io.out(`--host, a key and one of --sitemap or --urls are required\n\n${USAGE()}`);
     return 2;
   }
   if (values.sitemap !== undefined && values.urls !== undefined) {
-    io.out(`Use --sitemap or --urls, not both\n\n${USAGE}`);
+    io.out(`Use --sitemap or --urls, not both\n\n${USAGE()}`);
+    return 2;
+  }
+  const timeoutMs = milliseconds(values.timeout, DEFAULT_TIMEOUT_MS);
+  const deadlineMs = milliseconds(values.deadline, DEFAULT_DEADLINE_MS);
+  if (timeoutMs === undefined || deadlineMs === undefined) {
+    io.out(`--timeout and --deadline take a whole number of milliseconds above 0\n\n${USAGE()}`);
     return 2;
   }
 
@@ -103,7 +123,7 @@ export async function main(io: Io): Promise<number> {
   try {
     urls =
       values.urls === undefined
-        ? await sitemapChanges(io, values.sitemap ?? '', values.previous)
+        ? await sitemapChanges(io, values.sitemap ?? '', values.previous, timeoutMs)
         : (values.urls === '-' ? await readStdin() : await io.readFile(values.urls))
             .split(/\r?\n/)
             .map((line) => line.trim())
@@ -135,6 +155,8 @@ export async function main(io: Io): Promise<number> {
     host: values.host,
     keyLocation: values['key-location'],
     endpoint: values.endpoint,
+    timeoutMs,
+    deadlineMs,
     fetch: io.fetch,
     log: io.out,
   };
@@ -145,12 +167,23 @@ export async function main(io: Io): Promise<number> {
   return values.strict && result.failed > 0 ? 1 : 0;
 }
 
-async function sitemapChanges(io: Io, next: string, previous?: string): Promise<string[]> {
-  const after = await loadSitemap(io, next);
+/** A positive whole number of ms, `fallback` when absent, undefined when invalid. */
+function milliseconds(value: string | undefined, fallback: number): number | undefined {
+  if (value === undefined) return fallback;
+  return /^[1-9][0-9]{0,8}$/.test(value) ? Number(value) : undefined;
+}
+
+async function sitemapChanges(
+  io: Io,
+  next: string,
+  previous: string | undefined,
+  timeoutMs: number
+): Promise<string[]> {
+  const after = await loadSitemap(io, next, timeoutMs);
   let before: SitemapEntry[] = [];
   if (previous !== undefined) {
     try {
-      before = await loadSitemap(io, previous);
+      before = await loadSitemap(io, previous, timeoutMs);
     } catch (error) {
       io.out(
         `IndexNow: no previous sitemap (${error instanceof Error ? error.message : String(error)}); treating every URL as new`
@@ -169,23 +202,28 @@ async function sitemapChanges(io: Io, next: string, previous?: string): Promise<
  * children are fetched; a local index's children are read from beside it by
  * file name, since the new build isn't deployed yet.
  */
-async function loadSitemap(io: Io, source: string): Promise<SitemapEntry[]> {
-  const parsed = parseSitemap(await load(io, source));
+async function loadSitemap(io: Io, source: string, timeoutMs: number): Promise<SitemapEntry[]> {
+  const parsed = parseSitemap(await load(io, source, timeoutMs));
   const entries = [...parsed.urls];
   for (const child of parsed.sitemaps) {
     const childSource = isUrl(source)
       ? child
       : path.join(path.dirname(source), path.basename(new URL(child).pathname));
-    entries.push(...parseSitemap(await load(io, childSource)).urls);
+    entries.push(...parseSitemap(await load(io, childSource, timeoutMs)).urls);
   }
   return entries;
 }
 
-async function load(io: Io, source: string): Promise<string> {
+/** Reads a file, or downloads a URL within `timeoutMs` (body included). */
+async function load(io: Io, source: string, timeoutMs: number): Promise<string> {
   if (!isUrl(source)) return io.readFile(source);
-  const response = await io.fetch(source);
-  if (!response.ok) throw new Error(`${source} returned HTTP ${String(response.status)}`);
-  return response.text();
+  return within(timeoutMs, async (signal) => {
+    const response = await io.fetch(source, { signal });
+    if (!response.ok) throw new Error(`HTTP ${String(response.status)}`);
+    return response.text();
+  }).catch((error: unknown) => {
+    throw new Error(`${source}: ${error instanceof Error ? error.message : String(error)}`);
+  });
 }
 
 function isUrl(source: string): boolean {
