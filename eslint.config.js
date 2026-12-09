@@ -51,7 +51,6 @@ export default defineConfig(
       '**/*.config.js',
       '**/*.config.ts',
       'vitest.shared.ts',
-      '**/__tests__/**',
     ],
   },
   eslint.configs.recommended,

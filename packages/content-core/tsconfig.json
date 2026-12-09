@@ -1,13 +1,17 @@
 {
+  // Type-checks source and tests (`npm run typecheck`, the editor, ESLint's
+  // project service). The build uses tsconfig.build.json, which leaves tests out
+  // of dist.
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "outDir": "./dist",
     "rootDir": "./src",
     // No ambient @types/* (the root installs @types/node for tooling): core must
     // type-check against the language alone, so a Buffer or process reference
-    // fails here rather than in a browser or an edge runtime.
+    // fails here rather than in a browser or an edge runtime. Tests import
+    // their globals from vitest explicitly.
     "types": []
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "src/**/__tests__/**"]
+  "exclude": ["node_modules", "dist"]
 }

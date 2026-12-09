@@ -11,6 +11,14 @@ describe('slugify', () => {
     ['Q3 2026: rates, gold & silver!', 'q3-2026-rates-gold-silver'],
     ['already-a-slug', 'already-a-slug'],
     ['multiple---hyphens___and   spaces', 'multiple-hyphens-and-spaces'],
+    ['Straße', 'strasse'],
+    ['Øresund', 'oresund'],
+    ["Æsop's Fables", 'aesops-fables'],
+    ['Đorđe', 'dorde'],
+    ['Łódź', 'lodz'],
+    ['Þorn', 'thorn'],
+    ['Œuvre', 'oeuvre'],
+    ['İstanbul', 'istanbul'],
   ])('%s -> %s', (input, expected) => {
     expect(slugify(input)).toBe(expected);
   });
@@ -25,6 +33,16 @@ describe('slugify', () => {
     expect(slug.length).toBeLessThanOrEqual(MAX_SLUG_LENGTH);
     expect(slug.endsWith('pickle')).toBe(true);
     expect(isValidSlug(slug)).toBe(true);
+  });
+
+  it('keeps the full limit when the cut already falls between words', () => {
+    const slug = slugify('x'.repeat(195) + ' yyyy zzz');
+    expect(slug).toBe('x'.repeat(195) + '-yyyy');
+    expect(slug).toHaveLength(MAX_SLUG_LENGTH);
+  });
+
+  it('cuts mid-word rather than keep less than half the limit', () => {
+    expect(slugify('a ' + 'b'.repeat(300))).toBe('a-' + 'b'.repeat(MAX_SLUG_LENGTH - 2));
   });
 
   it('cuts a single long word at the limit', () => {

@@ -3,30 +3,60 @@ export const MAX_SLUG_LENGTH = 200;
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+/** Combining diacritical marks, left behind by NFKD decomposition. */
+const COMBINING_MARKS = /[̀-ͯ]/g;
+
+/**
+ * Latin letters NFKD can't split into a base letter and an accent, spelled the
+ * way WordPress's `remove_accents` spells them.
+ */
+const FOLD: Record<string, string> = {
+  ß: 'ss',
+  æ: 'ae',
+  ø: 'o',
+  œ: 'oe',
+  đ: 'd',
+  ð: 'd',
+  ł: 'l',
+  þ: 'th',
+  ı: 'i',
+};
+const FOLD_PATTERN = new RegExp(`[${Object.keys(FOLD).join('')}]`, 'g');
+
+/** Below this, a cut at the last hyphen would lose too much of the title. */
+const MIN_CUT = MAX_SLUG_LENGTH / 2;
+
 /**
  * Turns a title into a URL slug: lower case ASCII letters and digits joined by
- * single hyphens. Accents are folded (`Café` becomes `cafe`), apostrophes are
- * dropped so `Dad's` reads `dads`, and every other run of punctuation or
- * whitespace becomes one hyphen. The result is cut to {@link MAX_SLUG_LENGTH}
- * at a hyphen where possible, so a long title doesn't end mid-word.
+ * single hyphens. Accents are folded (`Café` becomes `cafe`, `Straße` becomes
+ * `strasse`), apostrophes are dropped so `Dad's` reads `dads`, and every other
+ * run of punctuation or whitespace becomes one hyphen. The result is cut to
+ * {@link MAX_SLUG_LENGTH} at a hyphen where that keeps at least half of it, so
+ * a long title doesn't end mid-word.
  *
  * Returns an empty string when nothing usable is left (a title of only emoji
  * or non-Latin script); the caller decides the fallback.
  */
 export function slugify(input: string): string {
+  // Lower case first: `İ` lowers to `i` plus a combining dot, which the mark
+  // strip then removes.
   const slug = input
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
+    .normalize('NFKD')
+    .replace(COMBINING_MARKS, '')
+    .replace(FOLD_PATTERN, (ch) => FOLD[ch] ?? '')
     .replace(/['’]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
   if (slug.length <= MAX_SLUG_LENGTH) return slug;
+  // The slug has no doubled hyphens, so a hyphen right after the limit means
+  // the cut already falls between words.
+  if (slug[MAX_SLUG_LENGTH] === '-') return slug.slice(0, MAX_SLUG_LENGTH);
 
   const cut = slug.slice(0, MAX_SLUG_LENGTH);
   const lastHyphen = cut.lastIndexOf('-');
-  return (lastHyphen > 0 ? cut.slice(0, lastHyphen) : cut).replace(/-+$/, '');
+  return lastHyphen >= MIN_CUT ? cut.slice(0, lastHyphen) : cut;
 }
 
 /** True when `slug` is already in the form {@link slugify} produces. */
