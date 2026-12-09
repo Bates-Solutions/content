@@ -12,6 +12,7 @@ export type {
   NewPage,
   PageChanges,
   PageRepository,
+  PublishDueResult,
   StoreError,
   StoreResult,
   Stored,

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { Actor } from '@bates-solutions/content-core';
 import type { ArticleChanges, ContentStore, NewArticle, NewPage } from '../index.js';
 import { createContentStore } from '../index.js';
@@ -10,6 +10,7 @@ const T0 = '2026-12-09T12:00:00.000Z';
 const T1 = '2026-12-09T13:00:00.000Z';
 const T2 = '2026-12-09T14:00:00.000Z';
 const T3 = '2026-12-09T15:00:00.000Z';
+const T4 = '2026-12-09T16:00:00.000Z';
 
 const author: Actor = { authorId: 'au-1', role: 'author' };
 const contributor: Actor = { authorId: 'au-2', role: 'contributor' };
@@ -291,8 +292,24 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
       const { articles } = racing(prefix, PutCommand, () =>
         other.act('a1', 2, { type: 'unschedule' }, author, T1)
       );
-      expect(await articles.publishDue(T2)).toEqual([]);
+      expect(await articles.publishDue(T2)).toEqual({ published: [], failed: [] });
       expect((await other.get('a1'))?.item.status).toBe('draft');
+    });
+
+    it('keeps publishing past a write that throws, and reports both', async () => {
+      const prefix = 'due-throws';
+      const other = store(prefix).articles;
+      for (const id of ['a1', 'a2', 'a3']) {
+        await other.create(article(id), T0);
+        await other.act(id, 1, { type: 'schedule', at: T1 }, author, T0);
+      }
+      const throttled = new Error('Rate exceeded');
+      const { articles } = racing(prefix, PutCommand, () => Promise.reject(throttled));
+      const result = await articles.publishDue(T2);
+      expect(result.failed).toEqual([{ id: 'a1', error: throttled }]);
+      expect(result.published).toEqual(['a2', 'a3']);
+      // The failed item is still due, so the next run picks it up.
+      expect(await other.publishDue(T2)).toEqual({ published: ['a1'], failed: [] });
     });
 
     it('removes workflow fields the new state leaves out', async () => {
@@ -310,13 +327,15 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
       await articles.create(article('a1'), T0);
       await articles.create(article('a2'), T0);
       await articles.act('a1', 1, { type: 'schedule', at: T2 }, author, T0);
-      await articles.act('a2', 1, { type: 'schedule', at: T3 }, editor, T0);
+      await articles.act('a2', 1, { type: 'schedule', at: T4 }, editor, T0);
 
-      expect(await articles.publishDue(T1)).toEqual([]);
-      expect(await articles.publishDue(T2)).toEqual(['a1']);
+      expect(await articles.publishDue(T1)).toEqual({ published: [], failed: [] });
+      // A late run (T3) still dates the post at its schedule (T2).
+      expect(await articles.publishDue(T3)).toEqual({ published: ['a1'], failed: [] });
       expect((await articles.get('a1'))?.item).toMatchObject({
         status: 'published',
         publishedAt: T2,
+        updatedAt: T3,
       });
       expect((await articles.get('a1'))?.item.scheduledFor).toBeUndefined();
       expect((await articles.list('scheduled')).items.map((s) => s.item.id)).toEqual(['a2']);
@@ -356,6 +375,34 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
     it('refuses a prefix that could reach into another', () => {
       expect(() => store('a#b')).toThrow(RangeError);
+    });
+
+    it.each([
+      ['an item field', { pk: 'id' }],
+      ['a store attribute', { gsi1sk: 'rev' }],
+      ['a repeated name', { sk: 'pk' }],
+      ['an empty name', { gsi1: '' }],
+    ])('refuses key names that collide: %s', (_label, keyNames) => {
+      expect(() =>
+        createContentStore({ client: documentClient(), tableName, prefix: 's', keyNames })
+      ).toThrow(RangeError);
+    });
+
+    it('ignores undefined key names, keeping the defaults', async () => {
+      const { articles } = createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: 'undefined-names',
+        keyNames: { pk: undefined } as unknown as { pk: string },
+      });
+      expect((await articles.create(article('a1'), T0)).ok).toBe(true);
+    });
+
+    it('refuses a client that wraps numbers', () => {
+      const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
+        unmarshallOptions: { wrapNumbers: true },
+      });
+      expect(() => createContentStore({ client, tableName, prefix: 's' })).toThrow(RangeError);
     });
   });
 

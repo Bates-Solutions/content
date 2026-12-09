@@ -30,7 +30,11 @@ import {
 import type { ItemKind, Key, KeyNames } from './keys.js';
 
 export interface ContentStoreConfig {
-  /** A document client. Its marshalling options don't matter: items are written without `undefined`. */
+  /**
+   * A document client with default unmarshalling: `wrapNumbers` is refused,
+   * since revisions and numeric fields must come back as numbers. Other
+   * marshalling options don't matter: items are written without `undefined`.
+   */
   client: DynamoDBDocumentClient;
   tableName: string;
   /** This site's key prefix; one prefix is one site. See {@link assertPrefix}. */
@@ -114,10 +118,17 @@ export interface ItemRepository<T, N, C> {
   list(status: ContentStatus, options?: ListOptions): Promise<ListPage<T>>;
   /**
    * Publishes scheduled items whose time has come, up to `limit` (default 100)
-   * per call; for the scheduled-publish runner. Returns the ids published. An
-   * item changed since the index read is skipped, so a racing edit wins.
+   * per call; for the scheduled-publish runner. An item changed since the index
+   * read is skipped, so a racing edit wins. A write that throws doesn't stop
+   * the rest: it lands in `failed`, and the item stays due for the next run.
+   * `published` lists every id this call published, for post-publish work.
    */
-  publishDue(now: string, options?: { limit?: number | undefined }): Promise<string[]>;
+  publishDue(now: string, options?: { limit?: number | undefined }): Promise<PublishDueResult>;
+}
+
+export interface PublishDueResult {
+  published: string[];
+  failed: { id: string; error: unknown }[];
 }
 
 export interface ArticleRepository extends ItemRepository<Article, NewArticle, ArticleChanges> {
@@ -140,11 +151,12 @@ export interface ContentStore {
  */
 export function createContentStore(config: ContentStoreConfig): ContentStore {
   assertPrefix(config.prefix);
+  assertDefaultUnmarshalling(config.client);
   const ctx: Context = {
     client: config.client,
     table: config.tableName,
     prefix: config.prefix,
-    names: { ...DEFAULT_KEY_NAMES, ...config.keyNames },
+    names: keyNamesOf(config.keyNames),
   };
   return {
     articles: repository<Article, NewArticle, ArticleChanges>(
@@ -155,6 +167,51 @@ export function createContentStore(config: ContentStoreConfig): ContentStore {
     ),
     pages: repository<Page, NewPage, PageChanges>(ctx, 'page', pageSchema, (page) => page.parentId),
   };
+}
+
+/** Item fields and the store's own attributes: a key name may not be one of them. */
+const RESERVED = new Set([
+  ...Object.keys(articleSchema.shape),
+  ...Object.keys(pageSchema.shape),
+  'kind',
+  'rev',
+]);
+
+/**
+ * Merges the host's key names over the defaults, ignoring undefined entries,
+ * and refuses names that would collide: a key named like an item field (`id`)
+ * would overwrite the field and write keys outside the site's prefix.
+ */
+function keyNamesOf(overrides: Partial<KeyNames> | undefined): KeyNames {
+  const names: KeyNames = { ...DEFAULT_KEY_NAMES };
+  // Typed loosely: a host without exactOptionalPropertyTypes can pass `undefined`.
+  const entries: [string, unknown][] = Object.entries(overrides ?? {});
+  for (const [name, value] of entries) {
+    if (typeof value === 'string' && name in names) names[name as keyof KeyNames] = value;
+  }
+  const attributes = [names.pk, names.sk, names.gsi1pk, names.gsi1sk];
+  if (Object.values(names).some((name) => name === '')) {
+    throw new RangeError('keyNames must not be empty');
+  }
+  if (new Set(attributes).size !== attributes.length) {
+    throw new RangeError('keyNames pk, sk, gsi1pk and gsi1sk must all differ');
+  }
+  const clash = attributes.find((name) => RESERVED.has(name));
+  if (clash !== undefined) {
+    throw new RangeError(`keyNames may not use ${clash}: it is an item field or store attribute`);
+  }
+  return names;
+}
+
+/** `wrapNumbers` would return `rev` and numeric fields as NumberValue objects. */
+function assertDefaultUnmarshalling(client: DynamoDBDocumentClient): void {
+  // Read defensively: a wrapped or stubbed client may not expose its config.
+  const { config } = client as {
+    config?: { translateConfig?: { unmarshallOptions?: { wrapNumbers?: unknown } } };
+  };
+  if (config?.translateConfig?.unmarshallOptions?.wrapNumbers) {
+    throw new RangeError('the document client must not set unmarshallOptions.wrapNumbers');
+  }
 }
 
 interface Context {
@@ -209,7 +266,7 @@ function repository<T extends Item, N extends object, C extends object>(
   function stored(rec: Record<string, unknown>): Stored<T> {
     const item: Record<string, unknown> = { ...rec };
     for (const name of internal) Reflect.deleteProperty(item, name);
-    return { item: item as T, rev: rec['rev'] as number };
+    return { item: item as T, rev: Number(rec['rev']) };
   }
 
   function parse(value: unknown): StoreResult<T> {
@@ -392,7 +449,7 @@ function repository<T extends Item, N extends object, C extends object>(
       const partition = statusPartition(prefix, kind, status);
       let start: Record<string, string> | undefined;
       if (options.cursor !== undefined) {
-        start = decodeCursor(options.cursor, names, partition);
+        start = decodeCursor(options.cursor, names, partition, `${prefix}#${kind}#`);
         if (start === undefined) throw new RangeError('cursor is not from this list');
       }
       const out = await client.send(
@@ -429,15 +486,19 @@ function repository<T extends Item, N extends object, C extends object>(
           Limit: limitOf(options.limit, 100),
         })
       );
-      const published: string[] = [];
+      const result: PublishDueResult = { published: [], failed: [] };
       for (const rec of out.Items ?? []) {
         const { item, rev } = stored(rec);
         const next = publishIfDue(workflowOf(item), at);
         if (next === null) continue;
-        const result = await put(withWorkflow(item, next, at), rev);
-        if (result.ok) published.push(item.id);
+        try {
+          const written = await put(withWorkflow(item, next, at), rev);
+          if (written.ok) result.published.push(item.id);
+        } catch (error) {
+          result.failed.push({ id: item.id, error });
+        }
       }
-      return published;
+      return result;
     },
   };
 }

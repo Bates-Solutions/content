@@ -108,8 +108,9 @@ function timeFor(item: SortFields): string {
 /**
  * Pagination cursors are the query's LastEvaluatedKey, base64url-encoded. They
  * are opaque to callers, but they come back from clients, so `decodeCursor`
- * accepts only string-valued objects whose index partition is the one being
- * queried: a cursor can't move a query into another site or status.
+ * accepts only non-empty string values whose index partition is the one being
+ * queried and whose item key is one of the list's items (`itemKeyPrefix` is
+ * `<prefix>#<kind>#`): a cursor can't move a query into another site or status.
  */
 export function encodeCursor(key: Record<string, unknown>): string {
   return Buffer.from(JSON.stringify(key), 'utf8').toString('base64url');
@@ -118,7 +119,8 @@ export function encodeCursor(key: Record<string, unknown>): string {
 export function decodeCursor(
   cursor: string,
   names: KeyNames,
-  partition: string
+  partition: string,
+  itemKeyPrefix: string
 ): Record<string, string> | undefined {
   let value: unknown;
   try {
@@ -132,8 +134,13 @@ export function decodeCursor(
   if (entries.length !== allowed.size) return undefined;
   const key: Record<string, string> = {};
   for (const [name, v] of entries) {
-    if (!allowed.has(name) || typeof v !== 'string') return undefined;
+    if (!allowed.has(name) || typeof v !== 'string' || v === '') return undefined;
     key[name] = v;
   }
-  return key[names.gsi1pk] === partition ? key : undefined;
+  // The item key too must be one of this list's items, or DynamoDB rejects it with a 500.
+  const ours =
+    key[names.gsi1pk] === partition &&
+    key[names.sk] === 'item' &&
+    key[names.pk]?.startsWith(itemKeyPrefix) === true;
+  return ours ? key : undefined;
 }

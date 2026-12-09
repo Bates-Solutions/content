@@ -33,7 +33,11 @@ await articles.act(item.id, rev, { type: 'publish' }, actor, new Date().toISOStr
 The store needs a string partition key and sort key, and one global secondary index with a string
 partition and sort key that **projects ALL attributes**. The default names are `pk`, `sk`, and
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
-`{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`.
+`{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
+names must differ, and none may be an item field (such as `id`) or `kind` or `rev`.
+
+The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
+numeric fields have to come back as numbers.
 
 Items it writes, for prefix `<p>`:
 
@@ -58,8 +62,9 @@ carry `kind` and `rev` attributes.
   the slug (or a page's parent) moves the claim.
 - **Workflow.** Workflow fields change only through `act`, which applies content-core's
   `transition` and its role rules. `update` ignores workflow and audit fields.
-- **Scheduled publishing.** `publishDue(now)` publishes scheduled items whose time has come; call
-  it from a scheduled job.
+- **Scheduled publishing.** `publishDue(now)` publishes scheduled items whose time has come, dated
+  at their schedule; call it from a scheduled job. It returns `{ published, failed }`: a write that
+  throws doesn't stop the run, and its item stays due for the next one.
 - **Lists.** `list(status)` reads the index: newest first (soonest first for `scheduled`), up to
   100 a page, with an opaque cursor. Index reads are eventually consistent.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures

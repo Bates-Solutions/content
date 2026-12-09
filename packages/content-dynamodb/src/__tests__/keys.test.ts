@@ -70,14 +70,16 @@ describe('statusSortKey', () => {
 describe('cursors', () => {
   const names = DEFAULT_KEY_NAMES;
   const key = { pk: 's#article#a1', sk: 'item', gsi1pk: 's#article#status#draft', gsi1sk: 't#a1' };
+  const decode = (cursor: string, partition = 's#article#status#draft') =>
+    decodeCursor(cursor, names, partition, 's#article#');
 
   it('round-trips a key from the same list', () => {
-    expect(decodeCursor(encodeCursor(key), names, 's#article#status#draft')).toEqual(key);
+    expect(decode(encodeCursor(key))).toEqual(key);
   });
 
   it('refuses a cursor from another list or site', () => {
-    expect(decodeCursor(encodeCursor(key), names, 's#article#status#published')).toBeUndefined();
-    expect(decodeCursor(encodeCursor(key), names, 'other#article#status#draft')).toBeUndefined();
+    expect(decode(encodeCursor(key), 's#article#status#published')).toBeUndefined();
+    expect(decode(encodeCursor(key), 'other#article#status#draft')).toBeUndefined();
   });
 
   it.each([
@@ -86,7 +88,11 @@ describe('cursors', () => {
     ['a missing attribute', encodeCursor({ ...key, sk: undefined })],
     ['an extra attribute', encodeCursor({ ...key, extra: 'x' })],
     ['a non-string value', encodeCursor({ ...key, sk: 1 })],
+    ['empty key values', encodeCursor({ ...key, pk: '', sk: '', gsi1sk: '' })],
+    ['an item key from another site', encodeCursor({ ...key, pk: 'other#article#a1' })],
+    ['an item key of another kind', encodeCursor({ ...key, pk: 's#page#a1' })],
+    ['a slug claim as the item key', encodeCursor({ ...key, sk: 'slug' })],
   ])('refuses %s', (_label, cursor) => {
-    expect(decodeCursor(cursor, names, 's#article#status#draft')).toBeUndefined();
+    expect(decode(cursor)).toBeUndefined();
   });
 });
