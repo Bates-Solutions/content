@@ -10,11 +10,11 @@ own framework, admin screens, public templates, auth and infrastructure, and cal
 libraries for the content model, storage and feeds.
 
 **Status:** early development. Packages publish to [JSR](https://jsr.io/@bates-solutions) under
-the MIT license as they become ready; the repository itself is private for now.
+the MIT license as they become ready.
 
 ```bash
-npx jsr add @bates-solutions/content-indexnow   # Node
-deno add jsr:@bates-solutions/content-indexnow  # Deno
+npx jsr add @bates-solutions/content-core       # Node
+deno add jsr:@bates-solutions/content-core      # Deno
 ```
 
 ## Design

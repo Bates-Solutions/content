@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { MAX_SLUG_LENGTH, isValidSlug } from './slug.js';
 
+// Every exported schema carries an explicit type: JSR publishes the source and
+// rejects inferred ("slow") types on exports. The types are the concrete zod
+// classes, not `z.ZodType<T>`, so hosts keep `.extend()`, `.shape` and friends.
+
 /** Statuses an article or page moves through. See `workflow.ts` for the moves. */
 export const CONTENT_STATUSES = [
   'draft',
@@ -10,15 +14,15 @@ export const CONTENT_STATUSES = [
   'archived',
 ] as const;
 export type ContentStatus = (typeof CONTENT_STATUSES)[number];
-export const contentStatusSchema = z.enum(CONTENT_STATUSES);
+export const contentStatusSchema: z.ZodEnum<{ [S in ContentStatus]: S }> = z.enum(CONTENT_STATUSES);
 
 /** An id the host assigns (a ULID or UUID); the library only needs it non-empty. */
-export const idSchema = z.string().min(1).max(128);
+export const idSchema: z.ZodString = z.string().min(1).max(128);
 
 /** ISO 8601 timestamp with an offset, as stored and compared. */
-export const timestampSchema = z.iso.datetime({ offset: true });
+export const timestampSchema: z.ZodISODateTime = z.iso.datetime({ offset: true });
 
-export const slugSchema = z
+export const slugSchema: z.ZodString = z
   .string()
   .max(MAX_SLUG_LENGTH)
   .refine(isValidSlug, { error: 'Slug must be lower case letters and digits joined by hyphens' });
@@ -70,12 +74,17 @@ export const bodyNodeSchema: z.ZodType<BodyNode> = z.lazy(() =>
   })
 );
 
+type BodyRootSchema = z.ZodObject<{
+  type: z.ZodLiteral<'doc'>;
+  content: z.ZodArray<z.ZodType<BodyNode>>;
+}>;
+
 /**
  * A whole stored body: a `doc` node at the root, nested no deeper than
  * {@link MAX_BODY_DEPTH}. The depth is checked first, without recursion, so a
  * hostile body fails validation instead of throwing.
  */
-export const bodySchema = z
+export const bodySchema: z.ZodPipe<z.ZodUnknown, BodyRootSchema> = z
   .unknown()
   .refine((value) => !nestsDeeperThan(value, MAX_BODY_DEPTH), {
     error: `Body is nested deeper than ${String(MAX_BODY_DEPTH)} levels`,
@@ -92,7 +101,19 @@ export type Body = z.infer<typeof bodySchema>;
 /** Only web URLs: an image URL ends up in `src` and `og:image`, so no `javascript:` or `data:`. */
 const webUrlSchema = z.url({ protocol: /^https?$/ });
 
-export const imageSchema = z.object({
+type OptionalString = z.ZodOptional<z.ZodString>;
+type OptionalNumber = z.ZodOptional<z.ZodNumber>;
+type OptionalImage = z.ZodOptional<typeof imageSchema>;
+type OptionalSeo = z.ZodOptional<typeof seoSchema>;
+type OptionalTimestamp = z.ZodOptional<z.ZodISODateTime>;
+type IdArray = z.ZodArray<z.ZodString>;
+
+export const imageSchema: z.ZodObject<{
+  url: z.ZodURL;
+  alt: z.ZodString;
+  width: OptionalNumber;
+  height: OptionalNumber;
+}> = z.object({
   url: webUrlSchema,
   alt: z.string().max(500),
   width: z.number().int().positive().optional(),
@@ -101,7 +122,12 @@ export const imageSchema = z.object({
 export type Image = z.infer<typeof imageSchema>;
 
 /** Per-item overrides for the page title, meta description and social image. */
-export const seoSchema = z.object({
+export const seoSchema: z.ZodObject<{
+  title: OptionalString;
+  description: OptionalString;
+  image: OptionalImage;
+  noindex: z.ZodOptional<z.ZodBoolean>;
+}> = z.object({
   title: z.string().max(200).optional(),
   description: z.string().max(500).optional(),
   image: imageSchema.optional(),
@@ -109,8 +135,21 @@ export const seoSchema = z.object({
 });
 export type Seo = z.infer<typeof seoSchema>;
 
+/**
+ * The shape of the fields every article and page carries; see `workflowFields`.
+ * A type alias, not an interface: zod object shapes need an index signature.
+ */
+type WorkflowShape = {
+  status: typeof contentStatusSchema;
+  ownerId: z.ZodString;
+  scheduledFor: OptionalTimestamp;
+  publishedAt: OptionalTimestamp;
+  createdAt: z.ZodISODateTime;
+  updatedAt: z.ZodISODateTime;
+};
+
 /** Fields every article and page carries for the workflow and auditing. */
-const workflowFields = {
+const workflowFields: WorkflowShape = {
   status: contentStatusSchema,
   /** Who created the item: an author id. Role rules check ownership against it. */
   ownerId: idSchema,
@@ -122,7 +161,20 @@ const workflowFields = {
   updatedAt: timestampSchema,
 };
 
-export const articleSchema = z.object({
+export const articleSchema: z.ZodObject<
+  {
+    id: z.ZodString;
+    slug: z.ZodString;
+    title: z.ZodString;
+    excerpt: OptionalString;
+    body: typeof bodySchema;
+    featuredImage: OptionalImage;
+    authorIds: IdArray;
+    categoryIds: IdArray;
+    tagIds: IdArray;
+    seo: OptionalSeo;
+  } & WorkflowShape
+> = z.object({
   id: idSchema,
   slug: slugSchema,
   title: z.string().min(1).max(300),
@@ -138,7 +190,17 @@ export const articleSchema = z.object({
 export type Article = z.infer<typeof articleSchema>;
 
 /** A standalone page (About, Contact): no date archive, authors or taxonomy. */
-export const pageSchema = z.object({
+export const pageSchema: z.ZodObject<
+  {
+    id: z.ZodString;
+    slug: z.ZodString;
+    title: z.ZodString;
+    body: typeof bodySchema;
+    parentId: OptionalString;
+    order: OptionalNumber;
+    seo: OptionalSeo;
+  } & WorkflowShape
+> = z.object({
   id: idSchema,
   slug: slugSchema,
   title: z.string().min(1).max(300),
@@ -152,7 +214,13 @@ export const pageSchema = z.object({
 });
 export type Page = z.infer<typeof pageSchema>;
 
-export const categorySchema = z.object({
+export const categorySchema: z.ZodObject<{
+  id: z.ZodString;
+  slug: z.ZodString;
+  name: z.ZodString;
+  description: OptionalString;
+  parentId: OptionalString;
+}> = z.object({
   id: idSchema,
   slug: slugSchema,
   name: z.string().min(1).max(200),
@@ -161,7 +229,12 @@ export const categorySchema = z.object({
 });
 export type Category = z.infer<typeof categorySchema>;
 
-export const tagSchema = z.object({
+export const tagSchema: z.ZodObject<{
+  id: z.ZodString;
+  slug: z.ZodString;
+  name: z.ZodString;
+  description: OptionalString;
+}> = z.object({
   id: idSchema,
   slug: slugSchema,
   name: z.string().min(1).max(200),
@@ -173,7 +246,14 @@ export type Tag = z.infer<typeof tagSchema>;
  * A byline. `userId` links it to a sign-in in the host's auth, when the author
  * edits content; guest authors have none.
  */
-export const authorSchema = z.object({
+export const authorSchema: z.ZodObject<{
+  id: z.ZodString;
+  slug: z.ZodString;
+  name: z.ZodString;
+  bio: OptionalString;
+  avatar: OptionalImage;
+  userId: OptionalString;
+}> = z.object({
   id: idSchema,
   slug: slugSchema,
   name: z.string().min(1).max(200),

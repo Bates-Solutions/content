@@ -17,6 +17,7 @@ on:
         required: true
         type: choice
         options:
+          - content-core
           - content-indexnow
 
 permissions: {}
