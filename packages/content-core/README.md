@@ -16,8 +16,10 @@ npx jsr add @bates-solutions/content-core   # Node
 deno add jsr:@bates-solutions/content-core  # Deno
 ```
 
-The schemas are [zod](https://zod.dev) 4 objects, and zod is a peer dependency: install `zod@^4`
-alongside. They keep their zod types, so a host can add fields with `.extend()`:
+The schemas are [zod](https://zod.dev) 4 objects. Installed from JSR, zod comes in as a regular
+dependency (`^4.0.0`), which npm shares with your app's own zod 4: keep the app on zod 4 so there
+is one copy, and import `z` from it. The schemas keep their zod types, so a host can add fields
+with `.extend()`:
 
 ```ts
 import { articleSchema } from '@bates-solutions/content-core';

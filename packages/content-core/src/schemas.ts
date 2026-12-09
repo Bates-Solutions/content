@@ -4,6 +4,8 @@ import { MAX_SLUG_LENGTH, isValidSlug } from './slug.js';
 // Every exported schema carries an explicit type: JSR publishes the source and
 // rejects inferred ("slow") types on exports. The types are the concrete zod
 // classes, not `z.ZodType<T>`, so hosts keep `.extend()`, `.shape` and friends.
+// Field docs live on those types, since that is where consumers and JSR read them;
+// `__tests__/types.test.ts` pins the parsed types.
 
 /** Statuses an article or page moves through. See `workflow.ts` for the moves. */
 export const CONTENT_STATUSES = [
@@ -141,8 +143,11 @@ export type Seo = z.infer<typeof seoSchema>;
  */
 type WorkflowShape = {
   status: typeof contentStatusSchema;
+  /** Who created the item: an author id. Role rules check ownership against it. */
   ownerId: z.ZodString;
+  /** Set while scheduled: when the runner should publish it. */
   scheduledFor: OptionalTimestamp;
+  /** Set on first publish and kept through unpublish, so a republish keeps its date. */
   publishedAt: OptionalTimestamp;
   createdAt: z.ZodISODateTime;
   updatedAt: z.ZodISODateTime;
@@ -151,11 +156,8 @@ type WorkflowShape = {
 /** Fields every article and page carries for the workflow and auditing. */
 const workflowFields: WorkflowShape = {
   status: contentStatusSchema,
-  /** Who created the item: an author id. Role rules check ownership against it. */
   ownerId: idSchema,
-  /** Set while scheduled: when the runner should publish it. */
   scheduledFor: timestampSchema.optional(),
-  /** Set on first publish and kept through unpublish, so a republish keeps its date. */
   publishedAt: timestampSchema.optional(),
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
@@ -196,7 +198,9 @@ export const pageSchema: z.ZodObject<
     slug: z.ZodString;
     title: z.ZodString;
     body: typeof bodySchema;
+    /** A parent page, for nested paths such as `/about/team`. */
     parentId: OptionalString;
+    /** Sort order among siblings, for menus. */
     order: OptionalNumber;
     seo: OptionalSeo;
   } & WorkflowShape
@@ -205,9 +209,7 @@ export const pageSchema: z.ZodObject<
   slug: slugSchema,
   title: z.string().min(1).max(300),
   body: bodySchema,
-  /** A parent page, for nested paths such as `/about/team`. */
   parentId: idSchema.optional(),
-  /** Sort order among siblings, for menus. */
   order: z.number().int().optional(),
   seo: seoSchema.optional(),
   ...workflowFields,
