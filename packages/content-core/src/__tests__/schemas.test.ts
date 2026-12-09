@@ -1,5 +1,39 @@
 import { describe, expect, it } from 'vitest';
-import { articleSchema, bodySchema, pageSchema, slugSchema } from '../schemas.js';
+import {
+  MAX_BODY_DEPTH,
+  articleSchema,
+  bodySchema,
+  imageSchema,
+  pageSchema,
+  slugSchema,
+} from '../schemas.js';
+
+function nested(depth: number): unknown {
+  let node: unknown = { type: 'text', text: 'deep' };
+  for (let i = 0; i < depth; i++) node = { type: 'blockquote', content: [node] };
+  return { type: 'doc', content: [node] };
+}
+
+describe('bodySchema depth', () => {
+  it('accepts a body at the depth limit', () => {
+    expect(bodySchema.safeParse(nested(MAX_BODY_DEPTH - 1)).success).toBe(true);
+  });
+
+  it('fails, without throwing, on a body nested 20,000 deep', () => {
+    expect(bodySchema.safeParse(nested(20_000)).success).toBe(false);
+  });
+});
+
+describe('imageSchema', () => {
+  it.each([
+    ['https://cdn.example.com/a.jpg', true],
+    ['http://example.com/a.jpg', true],
+    ['javascript:alert(1)', false],
+    ['data:image/png;base64,AAAA', false],
+  ])('%s valid: %s', (url, valid) => {
+    expect(imageSchema.safeParse({ url, alt: '' }).success).toBe(valid);
+  });
+});
 
 const body = {
   type: 'doc',

@@ -1,4 +1,5 @@
 import type { ContentStatus } from './schemas.js';
+import { requireUtcTimestamp, toUtcTimestamp } from './time.js';
 
 /**
  * Editorial roles, from least to most trusted, following WordPress:
@@ -25,20 +26,27 @@ export type WorkflowAction =
   | { type: 'archive' }
   | { type: 'restore' };
 
-/** The workflow fields of an article or page; `transition` reads and returns only these. */
+/**
+ * The workflow fields of an article or page; `transition` reads and returns
+ * only these. A returned state is complete: write every field in
+ * {@link WORKFLOW_FIELDS}, removing the ones it leaves out. Merging it into the
+ * stored item would keep a stale `scheduledFor` after an unschedule.
+ */
 export interface WorkflowState {
   status: ContentStatus;
   ownerId: string;
-  scheduledFor?: string;
-  publishedAt?: string;
+  scheduledFor?: string | undefined;
+  publishedAt?: string | undefined;
 }
+
+export const WORKFLOW_FIELDS = ['status', 'ownerId', 'scheduledFor', 'publishedAt'] as const;
 
 export type WorkflowError =
   /** The action can't start from the item's current status. */
   | 'invalid_transition'
   /** The actor's role, or ownership, doesn't allow the action. */
   | 'forbidden'
-  /** A schedule time that isn't a valid timestamp, or isn't in the future. */
+  /** A schedule time that isn't an ISO timestamp with an offset, or isn't in the future. */
   | 'invalid_schedule';
 
 export type WorkflowResult =
@@ -90,8 +98,9 @@ export function availableActions(actor: Actor, state: WorkflowState): WorkflowAc
 
 /**
  * Applies one editorial action. Pure: returns the new workflow fields, or why
- * the action was refused, and changes nothing. `now` is an ISO timestamp from
- * the caller, so tests and replays are deterministic.
+ * the action was refused, and changes nothing. `now` is an ISO timestamp with
+ * an offset from the caller, so tests and replays are deterministic; anything
+ * else throws a RangeError. Times are stored in UTC.
  */
 export function transition(
   state: WorkflowState,
@@ -99,6 +108,7 @@ export function transition(
   actor: Actor,
   now: string
 ): WorkflowResult {
+  const nowUtc = requireUtcTimestamp(now, 'now');
   if (!RULES[action.type].from.includes(state.status)) {
     return { ok: false, error: 'invalid_transition' };
   }
@@ -120,12 +130,12 @@ export function transition(
     case 'archive':
       return ok({ ...base, status: 'archived' });
     case 'publish':
-      return ok({ ...base, status: 'published', publishedAt: state.publishedAt ?? now });
+      return ok({ ...base, status: 'published', publishedAt: state.publishedAt ?? nowUtc });
     case 'schedule': {
-      const at = Date.parse(action.at);
-      if (Number.isNaN(at) || at <= Date.parse(now))
-        return { ok: false, error: 'invalid_schedule' };
-      return ok({ ...base, status: 'scheduled', scheduledFor: new Date(at).toISOString() });
+      const at = toUtcTimestamp(action.at);
+      // Both are UTC ISO strings of the same shape, so they compare as text.
+      if (at === undefined || at <= nowUtc) return { ok: false, error: 'invalid_schedule' };
+      return ok({ ...base, status: 'scheduled', scheduledFor: at });
     }
   }
 }
@@ -133,15 +143,20 @@ export function transition(
 /**
  * Publishes a scheduled item whose time has come; the scheduled-publish runner
  * calls it with no actor. Returns null when the item isn't due, so the runner
- * skips it.
+ * skips it. A first publish is dated at its scheduled time; an item published
+ * before keeps its original date, as with `publish`. `now` must be an ISO
+ * timestamp with an offset, or it throws a RangeError rather than publish
+ * everything.
  */
 export function publishIfDue(state: WorkflowState, now: string): WorkflowState | null {
+  const nowUtc = requireUtcTimestamp(now, 'now');
   if (state.status !== 'scheduled' || state.scheduledFor === undefined) return null;
-  if (Date.parse(state.scheduledFor) > Date.parse(now)) return null;
+  const due = toUtcTimestamp(state.scheduledFor);
+  if (due === undefined || due > nowUtc) return null;
   return {
     ownerId: state.ownerId,
     status: 'published',
-    publishedAt: state.publishedAt ?? state.scheduledFor,
+    publishedAt: state.publishedAt ?? due,
   };
 }
 

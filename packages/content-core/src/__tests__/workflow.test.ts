@@ -20,15 +20,15 @@ const draft: WorkflowState = { status: 'draft', ownerId: 'a-1' };
 describe('transition', () => {
   it('lets a contributor submit their own draft, but not publish it', () => {
     const submitted = transition(draft, { type: 'submit' }, contributor, NOW);
-    expect(submitted).toEqual({ ok: true, state: { status: 'in_review', ownerId: 'a-1' } });
-    expect(transition(draft, { type: 'publish' }, contributor, NOW)).toEqual({
+    expect(submitted).toStrictEqual({ ok: true, state: { status: 'in_review', ownerId: 'a-1' } });
+    expect(transition(draft, { type: 'publish' }, contributor, NOW)).toStrictEqual({
       ok: false,
       error: 'forbidden',
     });
   });
 
   it('lets an author publish their own item and stamps the first publish time', () => {
-    expect(transition(draft, { type: 'publish' }, author, NOW)).toEqual({
+    expect(transition(draft, { type: 'publish' }, author, NOW)).toStrictEqual({
       ok: true,
       state: { status: 'published', ownerId: 'a-1', publishedAt: NOW },
     });
@@ -37,7 +37,7 @@ describe('transition', () => {
   it('keeps the original publish date through unpublish and republish', () => {
     const published: WorkflowState = { status: 'published', ownerId: 'a-1', publishedAt: NOW };
     const unpublished = transition(published, { type: 'unpublish' }, author, LATER);
-    expect(unpublished).toEqual({
+    expect(unpublished).toStrictEqual({
       ok: true,
       state: { status: 'draft', ownerId: 'a-1', publishedAt: NOW },
     });
@@ -47,7 +47,7 @@ describe('transition', () => {
   });
 
   it("stops an author from touching someone else's item", () => {
-    expect(transition(draft, { type: 'publish' }, otherAuthor, NOW)).toEqual({
+    expect(transition(draft, { type: 'publish' }, otherAuthor, NOW)).toStrictEqual({
       ok: false,
       error: 'forbidden',
     });
@@ -55,7 +55,7 @@ describe('transition', () => {
 
   it("lets an editor return someone else's submission", () => {
     const inReview: WorkflowState = { status: 'in_review', ownerId: 'a-1' };
-    expect(transition(inReview, { type: 'return' }, editor, NOW)).toEqual({
+    expect(transition(inReview, { type: 'return' }, editor, NOW)).toStrictEqual({
       ok: true,
       state: { status: 'draft', ownerId: 'a-1' },
     });
@@ -64,13 +64,13 @@ describe('transition', () => {
   });
 
   it('refuses a move the status does not allow', () => {
-    expect(transition(draft, { type: 'unpublish' }, editor, NOW)).toEqual({
+    expect(transition(draft, { type: 'unpublish' }, editor, NOW)).toStrictEqual({
       ok: false,
       error: 'invalid_transition',
     });
     const archived: WorkflowState = { status: 'archived', ownerId: 'a-1' };
     expect(transition(archived, { type: 'publish' }, editor, NOW).ok).toBe(false);
-    expect(transition(archived, { type: 'restore' }, editor, NOW)).toEqual({
+    expect(transition(archived, { type: 'restore' }, editor, NOW)).toStrictEqual({
       ok: true,
       state: { status: 'draft', ownerId: 'a-1' },
     });
@@ -79,39 +79,57 @@ describe('transition', () => {
   it('schedules for a future time, normalised to UTC', () => {
     expect(
       transition(draft, { type: 'schedule', at: '2026-12-10T00:00:00-08:00' }, author, NOW)
-    ).toEqual({
+    ).toStrictEqual({
       ok: true,
       state: { status: 'scheduled', ownerId: 'a-1', scheduledFor: LATER },
     });
   });
 
-  it.each(['not a date', NOW, '2026-12-01T00:00:00.000Z'])('refuses to schedule at %s', (at) => {
-    expect(transition(draft, { type: 'schedule', at }, author, NOW)).toEqual({
-      ok: false,
-      error: 'invalid_schedule',
-    });
-  });
+  it.each(['not a date', 'Dec 10 2026', '2026-12-10T08:00', NOW, '2026-12-01T00:00:00.000Z'])(
+    'refuses to schedule at %s',
+    (at) => {
+      expect(transition(draft, { type: 'schedule', at }, author, NOW)).toStrictEqual({
+        ok: false,
+        error: 'invalid_schedule',
+      });
+    }
+  );
 
   it('clears the schedule on unschedule', () => {
     const scheduled: WorkflowState = { status: 'scheduled', ownerId: 'a-1', scheduledFor: LATER };
-    expect(transition(scheduled, { type: 'unschedule' }, author, NOW)).toEqual({
+    expect(transition(scheduled, { type: 'unschedule' }, author, NOW)).toStrictEqual({
       ok: true,
       state: { status: 'draft', ownerId: 'a-1' },
     });
+  });
+
+  it('stores the publish time in UTC whatever offset now carries', () => {
+    expect(
+      transition(draft, { type: 'publish' }, author, '2026-12-09T04:00:00-08:00')
+    ).toStrictEqual({ ok: true, state: { status: 'published', ownerId: 'a-1', publishedAt: NOW } });
+  });
+
+  it.each(['', 'yesterday', '2026-12-09T12:00'])('throws on a now of %j', (now) => {
+    expect(() => transition(draft, { type: 'submit' }, author, now)).toThrow(RangeError);
   });
 });
 
 describe('availableActions', () => {
   it('offers a contributor only submit on their draft', () => {
-    expect(availableActions(contributor, draft)).toEqual(['submit']);
+    expect(availableActions(contributor, draft)).toStrictEqual(['submit']);
   });
 
   it('offers an author the publishing moves on their draft', () => {
-    expect(availableActions(author, draft)).toEqual(['submit', 'schedule', 'publish', 'archive']);
+    expect(availableActions(author, draft)).toStrictEqual([
+      'submit',
+      'schedule',
+      'publish',
+      'archive',
+    ]);
   });
 
   it("offers an author nothing on someone else's item", () => {
-    expect(availableActions(otherAuthor, draft)).toEqual([]);
+    expect(availableActions(otherAuthor, draft)).toStrictEqual([]);
   });
 
   it('offers an editor return on a submission', () => {
@@ -127,7 +145,7 @@ describe('publishIfDue', () => {
   });
 
   it('publishes a due item, dated at its scheduled time', () => {
-    expect(publishIfDue(scheduled, '2026-12-10T08:05:00.000Z')).toEqual({
+    expect(publishIfDue(scheduled, '2026-12-10T08:05:00.000Z')).toStrictEqual({
       status: 'published',
       ownerId: 'a-1',
       publishedAt: LATER,
@@ -136,5 +154,17 @@ describe('publishIfDue', () => {
 
   it('skips anything not scheduled', () => {
     expect(publishIfDue(draft, LATER)).toBeNull();
+  });
+
+  it('keeps the original date of an item published before', () => {
+    expect(publishIfDue({ ...scheduled, publishedAt: NOW }, LATER)).toStrictEqual({
+      status: 'published',
+      ownerId: 'a-1',
+      publishedAt: NOW,
+    });
+  });
+
+  it('throws on an invalid now instead of publishing everything', () => {
+    expect(() => publishIfDue(scheduled, 'not a date')).toThrow(RangeError);
   });
 });

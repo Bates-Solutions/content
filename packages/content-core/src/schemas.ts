@@ -30,10 +30,30 @@ export const slugSchema = z
  */
 export interface BodyNode {
   type: string;
-  attrs?: Record<string, unknown>;
-  content?: BodyNode[];
-  marks?: { type: string; attrs?: Record<string, unknown> }[];
-  text?: string;
+  attrs?: Record<string, unknown> | undefined;
+  content?: BodyNode[] | undefined;
+  marks?: { type: string; attrs?: Record<string, unknown> | undefined }[] | undefined;
+  text?: string | undefined;
+}
+
+/**
+ * Deepest node nesting a body may have. Real documents stay under ten (a list
+ * in a quote in a table cell); the limit stops a crafted body from overflowing
+ * the stack in the recursive schema, or in a renderer later.
+ */
+export const MAX_BODY_DEPTH = 64;
+
+/** Walks `content` arrays without recursion; true when nesting exceeds `max`. */
+function nestsDeeperThan(value: unknown, max: number): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+    const [node, depth] = next;
+    if (depth > max) return true;
+    if (typeof node !== 'object' || node === null || !('content' in node)) continue;
+    const { content } = node;
+    if (Array.isArray(content)) for (const child of content) stack.push([child, depth + 1]);
+  }
+  return false;
 }
 
 export const bodyNodeSchema: z.ZodType<BodyNode> = z.lazy(() =>
@@ -50,15 +70,30 @@ export const bodyNodeSchema: z.ZodType<BodyNode> = z.lazy(() =>
   })
 );
 
-/** A whole stored body: a `doc` node at the root. */
-export const bodySchema = z.object({
-  type: z.literal('doc'),
-  content: z.array(bodyNodeSchema),
-});
+/**
+ * A whole stored body: a `doc` node at the root, nested no deeper than
+ * {@link MAX_BODY_DEPTH}. The depth is checked first, without recursion, so a
+ * hostile body fails validation instead of throwing.
+ */
+export const bodySchema = z
+  .unknown()
+  .refine((value) => !nestsDeeperThan(value, MAX_BODY_DEPTH), {
+    error: `Body is nested deeper than ${String(MAX_BODY_DEPTH)} levels`,
+    abort: true,
+  })
+  .pipe(
+    z.object({
+      type: z.literal('doc'),
+      content: z.array(bodyNodeSchema),
+    })
+  );
 export type Body = z.infer<typeof bodySchema>;
 
+/** Only web URLs: an image URL ends up in `src` and `og:image`, so no `javascript:` or `data:`. */
+const webUrlSchema = z.url({ protocol: /^https?$/ });
+
 export const imageSchema = z.object({
-  url: z.url(),
+  url: webUrlSchema,
   alt: z.string().max(500),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
