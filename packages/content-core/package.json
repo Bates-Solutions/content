@@ -38,5 +38,11 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "zod": "^4.0.0"
   }
 }
