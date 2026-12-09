@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   MAX_BODY_DEPTH,
   articleSchema,
@@ -77,6 +78,14 @@ describe('articleSchema', () => {
     expect(articleSchema.safeParse({ ...article, createdAt: '2026-12-09 12:00' }).success).toBe(
       false
     );
+  });
+});
+
+describe('extending', () => {
+  it('keeps object methods, so a host can add its own fields', () => {
+    const withLegacyId = articleSchema.extend({ legacyId: z.string() });
+    expect(withLegacyId.parse({ ...article, legacyId: 'wp-42' }).legacyId).toBe('wp-42');
+    expect(withLegacyId.safeParse(article).success).toBe(false);
   });
 });
 

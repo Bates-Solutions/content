@@ -1,0 +1,19 @@
+{
+  "name": "@bates-solutions/content-core",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "imports": {
+    "zod": "npm:zod@^4.0.0"
+  },
+  "exclude": [
+    "**/__tests__",
+    "dist",
+    "coverage",
+    "node_modules",
+    "vitest.config.ts",
+    "tsconfig*.json"
+  ]
+}
