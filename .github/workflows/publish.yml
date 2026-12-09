@@ -36,8 +36,17 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.version.outputs.sha }}
+    # content-dynamodb runs its integration tests against DynamoDB Local, as in
+    # ci.yml. The tests fail, rather than skip, when CI is set and the endpoint
+    # is missing.
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.2@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+        ports:
+          - 8000:8000
     env:
       PACKAGE: ${{ inputs.package }}
+      DYNAMODB_ENDPOINT: http://localhost:8000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,7 +88,9 @@ jobs:
         run: |
           npm run lint -w "packages/$PACKAGE"
           npm run typecheck -w "packages/$PACKAGE"
-          npm run build -w "packages/$PACKAGE"
+          # Build every workspace (content-core first, see the root build
+          # script): content-dynamodb builds against content-core's dist.
+          npm run build
           npm test -w "packages/$PACKAGE"
 
   # Holds the OIDC token, so it runs only the pinned jsr CLI, after an install
