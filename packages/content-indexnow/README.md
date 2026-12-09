@@ -55,5 +55,10 @@ node scripts/indexnow.mjs --host www.example.com \
 ```
 
 On dev and staging, pass `--noop` (or set `INDEXNOW_NOOP=1`) to print the list without sending it.
-The CLI exits 0 even when a submission fails, so a search engine outage never fails a deploy;
-`--strict` exits 1 instead. Run it with `--help` for every option.
+Exit codes:
+
+- `0`: done, including when a submission failed, so a search engine outage never fails a deploy.
+- `1`: a submission failed and `--strict` was given, or the input couldn't be read with `--strict`.
+- `2`: a usage error, such as a missing `--host` or both `--sitemap` and `--urls`.
+
+Run it with `--help` for every option.

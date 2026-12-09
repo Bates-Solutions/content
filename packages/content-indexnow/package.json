@@ -1,6 +1,6 @@
 {
   "name": "@bates-solutions/content-indexnow",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "IndexNow submissions for the Bates Solutions content libraries: batched, retried submit that never throws, a sitemap-diff CLI for CI, and publish-event hooks",
   "type": "module",
