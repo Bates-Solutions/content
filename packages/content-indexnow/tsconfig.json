@@ -1,0 +1,12 @@
+{
+  // Type-checks source and tests. The build uses tsconfig.build.json, which
+  // leaves tests out of dist. Runs on Node (Lambda, CI), so it loads Node types.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "types": ["node"]
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

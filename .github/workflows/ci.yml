@@ -1,7 +1,7 @@
 # Format, lint, typecheck, build and test every package.
 #
-# Runs on the org's self-hosted pool while the repo is private. Before it goes
-# public, switch runs-on to ubuntu-latest: fork PRs must never reach our machines.
+# Runs on GitHub-hosted runners: the packages publish publicly to JSR and the
+# repo may go public, and fork PRs must never reach our own machines.
 name: CI
 
 on:
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   ci:
     name: ci
-    runs-on: [self-hosted, bates-pool]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,3 +49,15 @@ jobs:
 
       - name: Test with coverage
         run: npm run test:coverage
+
+      # Every package with a jsr.json must pass JSR's checks (slow types and the
+      # file list), so a publish never fails on something CI could have caught.
+      # --allow-dirty: coverage output from the step above is untracked.
+      - name: JSR publish dry run
+        run: |
+          for jsr in packages/*/jsr.json; do
+            dir="$(dirname "$jsr")"
+            echo "::group::$dir"
+            (cd "$dir" && npx --yes jsr@0.14.3 publish --dry-run --allow-dirty)
+            echo "::endgroup::"
+          done

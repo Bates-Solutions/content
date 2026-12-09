@@ -9,7 +9,13 @@ The libraries add these features to an existing app. They don't replace it: the 
 own framework, admin screens, public templates, auth and infrastructure, and calls into the
 libraries for the content model, storage and feeds.
 
-**Status:** early development, private. Nothing is published yet.
+**Status:** early development. Packages publish to [JSR](https://jsr.io/@bates-solutions) under
+the MIT license as they become ready; the repository itself is private for now.
+
+```bash
+npx jsr add @bates-solutions/content-indexnow   # Node
+deno add jsr:@bates-solutions/content-indexnow  # Deno
+```
 
 ## Design
 
@@ -23,13 +29,14 @@ libraries for the content model, storage and feeds.
 
 ## Packages
 
-| Package                                                  | Contents                                                         | State   |
-| -------------------------------------------------------- | ---------------------------------------------------------------- | ------- |
-| [`@bates-solutions/content-core`](packages/content-core) | Types and schemas, workflow, slugs and redirects                 | Started |
-| `@bates-solutions/content-seo`                           | RSS, sitemap and JSON-LD generators                              | Planned |
-| `@bates-solutions/content-dynamodb`                      | DynamoDB repository, keyed by table name and prefix              | Planned |
-| `@bates-solutions/content-lambda`                        | Handler factories: admin write API, scheduled publish, redirects | Planned |
-| `@bates-solutions/content-tiptap`                        | TipTap extensions and schema, blocks-to-HTML renderer            | Planned |
+| Package                                                          | Contents                                                         | State   |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------- | ------- |
+| [`@bates-solutions/content-core`](packages/content-core)         | Types and schemas, workflow, slugs and redirects                 | Started |
+| [`@bates-solutions/content-indexnow`](packages/content-indexnow) | IndexNow submit, sitemap-diff CLI, publish hooks                 | Started |
+| `@bates-solutions/content-seo`                                   | RSS, sitemap and JSON-LD generators                              | Planned |
+| `@bates-solutions/content-dynamodb`                              | DynamoDB repository, keyed by table name and prefix              | Planned |
+| `@bates-solutions/content-lambda`                                | Handler factories: admin write API, scheduled publish, redirects | Planned |
+| `@bates-solutions/content-tiptap`                                | TipTap extensions and schema, blocks-to-HTML renderer            | Planned |
 
 ## Development
 
@@ -42,3 +49,13 @@ npm test -w packages/content-core
 ```
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
+
+## Publishing
+
+Each package with a `jsr.json` publishes to JSR. Bump the version in its `jsr.json` and
+`package.json` together in a PR, merge it, then run the Publish workflow (Actions, Publish, Run
+workflow) for that package. CI runs a JSR dry run on every PR.
+
+## License
+
+[MIT](LICENSE)

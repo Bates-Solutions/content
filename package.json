@@ -3,7 +3,7 @@
   "private": true,
   "description": "Workspace root for the Bates Solutions content libraries. Not published.",
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Bates-Solutions/content.git"
