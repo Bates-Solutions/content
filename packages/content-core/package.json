@@ -1,6 +1,7 @@
 {
   "name": "@bates-solutions/content-core",
   "version": "0.0.0",
+  "private": true,
   "description": "Runtime-neutral content model for the Bates Solutions content libraries: types, schemas, editorial workflow, slugs and redirects",
   "type": "module",
   "sideEffects": false,
@@ -12,12 +13,6 @@
       "import": "./dist/index.js"
     }
   },
-  "files": [
-    "dist",
-    "src",
-    "!src/**/__tests__",
-    "README.md"
-  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsc -p tsconfig.build.json --watch",
@@ -29,14 +24,11 @@
     "test:coverage": "vitest run --coverage"
   },
   "author": "Bates Solutions",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Bates-Solutions/content.git",
     "directory": "packages/content-core"
-  },
-  "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
   },
   "engines": {
     "node": ">=22"

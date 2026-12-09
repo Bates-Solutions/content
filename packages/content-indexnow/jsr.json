@@ -1,0 +1,17 @@
+{
+  "name": "@bates-solutions/content-indexnow",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./cli": "./src/cli.ts"
+  },
+  "exclude": [
+    "**/__tests__",
+    "dist",
+    "coverage",
+    "node_modules",
+    "vitest.config.ts",
+    "tsconfig*.json"
+  ]
+}

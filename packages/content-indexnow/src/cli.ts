@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { type SitemapEntry, diffSitemaps, parseSitemap } from './sitemap.js';
@@ -31,7 +32,29 @@ export interface Io {
   out: (line: string) => void;
 }
 
-/** Runs the CLI and returns its exit code. Exported for tests. */
+/**
+ * Runs the CLI with the real process, file system and network, and returns the
+ * exit code. JSR packages can't install a command, so a site's CI calls this
+ * from a two-line script:
+ *
+ * ```js
+ * import { run } from '@bates-solutions/content-indexnow/cli';
+ * process.exitCode = await run(process.argv.slice(2));
+ * ```
+ */
+export function run(argv: string[]): Promise<number> {
+  return main({
+    argv,
+    env: process.env,
+    fetch,
+    readFile: (file) => readFile(file, 'utf8'),
+    out: (line) => {
+      console.log(line);
+    },
+  });
+}
+
+/** Runs the CLI against injected I/O and returns its exit code. */
 export async function main(io: Io): Promise<number> {
   let values;
   try {

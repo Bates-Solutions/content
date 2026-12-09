@@ -1,6 +1,12 @@
-# Publishes one package to GitHub Packages, by hand: Actions > Publish > Run
-# workflow, then pick the package. Publishes the version in its package.json, so
-# bump that in a PR first. npm refuses a version that is already published.
+# Publishes one package to JSR, by hand: Actions > Publish > Run workflow, then
+# pick the package. It publishes the version in the package's jsr.json, so bump
+# jsr.json and package.json together in a PR first. JSR versions are immutable:
+# a version already on JSR fails the run rather than being skipped silently.
+#
+# Auth is GitHub OIDC (no tokens). Before the first run, create the package on
+# jsr.io under @bates-solutions and link it to Bates-Solutions/content (package
+# Settings, "GitHub repository"); JSR accepts OIDC publishes only from the
+# linked repo.
 name: Publish
 
 on:
@@ -11,21 +17,25 @@ on:
         required: true
         type: choice
         options:
-          - content-core
           - content-indexnow
 
-permissions:
-  contents: read
-  packages: write
+permissions: {}
 
 concurrency:
   group: publish-${{ inputs.package }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: publish ${{ inputs.package }}
-    runs-on: [self-hosted, bates-pool]
+  # Install with lifecycle scripts and the checks run here, without id-token.
+  verify:
+    name: Verify ${{ inputs.package }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.version.outputs.sha }}
+    env:
+      PACKAGE: ${{ inputs.package }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,17 +46,65 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          registry-url: https://npm.pkg.github.com
-          scope: '@bates-solutions'
+
+      - name: Check the version is new and consistent
+        id: version
+        run: |
+          dir="packages/$PACKAGE"
+          name="$(jq -r .name "$dir/jsr.json")"
+          version="$(jq -r .version "$dir/jsr.json")"
+          npm_version="$(jq -r .version "$dir/package.json")"
+          if [ "$version" != "$npm_version" ]; then
+            echo "::error::$dir: jsr.json is $version but package.json is $npm_version."
+            exit 1
+          fi
+          status="$(curl -s -o meta.json -w "%{http_code}" "https://jsr.io/$name/meta.json")"
+          if [ "$status" = 200 ] && jq -e --arg v "$version" ".versions[\$v]" meta.json >/dev/null; then
+            echo "::error::$name@$version is already on JSR. Bump the version in a PR first."
+            exit 1
+          elif [ "$status" != 200 ] && [ "$status" != 404 ]; then
+            echo "::error::JSR answered $status for $name; try again later."
+            exit 1
+          fi
+          rm -f meta.json
+          echo "Will publish $name@$version"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Check
-        run: npm run check
+      - name: Lint, typecheck, build and test
+        run: |
+          npm run lint -w "packages/$PACKAGE"
+          npm run typecheck -w "packages/$PACKAGE"
+          npm run build -w "packages/$PACKAGE"
+          npm test -w "packages/$PACKAGE"
+
+  # Holds the OIDC token, so it runs only the pinned jsr CLI, after an install
+  # with lifecycle scripts off.
+  publish:
+    name: Publish ${{ inputs.package }} to JSR
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: jsr
+    permissions:
+      contents: read
+      id-token: write # OIDC auth to JSR, and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
 
       - name: Publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PACKAGE: ${{ inputs.package }}
-        run: npm publish -w "packages/$PACKAGE"
+        working-directory: packages/${{ inputs.package }}
+        run: npx --yes jsr@0.14.3 publish

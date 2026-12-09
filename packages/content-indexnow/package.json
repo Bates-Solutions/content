@@ -1,6 +1,7 @@
 {
   "name": "@bates-solutions/content-indexnow",
   "version": "0.1.0",
+  "private": true,
   "description": "IndexNow submissions for the Bates Solutions content libraries: batched, retried submit that never throws, a sitemap-diff CLI for CI, and publish-event hooks",
   "type": "module",
   "sideEffects": false,
@@ -10,17 +11,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "import": "./dist/cli.js"
     }
   },
   "bin": {
     "content-indexnow": "./dist/bin.js"
   },
-  "files": [
-    "dist",
-    "src",
-    "!src/**/__tests__",
-    "README.md"
-  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsc -p tsconfig.build.json --watch",
@@ -32,14 +31,11 @@
     "test:coverage": "vitest run --coverage"
   },
   "author": "Bates Solutions",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Bates-Solutions/content.git",
     "directory": "packages/content-indexnow"
-  },
-  "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
   },
   "engines": {
     "node": ">=22"

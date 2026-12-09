@@ -9,6 +9,10 @@ and edited content is recrawled in minutes instead of days.
   added, changed and removed URLs.
 - `createIndexNowHook`: handlers for publish, unpublish and URL-change events.
 
+```bash
+npx jsr add @bates-solutions/content-indexnow
+```
+
 The key is configuration, never code. Each site serves it at `https://<host>/<key>.txt`; `keyFile`
 returns that path and body.
 
@@ -34,14 +38,22 @@ await indexNow.published(article); // resolves with a SubmitResult, never reject
 
 ## In CI, after a deploy
 
-Fetch the deployed sitemap before the deploy replaces it, or pass its URL as `--previous` and run
-the CLI before the upload:
+JSR packages can't install a command, so add a two-line script to the site:
+
+```js
+// scripts/indexnow.mjs
+import { run } from '@bates-solutions/content-indexnow/cli';
+process.exitCode = await run(process.argv.slice(2));
+```
+
+Run it before the upload replaces the deployed sitemap, passing that sitemap's URL as
+`--previous`:
 
 ```bash
-npx content-indexnow --host www.example.com \
+node scripts/indexnow.mjs --host www.example.com \
   --sitemap dist/sitemap.xml --previous https://www.example.com/sitemap.xml
 ```
 
 On dev and staging, pass `--noop` (or set `INDEXNOW_NOOP=1`) to print the list without sending it.
 The CLI exits 0 even when a submission fails, so a search engine outage never fails a deploy;
-`--strict` exits 1 instead. Run `content-indexnow --help` for every option.
+`--strict` exits 1 instead. Run it with `--help` for every option.
