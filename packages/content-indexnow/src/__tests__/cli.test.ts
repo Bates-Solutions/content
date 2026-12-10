@@ -153,13 +153,20 @@ describe('content-indexnow CLI', () => {
   });
 
   it('passes --timeout and --deadline to the submission', async () => {
+    // A frozen clock: the request timeout is capped at the time left before the
+    // deadline, which a real clock shaves a millisecond off on a slow runner.
+    vi.useFakeTimers({ toFake: ['Date'] });
     const timeout = vi.spyOn(AbortSignal, 'timeout');
-    const t = io({ 'urls.txt': 'https://www.example.com/a' });
-    const args = ['--host', 'www.example.com', '--urls', 'urls.txt'];
-    expect(await main(t.value([...args, '--timeout', '7000']))).toBe(0);
-    expect(await main(t.value([...args, '--timeout', '7000', '--deadline', '3000']))).toBe(0);
-    expect(timeout.mock.calls.map((call) => call[0])).toStrictEqual([7000, 3000]);
-    timeout.mockRestore();
+    try {
+      const t = io({ 'urls.txt': 'https://www.example.com/a' });
+      const args = ['--host', 'www.example.com', '--urls', 'urls.txt'];
+      expect(await main(t.value([...args, '--timeout', '7000']))).toBe(0);
+      expect(await main(t.value([...args, '--timeout', '7000', '--deadline', '3000']))).toBe(0);
+      expect(timeout.mock.calls.map((call) => call[0])).toStrictEqual([7000, 3000]);
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it('gives up on a sitemap download that runs past --timeout', async () => {
