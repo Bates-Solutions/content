@@ -108,11 +108,10 @@ export function childKey(
 
 /**
  * The category tree's version: every change to the tree's shape (a category
- * writes it, conditioned on the
- * writes it,
- * version read before checking the tree. Of two structural changes that
- * overlap, one fails as a `conflict`, so racing moves cannot make a cycle or
- * a tree too deep, and a parent cannot vanish under a new child.
+ * created under a parent, moved, renamed so its child entry moves, or removed)
+ * writes it, conditioned on the version read before checking the tree. Of two
+ * such changes that overlap, one fails as a `conflict`, so racing writes cannot
+ * make a cycle or a tree too deep, and a parent cannot vanish under a child.
  */
 export function treeKey(prefix: string): Key {
   return { pk: `${prefix}#category#tree`, sk: 'tree' };
