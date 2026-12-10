@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import {
+  BatchGetCommand,
+  PutCommand,
+  QueryCommand,
+  TransactWriteCommand,
+} from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
   MAX_ARTICLE_AUTHORS,
@@ -59,6 +64,40 @@ function recording(prefix: string): { store: ContentStore; sent: unknown[] } {
     },
   } as unknown as DynamoDBDocumentClient;
   return { store: createContentStore({ client, tableName, prefix }), sent };
+}
+
+/**
+ * A store on `prefix` whose batch reads process at most two keys each, and
+ * none when `progress` says no, returning the rest as unprocessed, the way
+ * DynamoDB does under load. Results come back in reverse key order.
+ */
+function batching(
+  prefix: string,
+  progress: () => boolean
+): { store: ContentStore; reads: () => number } {
+  const real = documentClient();
+  let count = 0;
+  const client = {
+    send: async (command: unknown) => {
+      if (!(command instanceof BatchGetCommand)) return real.send(command as PutCommand);
+      count += 1;
+      const [table, request] = Object.entries(command.input.RequestItems ?? {})[0] ?? [];
+      const keys = request?.Keys ?? [];
+      const done = progress() ? keys.slice(0, 2) : [];
+      const got =
+        done.length === 0
+          ? { Responses: { [table ?? '']: [] } }
+          : await real.send(
+              new BatchGetCommand({ RequestItems: { [table ?? '']: { ...request, Keys: done } } })
+            );
+      const rest = keys.slice(done.length);
+      return {
+        Responses: { [table ?? '']: [...(got.Responses?.[table ?? ''] ?? [])].reverse() },
+        UnprocessedKeys: rest.length === 0 ? {} : { [table ?? '']: { ...request, Keys: rest } },
+      };
+    },
+  } as unknown as DynamoDBDocumentClient;
+  return { store: createContentStore({ client, tableName, prefix }), reads: () => count };
 }
 
 /**
@@ -153,34 +192,41 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       expect(await indexed(prefix, 'tag', 't1')).toBe(0);
     });
 
-    it('leaves out an article the index still lists but that is no longer published', async () => {
-      const prefix = `members${String(++n)}`;
-      const s = await store(prefix);
-      await s.articles.create(article('a1', { tagIds: ['t1'] }), T0);
-      // The entry a lagging index could still hold for an article since unpublished.
-      const names = DEFAULT_KEY_NAMES;
-      const key = membershipKey(prefix, 'tag', 't1', 'a1');
-      await documentClient().send(
-        new PutCommand({
-          TableName: tableName,
-          Item: {
-            [names.pk]: key.pk,
-            [names.sk]: key.sk,
-            [names.gsi1pk]: archivePartition(prefix, 'tag', 't1'),
-            [names.gsi1sk]: statusSortKey({
-              id: 'a1',
-              status: 'published',
-              updatedAt: T0,
-              publishedAt: T0,
-            }),
-            kind: 'membership',
-            articleId: 'a1',
-          },
-        })
-      );
-      expect(await indexed(prefix, 'tag', 't1')).toBe(1);
-      expect(await archive(s, 'tag', 't1')).toEqual([]);
-    });
+    it.each([
+      ['no longer published', { tagIds: ['t1'] }, false],
+      ['taken off the term', { tagIds: ['t2'] }, true],
+    ] as const)(
+      'leaves out an article the index still lists but %s',
+      async (_label, terms, live) => {
+        const prefix = `members${String(++n)}`;
+        const s = await store(prefix);
+        await s.articles.create(article('a1', { tagIds: [...terms.tagIds] }), T0);
+        if (live) await publish(s, 'a1', T0);
+        // The entry a lagging index could still hold for t1.
+        const names = DEFAULT_KEY_NAMES;
+        const key = membershipKey(prefix, 'tag', 't1', 'a1');
+        await documentClient().send(
+          new PutCommand({
+            TableName: tableName,
+            Item: {
+              [names.pk]: key.pk,
+              [names.sk]: key.sk,
+              [names.gsi1pk]: archivePartition(prefix, 'tag', 't1'),
+              [names.gsi1sk]: statusSortKey({
+                id: 'a1',
+                status: 'published',
+                updatedAt: T0,
+                publishedAt: T0,
+              }),
+              kind: 'membership',
+              articleId: 'a1',
+            },
+          })
+        );
+        expect(await indexed(prefix, 'tag', 't1')).toBe(1);
+        expect(await archive(s, 'tag', 't1')).toEqual([]);
+      }
+    );
 
     it('adds articles published by publishDue', async () => {
       const s = await store();
@@ -224,6 +270,33 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       await expect(s.articles.list('published', { cursor: first.cursor ?? '' })).rejects.toThrow(
         RangeError
       );
+    });
+
+    it('retries keys a batch read leaves unprocessed, and keeps the index order', async () => {
+      const prefix = `members${String(++n)}`;
+      const s = await store(prefix);
+      for (const [id, at] of [
+        ['a1', T1],
+        ['a2', T2],
+        ['a3', T3],
+      ] as const) {
+        await s.articles.create(article(id, { tagIds: ['t1'] }), T0);
+        await publish(s, id, at);
+      }
+      // Each read returns its first two keys, reversed, and leaves the rest unprocessed.
+      const { store: flaky, reads } = batching(prefix, () => true);
+      expect(await archive(flaky, 'tag', 't1')).toEqual(['a3', 'a2', 'a1']);
+      expect(reads()).toBe(2);
+    });
+
+    it('gives up when keys stay unprocessed', async () => {
+      const prefix = `members${String(++n)}`;
+      const s = await store(prefix);
+      await s.articles.create(article('a1', { tagIds: ['t1'] }), T0);
+      await publish(s, 'a1', T1);
+      const { store: stuck, reads } = batching(prefix, () => false);
+      await expect(archive(stuck, 'tag', 't1')).rejects.toThrow('unprocessed');
+      expect(reads()).toBe(5);
     });
 
     it('drops a term from the archive when the article is removed', async () => {
@@ -298,18 +371,28 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       expect((await other.articles.get('a1'))?.item.tagIds).toEqual([]);
     });
 
-    it('fails a term remove when an article references it between its read and write', async () => {
-      const prefix = `members${String(++n)}`;
-      const other = await store(prefix);
-      // A reference added and dropped before, so the tag already has a ref version to move on.
-      await other.articles.create(article('a2', { tagIds: ['t1'] }), T0);
-      await other.articles.update('a2', 1, { tagIds: [] }, T0);
-      const s = racing(prefix, () => other.articles.create(article('a1', { tagIds: ['t1'] }), T0));
-      const tag = await s.tags.get('t1');
-      expect(await s.tags.remove('t1', tag?.rev ?? 0)).toEqual({ ok: false, error: 'conflict' });
-      expect(await s.tags.get('t1')).toBeDefined();
-      expect((await other.articles.get('a1'))?.item.tagIds).toEqual(['t1']);
-    });
+    it.each([
+      ['never referenced before', false],
+      ['referenced and dropped before', true],
+    ])(
+      'fails a term remove when an article references it between its read and write (%s)',
+      async (_label, before) => {
+        const prefix = `members${String(++n)}`;
+        const other = await store(prefix);
+        if (before) {
+          // The tag then already has a ref version, which the racing write must move on.
+          await other.articles.create(article('a2', { tagIds: ['t1'] }), T0);
+          await other.articles.update('a2', 1, { tagIds: [] }, T0);
+        }
+        const s = racing(prefix, () =>
+          other.articles.create(article('a1', { tagIds: ['t1'] }), T0)
+        );
+        const tag = await s.tags.get('t1');
+        expect(await s.tags.remove('t1', tag?.rev ?? 0)).toEqual({ ok: false, error: 'conflict' });
+        expect(await s.tags.get('t1')).toBeDefined();
+        expect((await other.articles.get('a1'))?.item.tagIds).toEqual(['t1']);
+      }
+    );
   });
 
   describe('writes', () => {

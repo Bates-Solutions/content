@@ -21,6 +21,12 @@ const TERM_FIELDS = [
   ['tagIds', 'tag'],
 ] as const satisfies readonly (readonly [keyof Article, TermKind])[];
 
+/** The article field that references each kind of term. */
+const FIELD_OF = Object.fromEntries(TERM_FIELDS.map(([field, kind]) => [kind, field])) as Record<
+  TermKind,
+  (typeof TERM_FIELDS)[number][0]
+>;
+
 /**
  * The attribute on a term item that every new reference to it moves on. A term
  * remove is conditioned on the value it read, so a reference added after the
@@ -115,8 +121,8 @@ const BATCH_ATTEMPTS = 5;
 /**
  * One page of a term's archive: its published articles, newest first. Reads
  * the archive index, then batch-gets the articles in the index's order. The
- * index is eventually consistent, so an article unpublished or removed a moment
- * ago is left out rather than shown.
+ * index is eventually consistent, so an article unpublished, removed or taken
+ * off the term a moment ago is left out rather than shown.
  */
 export async function listByTerm(
   ctx: Context,
@@ -127,6 +133,7 @@ export async function listByTerm(
 ): Promise<ListPage<Article>> {
   const { client, table, prefix, names } = ctx;
   const partition = archivePartition(prefix, kind, termId);
+  const field = FIELD_OF[kind];
   let start: Record<string, string> | undefined;
   if (options.cursor !== undefined) {
     start = decodeArchiveCursor(
@@ -168,7 +175,10 @@ export async function listByTerm(
     const rec = found.get(id);
     if (rec === undefined) continue;
     const article = stored(rec);
-    if (article.item.status === 'published') items.push(article);
+    // The index may lag a write: keep only what still belongs in the archive.
+    if (article.item.status === 'published' && article.item[field].includes(termId)) {
+      items.push(article);
+    }
   }
   const page: ListPage<Article> = { items };
   if (out.LastEvaluatedKey !== undefined) page.cursor = encodeCursor(out.LastEvaluatedKey);

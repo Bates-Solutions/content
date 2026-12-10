@@ -97,7 +97,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
   is 93 transaction items, inside DynamoDB's limit of 100.
 - **Archives.** `articles.listByTerm(kind, termId)` lists a term's published articles, newest
   first by `publishedAt`, with the same limit and cursor as `list`. It reads the index, then the
-  articles, and leaves out any the index still lists but that are no longer published.
+  articles, and leaves out any the index still lists but that are no longer published or no longer reference
+  the term.
 - **Category tree.** `create` and `update` refuse a parent that doesn't exist (`parent_missing`),
   that would make a category its own ancestor (`parent_cycle`), or that would put the category or
   anything under it deeper than content-core's `MAX_CATEGORY_DEPTH` (`too_deep`). `remove` refuses
@@ -107,6 +108,10 @@ article has referenced carries `refVersion`, which each new reference moves on.
   writes the site's tree version, conditioned on the version it read before checking, so two
   overlapping changes can't together make a cycle, a tree too deep or an orphan: one returns
   `conflict`, and the caller retries.
+- **Upgrading from 0.2.** 0.2 wrote no term memberships, and 0.3 doesn't backfill them. An
+  article stored by 0.2 is missing from its archives, and its terms can be removed while it still
+  references them. Updates don't repair it, since they write memberships only for terms they add.
+  Use 0.3 on a table with no 0.2 articles.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.
 - **Item size.** DynamoDB items are capped at 400 KB, body included.
