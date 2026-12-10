@@ -6,6 +6,7 @@ export {
   type RedirectPlan,
   type RedirectRule,
   type RedirectStatus,
+  isTemporaryRedirect,
   normalizePath,
   planRedirect,
   redirectSchema,

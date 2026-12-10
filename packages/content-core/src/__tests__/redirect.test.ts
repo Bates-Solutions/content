@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_REDIRECT_LENGTH,
+  isTemporaryRedirect,
   type RedirectRule,
   normalizePath,
   planRedirect,
@@ -106,11 +107,29 @@ describe('redirectSchema', () => {
     expect(redirectSchema.safeParse({ ...base, to: '/a?x=\uDC00' }).success).toBe(false);
   });
 
+  it('allows a fragment only on an absolute URL target', () => {
+    expect(redirectSchema.safeParse({ ...base, to: '/new#section' }).success).toBe(false);
+    expect(
+      redirectSchema.safeParse({ ...base, to: 'https://example.com/new#section' }).success
+    ).toBe(true);
+  });
+
   it('requires a normalized from path', () => {
     expect(redirectSchema.safeParse({ ...base, from: '/old/' }).success).toBe(false);
     expect(redirectSchema.safeParse({ ...base, from: 'https://example.com/old' }).success).toBe(
       false
     );
+  });
+});
+
+describe('isTemporaryRedirect', () => {
+  it.each([
+    [301, false],
+    [302, true],
+    [307, true],
+    [308, false],
+  ] as const)('%i temporary: %s', (status, temporary) => {
+    expect(isTemporaryRedirect(status)).toBe(temporary);
   });
 });
 
@@ -190,6 +209,41 @@ describe('planRedirect', () => {
     expect(planRedirect(rule('/a', '/b'), rule('/b', '/a'), [rule('/b', '/a')])).toStrictEqual({
       ok: false,
       error: 'loop',
+    });
+  });
+
+  it('refuses to collapse through a temporary target', () => {
+    for (const status of [302, 307] as const) {
+      expect(planRedirect(rule('/a', '/b'), { ...rule('/b', '/c'), status }, [])).toStrictEqual({
+        ok: false,
+        error: 'temporary',
+      });
+    }
+  });
+
+  it('collapses through a permanent 308 target', () => {
+    const plan = planRedirect(rule('/a', '/b'), { ...rule('/b', '/c'), status: 308 }, []);
+    expect(plan).toStrictEqual({ ok: true, redirect: rule('/a', '/c'), rewrites: [] });
+  });
+
+  it('refuses a temporary redirect that others point at', () => {
+    for (const status of [302, 307] as const) {
+      expect(
+        planRedirect({ ...rule('/a', '/b'), status }, undefined, [rule('/x', '/a')])
+      ).toStrictEqual({ ok: false, error: 'temporary' });
+    }
+  });
+
+  it('lets a temporary redirect end a permanent chain', () => {
+    expect(planRedirect({ ...rule('/a', '/b'), status: 302 }, rule('/b', '/c'), [])).toStrictEqual({
+      ok: true,
+      redirect: { from: '/a', to: '/c', status: 302 },
+      rewrites: [],
+    });
+    expect(planRedirect({ ...rule('/a', '/b'), status: 307 }, undefined, [])).toStrictEqual({
+      ok: true,
+      redirect: { from: '/a', to: '/b', status: 307 },
+      rewrites: [],
     });
   });
 

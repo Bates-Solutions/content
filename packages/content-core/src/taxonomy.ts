@@ -73,14 +73,18 @@ export async function checkCategoryParent(
   if (parentId === undefined) return 'ok';
   if (parentId === id) return 'self';
   // Levels above the category once it moves: the parent and its ancestors.
+  // The whole chain is walked first, so a cycle or a missing parent is
+  // reported as such rather than as depth. A valid chain is at most
+  // MAX_CATEGORY_DEPTH long; a longer one (a cycle above the new parent) stops
+  // the walk there.
   let levels = 0;
   for (let current: string | undefined = parentId; current !== undefined;) {
     if (current === id) return 'cycle';
+    if (levels === MAX_CATEGORY_DEPTH) return 'too_deep';
     levels += 1;
-    if (levels + subtreeHeight > MAX_CATEGORY_DEPTH) return 'too_deep';
     const node = await lookup(current);
     if (node === undefined) return 'missing_parent';
     current = node.parentId;
   }
-  return 'ok';
+  return levels + subtreeHeight > MAX_CATEGORY_DEPTH ? 'too_deep' : 'ok';
 }

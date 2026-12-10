@@ -95,8 +95,29 @@ describe('checkCategoryParent', () => {
     await expect(checkCategoryParent(lookup, 'new', 'city', height)).rejects.toThrow(RangeError);
   });
 
+  it('reports a cycle or a missing parent before depth', async () => {
+    // r → c1 → c2: moving r under c1 with a tall subtree is a cycle first.
+    const small = tree({ r: null, c1: 'r', c2: 'c1' });
+    expect(await checkCategoryParent(small, 'r', 'c1', MAX_CATEGORY_DEPTH)).toBe('cycle');
+    expect(await checkCategoryParent(small, 'r', 'c2', 3)).toBe('cycle');
+    expect(await checkCategoryParent(small, 'r', 'nope', MAX_CATEGORY_DEPTH)).toBe(
+      'missing_parent'
+    );
+  });
+
   it('ends on a cycle above the new parent that does not include the category', async () => {
     expect(await checkCategoryParent(tree({ a: 'b', b: 'a' }), 'x', 'a')).toBe('too_deep');
+  });
+
+  it('reads at most MAX_CATEGORY_DEPTH parents, even on a cycle above', async () => {
+    const cyclic = tree({ a: 'b', b: 'a' });
+    let reads = 0;
+    const counting = (id: string) => {
+      reads += 1;
+      return cyclic(id);
+    };
+    expect(await checkCategoryParent(counting, 'x', 'a')).toBe('too_deep');
+    expect(reads).toBe(MAX_CATEGORY_DEPTH);
   });
 
   it('works with an async lookup', async () => {

@@ -61,6 +61,11 @@ normalizePath('/Old//Post/?b=2&a=1#top'); // '/Old/Post?a=1&b=2'
 normalizePath('https://example.com/x'); // undefined
 ```
 
+The query is part of the path, so `/old?p=1` and `/old` are different redirects (store `/?p=123` for
+a WordPress `?p=` link). To let tracking parameters through, look up the path with its query first
+and, when that finds nothing, the path without it. A path target has no `#fragment`; to land on a
+section, use an absolute URL.
+
 `planRedirect` keeps stored redirects free of chains, so a lookup is always one hop. Given the new
 redirect, the stored redirect from its target (if any) and the stored redirects that point at its
 path, it returns the redirect to store and the redirects to rewrite:
@@ -68,6 +73,9 @@ path, it returns the redirect to store and the redirects to rewrite:
 - With B→C stored, adding A→B stores A→C.
 - With X→A stored, adding A→B rewrites it to X→B.
 - A redirect to its own path (`self`) or one that would lead back to itself (`loop`) is refused.
+- Chains never collapse through a temporary (302 or 307) redirect, which would make it permanent:
+  adding A→B when B→C is temporary, or a temporary A→B while redirects point at A, is refused
+  (`temporary`). Point the redirect straight at its destination instead.
 
 Slug changes need no stored redirect: the storage package keeps a retired slug pointing at its
 item, and the host redirects to the item's current URL.

@@ -8,6 +8,11 @@ export const MAX_REDIRECT_LENGTH = 2048;
 export const REDIRECT_STATUSES = [301, 302, 307, 308] as const;
 export type RedirectStatus = (typeof REDIRECT_STATUSES)[number];
 
+/** True for 302 and 307: browsers and search engines keep the old URL. */
+export function isTemporaryRedirect(status: RedirectStatus): boolean {
+  return status === 302 || status === 307;
+}
+
 /**
  * Puts a request path in the one form redirects are stored and looked up in,
  * so spelling differences don't matter: `/Old/` and `/Old#top` both become
@@ -120,7 +125,11 @@ const redirectPathSchema = z
     error: 'Path must be normalized: see normalizePath',
   });
 
-/** A normalized path, or an absolute http(s) URL. */
+/**
+ * A normalized path, or an absolute http(s) URL. A path target has no
+ * `#fragment` (normalized paths never do); to land on a section, give an
+ * absolute URL, which may carry one.
+ */
 const redirectTargetSchema = z
   .string()
   .max(MAX_REDIRECT_LENGTH)
@@ -131,7 +140,10 @@ const redirectTargetSchema = z
 export const redirectSchema: z.ZodObject<{
   /** The old path, normalized. One redirect per path. */
   from: z.ZodString;
-  /** Where it goes: a normalized path on the site, or an absolute http(s) URL. */
+  /**
+   * Where it goes: a normalized path on the site (no `#fragment`), or an
+   * absolute http(s) URL (which may carry one).
+   */
   to: z.ZodString;
   /** The HTTP status to answer with. Default 301. */
   status: z.ZodDefault<z.ZodLiteral<RedirectStatus>>;
@@ -159,9 +171,12 @@ export interface RedirectRule {
  *
  * - `self`: the redirect points at its own path.
  * - `loop`: following the target leads back to the redirect's own path.
+ * - `temporary`: collapsing would run through a temporary (302 or 307)
+ *   redirect, turning it into a permanent one that browsers cache.
  */
 export type RedirectPlan<T extends RedirectRule> =
-  { ok: true; redirect: RedirectRule; rewrites: T[] } | { ok: false; error: 'self' | 'loop' };
+  | { ok: true; redirect: RedirectRule; rewrites: T[] }
+  | { ok: false; error: 'self' | 'loop' | 'temporary' };
 
 /**
  * Plans adding (or changing) the redirect `next`, keeping the stored set free
@@ -173,6 +188,13 @@ export type RedirectPlan<T extends RedirectRule> =
  *   stored, adding A→B rewrites it to X→B (or X→C, as above). Each keeps its
  *   own status and other fields.
  *
+ * Chains never collapse through a temporary (302 or 307) redirect, since
+ * that would make it permanent: adding A→B when B→C is temporary, or adding a
+ * temporary A→B while redirects point at A, is refused with `temporary`. Point
+ * the redirect straight at where it should go instead. A permanent hop may end
+ * in a temporary one: with B→C stored as 301, a temporary A→B stores A→C as
+ * temporary, and X→A stored as 302 is rewritten to X→B still as 302.
+ *
  * Both paths must already be normalized. Because the stored set has no chains,
  * `target.to` is final; an absolute URL target never has a `target`.
  */
@@ -182,12 +204,18 @@ export function planRedirect<T extends RedirectRule>(
   incoming: readonly T[]
 ): RedirectPlan<T> {
   if (next.to === next.from) return { ok: false, error: 'self' };
-  const to = target?.from === next.to ? target.to : next.to;
+  const via = target?.from === next.to ? target : undefined;
+  const to = via?.to ?? next.to;
   if (to === next.from) return { ok: false, error: 'loop' };
-  const rewrites = incoming
-    .filter((rule) => rule.to === next.from && rule.from !== next.from)
-    .map((rule) => ({ ...rule, to }));
+  const pointing = incoming.filter((rule) => rule.to === next.from && rule.from !== next.from);
+  const rewrites = pointing.map((rule) => ({ ...rule, to }));
   // A rewritten redirect that would now point at itself is the loop's other end.
   if (rewrites.some((rule) => rule.from === rule.to)) return { ok: false, error: 'loop' };
+  if (via !== undefined && isTemporaryRedirect(via.status)) {
+    return { ok: false, error: 'temporary' };
+  }
+  if (pointing.length > 0 && isTemporaryRedirect(next.status)) {
+    return { ok: false, error: 'temporary' };
+  }
   return { ok: true, redirect: { from: next.from, to, status: next.status }, rewrites };
 }
