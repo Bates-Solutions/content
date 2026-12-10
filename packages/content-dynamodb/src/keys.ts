@@ -27,6 +27,9 @@ export const DEFAULT_KEY_NAMES: KeyNames = {
 /** The content items this package stores. */
 export type ItemKind = 'article' | 'page';
 
+/** The taxonomy terms this package stores. */
+export type TermKind = 'category' | 'tag' | 'author';
+
 /** Letters, digits and `_ . : -`: no `#`, so one prefix can never read into another. */
 const PREFIX = /^[A-Za-z0-9_.:-]{1,64}$/;
 
@@ -52,18 +55,66 @@ export interface Key {
 }
 
 /** The item itself: `<prefix>#<kind>#<id>`, sort key `item`. */
-export function itemKey(prefix: string, kind: ItemKind, id: string): Key {
+export function itemKey(prefix: string, kind: ItemKind | TermKind, id: string): Key {
   return { pk: `${prefix}#${kind}#${part(id)}`, sk: 'item' };
 }
 
 /**
  * The claim that makes a slug unique: one item per key, written in the same
- * transaction as the item. Articles share one slug space; a page's slug is
- * unique among its siblings, so the parent is part of the key.
+ * transaction as the item. Articles share one slug space, as does each kind of
+ * term; a page's slug is unique among its siblings, so the parent is part of
+ * the key.
  */
-export function slugKey(prefix: string, kind: ItemKind, slug: string, parentId?: string): Key {
+export function slugKey(
+  prefix: string,
+  kind: ItemKind | TermKind,
+  slug: string,
+  parentId?: string
+): Key {
   const scope = kind === 'page' ? `${part(parentId ?? '')}#` : '';
   return { pk: `${prefix}#slug#${kind}#${scope}${part(slug)}`, sk: 'slug' };
+}
+
+/** The index partition listing every term of a kind, by name. */
+export function termPartition(prefix: string, kind: TermKind): string {
+  return `${prefix}#${kind}#all`;
+}
+
+/**
+ * Sorts terms by name, ignoring case, then by id so equal names keep a stable
+ * order. The separator is U+0000, which sorts below every character a name
+ * holds, so `apple` lists before `apple pie`; with `#`, a space or `!` in a
+ * longer name would sort first. The id is encoded, as in every key.
+ */
+export function nameSortKey(name: string, id: string): string {
+  return `${name.toLowerCase()}\u0000${part(id)}`;
+}
+
+/** The base-table partition listing a category's children by name; no parent lists the top level. */
+export function childrenPartition(prefix: string, parentId: string | undefined): string {
+  return `${prefix}#category#children#${part(parentId ?? '')}`;
+}
+
+/** A category's entry in its parent's children partition. */
+export function childKey(
+  prefix: string,
+  category: { id: string; name: string; parentId?: string | undefined }
+): Key {
+  return {
+    pk: childrenPartition(prefix, category.parentId),
+    sk: nameSortKey(category.name, category.id),
+  };
+}
+
+/**
+ * The category tree's version: every change to the tree's shape (a category
+ * created under a parent, moved, renamed so its child entry moves, or removed)
+ * writes it, conditioned on the version read before checking the tree. Of two
+ * such changes that overlap, one fails as a `conflict`, so racing writes cannot
+ * make a cycle or a tree too deep, and a parent cannot vanish under a child.
+ */
+export function treeKey(prefix: string): Key {
+  return { pk: `${prefix}#category#tree`, sk: 'tree' };
 }
 
 /** The index partition listing one kind of item in one status. */
@@ -122,6 +173,32 @@ export function decodeCursor(
   partition: string,
   itemKeyPrefix: string
 ): Record<string, string> | undefined {
+  const key = cursorKey(cursor, [names.pk, names.sk, names.gsi1pk, names.gsi1sk]);
+  if (key === undefined) return undefined;
+  // The item key too must be one of this list's items, or DynamoDB rejects it with a 500.
+  const ours =
+    key[names.gsi1pk] === partition &&
+    key[names.sk] === 'item' &&
+    key[names.pk]?.startsWith(itemKeyPrefix) === true;
+  return ours ? key : undefined;
+}
+
+/**
+ * `decodeCursor` for a list read from the base table (a category's
+ * children): the cursor holds only the table key, and its partition must be
+ * the one being queried.
+ */
+export function decodeTableCursor(
+  cursor: string,
+  names: KeyNames,
+  partition: string
+): Record<string, string> | undefined {
+  const key = cursorKey(cursor, [names.pk, names.sk]);
+  return key?.[names.pk] === partition ? key : undefined;
+}
+
+/** The cursor's key, when it holds exactly the given attributes, each a non-empty string. */
+function cursorKey(cursor: string, attributes: string[]): Record<string, string> | undefined {
   let value: unknown;
   try {
     value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
@@ -130,17 +207,12 @@ export function decodeCursor(
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const entries = Object.entries(value);
-  const allowed = new Set([names.pk, names.sk, names.gsi1pk, names.gsi1sk]);
+  const allowed = new Set(attributes);
   if (entries.length !== allowed.size) return undefined;
   const key: Record<string, string> = {};
   for (const [name, v] of entries) {
     if (!allowed.has(name) || typeof v !== 'string' || v === '') return undefined;
     key[name] = v;
   }
-  // The item key too must be one of this list's items, or DynamoDB rejects it with a 500.
-  const ours =
-    key[names.gsi1pk] === partition &&
-    key[names.sk] === 'item' &&
-    key[names.pk]?.startsWith(itemKeyPrefix) === true;
-  return ours ? key : undefined;
+  return key;
 }
