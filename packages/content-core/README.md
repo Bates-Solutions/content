@@ -28,4 +28,48 @@ import { z } from 'zod';
 const siteArticleSchema = articleSchema.extend({ legacyId: z.string() });
 ```
 
+## Categories
+
+Categories nest through `parentId`, at most `MAX_CATEGORY_DEPTH` (8) levels deep.
+`categoryAncestors` gives the ids above a category for breadcrumbs, and `checkCategoryParent`
+checks a move before it's written: it refuses a category as its own parent (`self`), under one of
+its own descendants (`cycle`), under a parent that doesn't exist (`missing_parent`), or deeper than
+the limit (`too_deep`).
+
+```ts
+import { categoryAncestors } from '@bates-solutions/content-core';
+
+const byId = new Map(categories.map((c) => [c.id, c]));
+const trail = categoryAncestors((id) => byId.get(id), category.id); // parent first
+```
+
+An article credits at most 5 authors and sits in at most 10 categories with at most 15 tags
+(`MAX_ARTICLE_TERMS`, 30, in all), each id once. The storage package writes one index entry per
+term in the article's own transaction, and the cap keeps that within DynamoDB's limits.
+
+## Redirects
+
+A redirect sends an old path to a new path, or to an absolute URL. `normalizePath` puts a path in
+the one form redirects are stored and looked up in: one leading slash, no trailing slash, no `.`,
+`..` or empty segments, consistent percent-encoding, and query parameters sorted, with the
+fragment dropped. Case is kept. It returns undefined for anything that isn't a path on the site.
+
+```ts
+import { normalizePath } from '@bates-solutions/content-core';
+
+normalizePath('/Old//Post/?b=2&a=1#top'); // '/Old/Post?a=1&b=2'
+normalizePath('https://example.com/x'); // undefined
+```
+
+`planRedirect` keeps stored redirects free of chains, so a lookup is always one hop. Given the new
+redirect, the stored redirect from its target (if any) and the stored redirects that point at its
+path, it returns the redirect to store and the redirects to rewrite:
+
+- With B→C stored, adding A→B stores A→C.
+- With X→A stored, adding A→B rewrites it to X→B.
+- A redirect to its own path (`self`) or one that would lead back to itself (`loop`) is refused.
+
+Slug changes need no stored redirect: the storage package keeps a retired slug pointing at its
+item, and the host redirects to the item's current URL.
+
 See the [repository README](https://github.com/Bates-Solutions/content#readme) for the other packages.

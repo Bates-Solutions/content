@@ -34,7 +34,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@bates-solutions/content-core": "^0.1.0"
+    "@bates-solutions/content-core": "^0.2.0"
   },
   "peerDependencies": {
     "@aws-sdk/client-dynamodb": "^3.0.0",

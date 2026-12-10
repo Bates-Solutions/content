@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  MAX_ARTICLE_AUTHORS,
+  MAX_ARTICLE_CATEGORIES,
+  MAX_ARTICLE_TAGS,
+  MAX_ARTICLE_TERMS,
   MAX_BODY_DEPTH,
   articleSchema,
   bodySchema,
@@ -113,5 +117,50 @@ describe('bodySchema', () => {
 
   it('rejects a nested node with no type', () => {
     expect(bodySchema.safeParse({ type: 'doc', content: [{ content: [] }] }).success).toBe(false);
+  });
+});
+
+describe('article term lists', () => {
+  const ids = (n: number, prefix: string) =>
+    Array.from({ length: n }, (_, i) => `${prefix}-${String(i)}`);
+
+  it('caps the lists at 30 terms in all', () => {
+    expect(MAX_ARTICLE_TERMS).toBe(30);
+  });
+
+  it.each([
+    ['authorIds', MAX_ARTICLE_AUTHORS, 'a'],
+    ['categoryIds', MAX_ARTICLE_CATEGORIES, 'c'],
+    ['tagIds', MAX_ARTICLE_TAGS, 't'],
+  ])('accepts %s at its limit (%i) and refuses one more', (field, max, prefix) => {
+    expect(articleSchema.safeParse({ ...article, [field]: ids(max, prefix) }).success).toBe(true);
+    expect(articleSchema.safeParse({ ...article, [field]: ids(max + 1, prefix) }).success).toBe(
+      false
+    );
+  });
+
+  it('accepts every list full at once', () => {
+    const full = {
+      ...article,
+      authorIds: ids(MAX_ARTICLE_AUTHORS, 'a'),
+      categoryIds: ids(MAX_ARTICLE_CATEGORIES, 'c'),
+      tagIds: ids(MAX_ARTICLE_TAGS, 't'),
+    };
+    expect(articleSchema.safeParse(full).success).toBe(true);
+  });
+
+  it.each(['authorIds', 'categoryIds', 'tagIds'])('refuses a repeated id in %s', (field) => {
+    expect(articleSchema.safeParse({ ...article, [field]: ['x', 'y', 'x'] }).success).toBe(false);
+  });
+
+  it('lets hosts extend the article schema at runtime', () => {
+    const extended = articleSchema.extend({ legacyId: z.string() });
+    expect(extended.parse({ ...article, legacyId: 'wp-12' })).toEqual({
+      ...article,
+      legacyId: 'wp-12',
+    });
+    expect(extended.safeParse({ ...article, legacyId: 'wp-12', tagIds: ['t', 't'] }).success).toBe(
+      false
+    );
   });
 });
