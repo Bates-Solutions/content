@@ -1,8 +1,10 @@
 export * from './schemas.js';
 export {
+  MAX_REDIRECT_HOPS,
   MAX_REDIRECT_LENGTH,
   REDIRECT_STATUSES,
   type Redirect,
+  type RedirectLookup,
   type RedirectPlan,
   type RedirectRule,
   type RedirectStatus,
@@ -10,6 +12,7 @@ export {
   normalizePath,
   planRedirect,
   redirectSchema,
+  sitePath,
 } from './redirect.js';
 export {
   type CategoryNode,
