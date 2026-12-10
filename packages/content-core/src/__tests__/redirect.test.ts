@@ -371,6 +371,15 @@ describe('sitePath', () => {
     expect(sitePath(url, origin)).toBeUndefined();
   });
 
+  it('matches any of several origins', () => {
+    const origins = ['https://site.example', 'https://www.site.example'];
+    expect(sitePath('https://www.site.example/a', origins)).toBe('/a');
+    expect(sitePath('https://site.example/a', origins)).toBe('/a');
+    expect(sitePath('https://cdn.site.example/a', origins)).toBeUndefined();
+    expect(sitePath('https://site.example/a', [])).toBeUndefined();
+    expect(() => sitePath('https://site.example/a', [origins[0] ?? '', 'bad'])).toThrow(RangeError);
+  });
+
   it('matches an origin with a port or a trailing slash', () => {
     expect(sitePath('http://localhost:3000/x', 'http://localhost:3000/')).toBe('/x');
     expect(sitePath('http://localhost/x', 'http://localhost:3000')).toBeUndefined();

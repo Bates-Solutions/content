@@ -134,27 +134,34 @@ function splitOrigin(url: string): { host: string; port: string; rest: string } 
 }
 
 /**
- * The normalized path of `url` when it is an absolute URL on the site at
- * `origin` (such as `https://example.com`), or undefined when it is anywhere
- * else. Editors often paste full URLs: convert a redirect target with this
- * before {@link planRedirect}, which never looks behind an absolute URL, so a
- * loop through one would go unnoticed.
+ * The normalized path of `url` when it is an absolute URL on the site, or
+ * undefined when it is anywhere else. `origins` is every origin the site
+ * answers on (such as `https://example.com` and `https://www.example.com`):
+ * list each one that serves or redirects to these paths. Editors often paste
+ * full URLs: convert a redirect target with this before {@link planRedirect},
+ * which never looks behind an absolute URL, so a loop through one would go
+ * unnoticed.
  *
  * Hosts compare without case, http and https count as the same site, and a
  * default port (80 or 443) is the same as none. The fragment is dropped, as
- * {@link normalizePath} does. Throws a RangeError when `origin` is not an
+ * {@link normalizePath} does. Throws a RangeError when an origin is not an
  * http(s) origin with no path.
  */
-export function sitePath(url: string, origin: string): string | undefined {
-  const site = splitOrigin(origin);
-  if (!isAbsoluteUrl(origin) || (site.rest !== '' && site.rest !== '/')) {
-    throw new RangeError(
-      `origin must be an http(s) origin such as https://example.com, got ${origin}`
-    );
-  }
+export function sitePath(url: string, origins: string | readonly string[]): string | undefined {
+  const sites = (typeof origins === 'string' ? [origins] : origins).map((origin) => {
+    const site = splitOrigin(origin);
+    if (!isAbsoluteUrl(origin) || (site.rest !== '' && site.rest !== '/')) {
+      throw new RangeError(
+        `origin must be an http(s) origin such as https://example.com, got ${origin}`
+      );
+    }
+    return site;
+  });
   if (!isAbsoluteUrl(url)) return undefined;
   const target = splitOrigin(url);
-  if (target.host !== site.host || target.port !== site.port) return undefined;
+  if (!sites.some((site) => target.host === site.host && target.port === site.port)) {
+    return undefined;
+  }
   return normalizePath(target.rest.startsWith('/') ? target.rest : `/${target.rest}`);
 }
 
@@ -199,7 +206,13 @@ export const redirectSchema: z.ZodObject<{
 });
 export type Redirect = z.infer<typeof redirectSchema>;
 
-/** The most redirects a request passes through, counted from a new redirect on. */
+/**
+ * The most redirects {@link planRedirect} lets a request pass through,
+ * counted from the new redirect on. Redirects already pointing at it aren't
+ * counted: a temporary redirect added at the end of a chain leaves them as
+ * they are, so a chain built from its far end can grow past this one
+ * temporary redirect at a time.
+ */
 export const MAX_REDIRECT_HOPS = 5;
 
 /** The fields {@link planRedirect} works on; a stored redirect carries more. */
@@ -220,8 +233,8 @@ export type RedirectLookup = (
  *
  * - `self`: the redirect points at its own path.
  * - `loop`: following the redirect leads back to its own path.
- * - `too_long`: following it takes a request through more than
- *   {@link MAX_REDIRECT_HOPS} redirects.
+ * - `too_long`: following it, starting at its own path, takes a request
+ *   through more than {@link MAX_REDIRECT_HOPS} redirects.
  */
 export type RedirectPlan<T extends RedirectRule> =
   | { ok: true; redirect: RedirectRule; rewrites: T[] }
