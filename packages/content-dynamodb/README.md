@@ -110,8 +110,9 @@ article has referenced carries `refVersion`, which each new reference moves on.
   `conflict`, and the caller retries.
 - **Upgrading from 0.2.** 0.2 wrote no term memberships, and 0.3 doesn't backfill them. An
   article stored by 0.2 is missing from its archives, and its terms can be removed while it still
-  references them. Updates don't repair it, since they write memberships only for terms they add.
-  Use 0.3 on a table with no 0.2 articles.
+  references them. A content edit writes memberships only for terms it adds. A status change
+  (publish, unpublish, archive) writes them all, but without checking that the terms still exist,
+  so it can index a term removed in the meantime. Use 0.3 on a table with no 0.2 articles.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.
 - **Item size.** DynamoDB items are capped at 400 KB, body included.
