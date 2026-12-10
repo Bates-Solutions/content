@@ -108,7 +108,8 @@ export function childKey(
 
 /**
  * The category tree's version: every change to the tree's shape (a category
- * created under a parent, moved, or removed) writes it, conditioned on the
+ * writes it, conditioned on the
+ * writes it,
  * version read before checking the tree. Of two structural changes that
  * overlap, one fails as a `conflict`, so racing moves cannot make a cycle or
  * a tree too deep, and a parent cannot vanish under a new child.
