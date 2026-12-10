@@ -38,22 +38,24 @@ The store needs a string partition key and sort key, and one global secondary in
 partition and sort key that **projects ALL attributes**. The default names are `pk`, `sk`, and
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
-names must differ, and none may be an item field (such as `id`) or `kind`, `rev` or `version`.
+names must differ, and none may be an item field (such as `id`) or `kind`, `rev`, `version`,
+`articleId` or `refVersion`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
 
 Items it writes, for prefix `<p>`:
 
-| Item                    | Partition key                                            | Sort key      | Index partition              | Index sort key |
-| ----------------------- | -------------------------------------------------------- | ------------- | ---------------------------- | -------------- |
-| Article or page         | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>` | `<time>#<id>`  |
-| Article slug claim      | `<p>#slug#article#<slug>`                                | `slug`        |                              |                |
-| Page slug claim         | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                              |                |
-| Category, tag or author | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`             | `<name>#<id>`  |
-| Term slug claim         | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                              |                |
-| Category child entry    | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                              |                |
-| Category tree version   | `<p>#category#tree`                                      | `tree`        |                              |                |
+| Item                    | Partition key                                            | Sort key      | Index partition                         | Index sort key |
+| ----------------------- | -------------------------------------------------------- | ------------- | --------------------------------------- | -------------- |
+| Article or page         | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>`            | `<time>#<id>`  |
+| Article slug claim      | `<p>#slug#article#<slug>`                                | `slug`        |                                         |                |
+| Page slug claim         | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                                         |                |
+| Category, tag or author | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`                        | `<name>#<id>`  |
+| Term slug claim         | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                                         |                |
+| Category child entry    | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                                         |                |
+| Category tree version   | `<p>#category#tree`                                      | `tree`        |                                         |                |
+| Term membership         | `<p>#terms#<kind>#<termId>`                              | `<articleId>` | `<p>#article#<kind>#<termId>#published` | `<time>#<id>`  |
 
 Ids and slugs in keys are URI-encoded. A prefix may hold only letters, digits and `_ . : -`, so one
 site's keys can never fall inside another's. The index sort time is `publishedAt` for published
@@ -61,7 +63,10 @@ and archived items, `scheduledFor` for scheduled ones and `updatedAt` otherwise,
 is the term's name in lower case, joined to the id by U+0000 (written `#` in the table), so a name
 sorts before longer names that start with it. A top-level category's child entry has an empty
 `<parentId>`.
-Items also carry `kind` and `rev` attributes; the tree version item carries `version`.
+Items also carry `kind` and `rev` attributes; the tree version item carries `version`. A term
+membership is one article's reference to one term. Only a published article's memberships carry
+index keys, so a term's archive partition holds its published articles and nothing else. A term an
+article has referenced carries `refVersion`, which each new reference moves on.
 
 ## Behaviour
 
@@ -80,8 +85,20 @@ Items also carry `kind` and `rev` attributes; the tree version item carries `ver
   100 a page, with an opaque cursor. Index reads are eventually consistent.
 - **Terms.** `categories`, `tags` and `authors` each have `create`, `get`, `getBySlug`, `update`,
   `remove` and `list`, with the same revisions and results as articles. Slugs are unique per kind
-  across the site. `list()` reads the index by name, case ignored. Terms have no workflow, and
-  `remove` doesn't yet check whether articles still reference the term.
+  across the site. `list()` reads the index by name, case ignored. Terms have no workflow.
+  `remove` refuses a term any article references, draft or published (`in_use`).
+- **Term references.** An article may reference only terms that exist: a create or update naming
+  any that don't returns `{ ok: false, error: 'term_missing', missing }`, listing each missing
+  `{ kind, id }`. The check is part of the article's write, and a term remove is conditioned on
+  the term's `refVersion` as it read it, so a term removed while an article adds it, or an article
+  adding a term while it is removed, can't leave a dangling reference: one side returns
+  `term_missing` or `conflict`. An article write touches only the memberships that change; one
+  that swaps every term of an article at content-core's caps (5 authors, 10 categories, 15 tags)
+  is 93 transaction items, inside DynamoDB's limit of 100.
+- **Archives.** `articles.listByTerm(kind, termId)` lists a term's published articles, newest
+  first by `publishedAt`, with the same limit and cursor as `list`. It reads the index, then the
+  articles, and leaves out any the index still lists but that are no longer published or no longer reference
+  the term.
 - **Category tree.** `create` and `update` refuse a parent that doesn't exist (`parent_missing`),
   that would make a category its own ancestor (`parent_cycle`), or that would put the category or
   anything under it deeper than content-core's `MAX_CATEGORY_DEPTH` (`too_deep`). `remove` refuses
@@ -91,6 +108,11 @@ Items also carry `kind` and `rev` attributes; the tree version item carries `ver
   writes the site's tree version, conditioned on the version it read before checking, so two
   overlapping changes can't together make a cycle, a tree too deep or an orphan: one returns
   `conflict`, and the caller retries.
+- **Upgrading from 0.2.** 0.2 wrote no term memberships, and 0.3 doesn't backfill them. An
+  article stored by 0.2 is missing from its archives, and its terms can be removed while it still
+  references them. A content edit writes memberships only for terms it adds. A status change
+  (publish, unpublish, archive) writes them all, but without checking that the terms still exist,
+  so it can index a term removed in the meantime. Use 0.3 on a table with no 0.2 articles.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.
 - **Item size.** DynamoDB items are capped at 400 KB, body included.

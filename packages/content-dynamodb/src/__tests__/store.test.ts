@@ -46,9 +46,17 @@ let tableName = '';
 let drop: () => Promise<void> = () => Promise.resolve();
 let n = 0;
 
-/** A store on a fresh prefix, so tests share the table without seeing each other. */
-function store(prefix = `site${String(++n)}`): ContentStore {
-  return createContentStore({ client: documentClient(), tableName, prefix });
+/** The author the article fixtures credit: articles may only reference terms that exist. */
+const AUTHOR = { id: 'au-1', slug: 'au-1', name: 'Author' };
+
+/**
+ * A store on a fresh prefix, so tests share the table without seeing each
+ * other, holding the fixtures' author.
+ */
+async function store(prefix = `site${String(++n)}`): Promise<ContentStore> {
+  const s = createContentStore({ client: documentClient(), tableName, prefix });
+  await s.authors.create(AUTHOR);
+  return s;
 }
 
 /**
@@ -85,7 +93,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
   describe('create and read', () => {
     it('writes a draft at rev 1, readable by id and slug', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       const created = await articles.create(article('a1', 'hello-world'), T0);
       expect(created).toEqual({
         ok: true,
@@ -106,7 +114,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('ignores workflow fields passed in, so a new item is always a draft', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       const sneaky = {
         ...article('a1'),
         status: 'published',
@@ -118,7 +126,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('refuses a duplicate id or slug, and writes nothing', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create(article('a1', 'one'), T0);
       expect(await articles.create(article('a1', 'other'), T0)).toEqual({
         ok: false,
@@ -133,7 +141,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('reports schema issues instead of writing', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       const result = await articles.create({ ...article('a1'), slug: 'Not A Slug' }, T0);
       expect(result).toMatchObject({ ok: false, error: 'invalid' });
       expect(!result.ok && 'issues' in result && result.issues[0]?.path).toEqual(['slug']);
@@ -141,14 +149,14 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('throws on a clock value without an offset', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await expect(articles.create(article('a1'), '2026-12-09 12:00')).rejects.toThrow(RangeError);
     });
   });
 
   describe('update', () => {
     it('changes content, bumps rev, and refuses a stale rev', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create({ ...article('a1'), excerpt: 'old' }, T0);
       const updated = await articles.update('a1', 1, { title: 'New', excerpt: undefined }, T1);
       expect(updated.ok && updated.value.rev).toBe(2);
@@ -170,7 +178,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
     it('refuses a write when another lands between its read and write', async () => {
       const prefix = 'race-put';
-      const other = store(prefix).articles;
+      const other = (await store(prefix)).articles;
       await other.create(article('a1'), T0);
       const { articles } = racing(prefix, PutCommand, () =>
         other.update('a1', 1, { title: 'Theirs' }, T1)
@@ -184,7 +192,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
     it('refuses a slug move when an edit lands between its read and write', async () => {
       const prefix = 'race-move';
-      const other = store(prefix).articles;
+      const other = (await store(prefix)).articles;
       await other.create(article('a1', 'start'), T0);
       const { articles } = racing(prefix, TransactWriteCommand, () =>
         other.update('a1', 1, { title: 'Theirs' }, T1)
@@ -198,7 +206,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('never changes workflow or audit fields', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create(article('a1'), T0);
       const sneaky = {
         status: 'published',
@@ -216,7 +224,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('moves the slug claim with the slug', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create(article('a1', 'first'), T0);
       const moved = await articles.update('a1', 1, { slug: 'second' }, T1);
       expect(moved.ok).toBe(true);
@@ -227,7 +235,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('refuses a taken slug and leaves both items as they were', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create(article('a1', 'one'), T0);
       await articles.create(article('a2', 'two'), T0);
       expect(await articles.update('a2', 1, { slug: 'one' }, T1)).toEqual({
@@ -242,7 +250,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
   describe('workflow', () => {
     it('applies actions with role rules and lists by status', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create(article('a1'), T0);
       await articles.create(article('a2'), T1);
 
@@ -272,9 +280,9 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
     it('refuses an action when an edit lands between its read and write', async () => {
       const prefix = 'race-act';
-      const other = store(prefix).articles;
+      const other = (await store(prefix)).articles;
       await other.create(article('a1'), T0);
-      const { articles } = racing(prefix, PutCommand, () =>
+      const { articles } = racing(prefix, TransactWriteCommand, () =>
         other.update('a1', 1, { title: 'Theirs' }, T1)
       );
       expect(await articles.act('a1', 1, { type: 'publish' }, author, T2)).toEqual({
@@ -286,10 +294,10 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
     it('skips a due item unscheduled after the index read', async () => {
       const prefix = 'race-due';
-      const other = store(prefix).articles;
+      const other = (await store(prefix)).articles;
       await other.create(article('a1'), T0);
       await other.act('a1', 1, { type: 'schedule', at: T1 }, author, T0);
-      const { articles } = racing(prefix, PutCommand, () =>
+      const { articles } = racing(prefix, TransactWriteCommand, () =>
         other.act('a1', 2, { type: 'unschedule' }, author, T1)
       );
       expect(await articles.publishDue(T2)).toEqual({ published: [], failed: [] });
@@ -298,13 +306,13 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
     it('keeps publishing past a write that throws, and reports both', async () => {
       const prefix = 'due-throws';
-      const other = store(prefix).articles;
+      const other = (await store(prefix)).articles;
       for (const id of ['a1', 'a2', 'a3']) {
         await other.create(article(id), T0);
         await other.act(id, 1, { type: 'schedule', at: T1 }, author, T0);
       }
       const throttled = new Error('Rate exceeded');
-      const { articles } = racing(prefix, PutCommand, () => Promise.reject(throttled));
+      const { articles } = racing(prefix, TransactWriteCommand, () => Promise.reject(throttled));
       const result = await articles.publishDue(T2);
       expect(result.failed).toEqual([{ id: 'a1', error: throttled }]);
       expect(result.published).toEqual(['a2', 'a3']);
@@ -313,7 +321,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('removes workflow fields the new state leaves out', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create(article('a1'), T0);
       await articles.act('a1', 1, { type: 'schedule', at: T3 }, author, T1);
       const back = await articles.act('a1', 2, { type: 'unschedule' }, author, T2);
@@ -323,7 +331,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('publishes scheduled items once they are due, dated at their schedule', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create(article('a1'), T0);
       await articles.create(article('a2'), T0);
       await articles.act('a1', 1, { type: 'schedule', at: T2 }, author, T0);
@@ -344,7 +352,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
   describe('list', () => {
     it('pages newest first with a cursor, and refuses a cursor from another list', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       for (const [i, at] of [T0, T1, T2].entries()) {
         await articles.create(article(`a${String(i)}`), at);
       }
@@ -363,8 +371,8 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
   describe('sites', () => {
     it('keeps prefixes apart: same slugs, separate lists', async () => {
-      const one = store('alpha');
-      const two = store('beta');
+      const one = await store('alpha');
+      const two = await store('beta');
       expect((await one.articles.create(article('a1', 'shared'), T0)).ok).toBe(true);
       expect((await two.articles.create(article('a1', 'shared'), T0)).ok).toBe(true);
       await one.articles.act('a1', 1, { type: 'publish' }, author, T1);
@@ -374,7 +382,9 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('refuses a prefix that could reach into another', () => {
-      expect(() => store('a#b')).toThrow(RangeError);
+      expect(() =>
+        createContentStore({ client: documentClient(), tableName, prefix: 'a#b' })
+      ).toThrow(RangeError);
     });
 
     it.each([
@@ -389,12 +399,13 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('ignores undefined key names, keeping the defaults', async () => {
-      const { articles } = createContentStore({
+      const { articles, authors } = createContentStore({
         client: documentClient(),
         tableName,
         prefix: 'undefined-names',
         keyNames: { pk: undefined } as unknown as { pk: string },
       });
+      await authors.create(AUTHOR);
       expect((await articles.create(article('a1'), T0)).ok).toBe(true);
     });
 
@@ -408,7 +419,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
   describe('pages', () => {
     it('makes slugs unique among siblings only', async () => {
-      const { pages } = store();
+      const { pages } = await store();
       await pages.create(page('about', 'about'), T0);
       await pages.create(page('contact', 'contact'), T0);
       expect((await pages.create(page('p1', 'team', 'about'), T0)).ok).toBe(true);
@@ -422,7 +433,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('moves the claim when a page changes parent', async () => {
-      const { pages } = store();
+      const { pages } = await store();
       await pages.create(page('p1', 'team', 'about'), T0);
       expect((await pages.update('p1', 1, { parentId: 'company' }, T1)).ok).toBe(true);
       expect(await pages.getBySlug('team', 'about')).toBeUndefined();
@@ -432,7 +443,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
   describe('remove', () => {
     it('deletes the item and frees its slug, on the current rev only', async () => {
-      const { articles } = store();
+      const { articles } = await store();
       await articles.create(article('a1', 'gone'), T0);
       expect(await articles.remove('a1', 2)).toEqual({ ok: false, error: 'conflict' });
       expect(await articles.remove('a1', 1)).toEqual({ ok: true, value: null });
@@ -443,7 +454,7 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
 
     it('refuses a delete when an edit lands between its read and write', async () => {
       const prefix = 'race-remove';
-      const other = store(prefix).articles;
+      const other = (await store(prefix)).articles;
       await other.create(article('a1', 'kept'), T0);
       const { articles } = racing(prefix, TransactWriteCommand, () =>
         other.update('a1', 1, { title: 'Theirs' }, T1)
@@ -467,12 +478,13 @@ describe.skipIf(endpoint === undefined)('custom key names', () => {
   });
 
   it('works on a table with other attribute and index names', async () => {
-    const { articles } = createContentStore({
+    const { articles, authors } = createContentStore({
       client: documentClient(),
       tableName: custom,
       prefix: 'site',
       keyNames: names,
     });
+    await authors.create(AUTHOR);
     await articles.create(article('a1', 'hi'), T0);
     expect((await articles.getBySlug('hi'))?.item.id).toBe('a1');
     expect((await articles.list('draft')).items).toHaveLength(1);

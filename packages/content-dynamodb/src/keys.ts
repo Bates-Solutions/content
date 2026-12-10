@@ -117,6 +117,33 @@ export function treeKey(prefix: string): Key {
   return { pk: `${prefix}#category#tree`, sk: 'tree' };
 }
 
+/**
+ * The base-table partition holding a term's memberships: one item per article
+ * that references the term, keyed by the article's id. A term remove reads it
+ * to see whether the term is still in use.
+ */
+export function membershipPartition(prefix: string, kind: TermKind, termId: string): string {
+  return `${prefix}#terms#${kind}#${part(termId)}`;
+}
+
+/** One article's membership of a term. */
+export function membershipKey(
+  prefix: string,
+  kind: TermKind,
+  termId: string,
+  articleId: string
+): Key {
+  return { pk: membershipPartition(prefix, kind, termId), sk: part(articleId) };
+}
+
+/**
+ * The index partition of a term's archive: memberships of published articles
+ * only, sorted by `publishedAt` like the published status list.
+ */
+export function archivePartition(prefix: string, kind: TermKind, termId: string): string {
+  return `${prefix}#article#${kind}#${part(termId)}#published`;
+}
+
 /** The index partition listing one kind of item in one status. */
 export function statusPartition(prefix: string, kind: ItemKind, status: ContentStatus): string {
   return `${prefix}#${kind}#status#${status}`;
@@ -195,6 +222,21 @@ export function decodeTableCursor(
 ): Record<string, string> | undefined {
   const key = cursorKey(cursor, [names.pk, names.sk]);
   return key?.[names.pk] === partition ? key : undefined;
+}
+
+/**
+ * `decodeCursor` for a term's archive: the index partition must be the
+ * archive's, and the item key one of that term's memberships.
+ */
+export function decodeArchiveCursor(
+  cursor: string,
+  names: KeyNames,
+  partition: string,
+  membershipPartition: string
+): Record<string, string> | undefined {
+  const key = cursorKey(cursor, [names.pk, names.sk, names.gsi1pk, names.gsi1sk]);
+  if (key === undefined) return undefined;
+  return key[names.gsi1pk] === partition && key[names.pk] === membershipPartition ? key : undefined;
 }
 
 /** The cursor's key, when it holds exactly the given attributes, each a non-empty string. */
