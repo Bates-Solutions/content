@@ -117,6 +117,56 @@ function isAbsoluteUrl(value: string): boolean {
   return port === undefined || (Number(port) >= 1 && Number(port) <= 65_535);
 }
 
+/** Scheme, host and port at the start of an absolute URL. */
+const ORIGIN = /^(https?):\/\/([^/?#:]+)(?::(\d+))?/i;
+
+/** The host, the port (empty when it is the scheme's default) and the rest of a URL. */
+function splitOrigin(url: string): { host: string; port: string; rest: string } {
+  const match = ORIGIN.exec(url);
+  const scheme = (match?.[1] ?? '').toLowerCase();
+  const port = match?.[3];
+  const defaultPort = scheme === 'https' ? 443 : 80;
+  return {
+    host: (match?.[2] ?? '').toLowerCase(),
+    port: port === undefined || Number(port) === defaultPort ? '' : String(Number(port)),
+    rest: url.slice(match?.[0].length ?? 0),
+  };
+}
+
+/**
+ * The normalized path of `url` when it is an absolute URL on the site, or
+ * undefined when it is anywhere else. `origins` is every origin the site
+ * answers on (such as `https://example.com` and `https://www.example.com`):
+ * list each one that serves or redirects to these paths. Editors often paste
+ * full URLs: convert a redirect target with this before {@link planRedirect},
+ * which never looks behind an absolute URL, so a loop through one would go
+ * unnoticed.
+ *
+ * Hosts compare without case, http and https count as the same site, and a
+ * default port (80 or 443) is the same as none. The fragment is dropped, as
+ * {@link normalizePath} does. Throws a RangeError when the list is empty or an
+ * origin is not an http(s) origin with no path.
+ */
+export function sitePath(url: string, origins: string | readonly string[]): string | undefined {
+  const list = typeof origins === 'string' ? [origins] : origins;
+  if (list.length === 0) throw new RangeError('origins must list at least one origin');
+  const sites = list.map((origin) => {
+    const site = splitOrigin(origin);
+    if (!isAbsoluteUrl(origin) || (site.rest !== '' && site.rest !== '/')) {
+      throw new RangeError(
+        `origin must be an http(s) origin such as https://example.com, got ${origin}`
+      );
+    }
+    return site;
+  });
+  if (!isAbsoluteUrl(url)) return undefined;
+  const target = splitOrigin(url);
+  if (!sites.some((site) => target.host === site.host && target.port === site.port)) {
+    return undefined;
+  }
+  return normalizePath(target.rest.startsWith('/') ? target.rest : `/${target.rest}`);
+}
+
 /** A path already in {@link normalizePath} form. */
 const redirectPathSchema = z
   .string()
@@ -158,6 +208,15 @@ export const redirectSchema: z.ZodObject<{
 });
 export type Redirect = z.infer<typeof redirectSchema>;
 
+/**
+ * The most redirects {@link planRedirect} lets a request pass through,
+ * counted from the new redirect on (and from each redirect it rewrites).
+ * Only those are checked: a redirect that points at one of them, or further
+ * up the chain, isn't counted, so its chain can grow past this. A redirect
+ * added at the end of a chain lengthens every chain that leads into it.
+ */
+export const MAX_REDIRECT_HOPS = 5;
+
 /** The fields {@link planRedirect} works on; a stored redirect carries more. */
 export interface RedirectRule {
   from: string;
@@ -165,57 +224,80 @@ export interface RedirectRule {
   status: RedirectStatus;
 }
 
+/** Finds the stored redirect for a normalized path, if there is one. */
+export type RedirectLookup = (
+  from: string
+) => RedirectRule | undefined | PromiseLike<RedirectRule | undefined>;
+
 /**
  * The result of {@link planRedirect}. On success, store `redirect` and write
  * every entry of `rewrites`; on failure, store nothing:
  *
  * - `self`: the redirect points at its own path.
- * - `loop`: following the target leads back to the redirect's own path.
- * - `temporary`: collapsing would run through a temporary (302 or 307)
- *   redirect, turning it into a permanent one that browsers cache.
+ * - `loop`: following the redirect leads back to its own path.
+ * - `too_long`: following it, starting at its own path, takes a request
+ *   through more than {@link MAX_REDIRECT_HOPS} redirects.
  */
 export type RedirectPlan<T extends RedirectRule> =
   | { ok: true; redirect: RedirectRule; rewrites: T[] }
-  | { ok: false; error: 'self' | 'loop' | 'temporary' };
+  | { ok: false; error: 'self' | 'loop' | 'too_long' };
 
 /**
- * Plans adding (or changing) the redirect `next`, keeping the stored set free
- * of chains, so a lookup is always one hop:
+ * Plans adding (or changing) the redirect `next`, collapsing chains through
+ * permanent (301 or 308) redirects so most lookups take one hop:
  *
- * - `target` is the stored redirect whose `from` is `next.to`, if any. With
- *   B→C stored, adding A→B stores A→C.
+ * - `lookup` finds a stored redirect by its path. With B→C stored as
+ *   permanent, adding A→B stores A→C.
  * - `incoming` are the stored redirects whose `to` is `next.from`. With X→A
- *   stored, adding A→B rewrites it to X→B (or X→C, as above). Each keeps its
- *   own status and other fields.
+ *   stored, adding a permanent A→B rewrites it to X→B (or X→C, as above).
+ *   Each keeps its own status and other fields.
  *
- * Chains never collapse through a temporary (302 or 307) redirect, since
- * that would make it permanent: adding A→B when B→C is temporary, or adding a
- * temporary A→B while redirects point at A, is refused with `temporary`. Point
- * the redirect straight at where it should go instead. A permanent hop may end
- * in a temporary one: with B→C stored as 301, a temporary A→B stores A→C as
- * temporary, and X→A stored as 302 is rewritten to X→B still as 302.
+ * A temporary (302 or 307) redirect is never collapsed through, since that
+ * would make it permanent. Adding A→B when B→C is temporary stores A→B, and a
+ * temporary A→B leaves X→A as it is; a request then takes one hop more. A
+ * permanent hop may end in a temporary one: with B→C stored as 301, a
+ * temporary A→B stores A→C, still temporary.
  *
- * Both paths must already be normalized. Because the stored set has no chains,
- * `target.to` is final; an absolute URL target never has a `target`.
+ * Collapsing is final: once A→B and B→C are stored as A→C, making B→C
+ * temporary later leaves A→C permanent. Change A's redirect as well if it
+ * should follow B.
+ *
+ * Both paths must be normalized. An absolute URL target is never looked up:
+ * convert one on the site's own origin with {@link sitePath} first. `lookup`
+ * is called at most {@link MAX_REDIRECT_HOPS} + 1 times.
  */
-export function planRedirect<T extends RedirectRule>(
+export async function planRedirect<T extends RedirectRule>(
   next: RedirectRule,
-  target: RedirectRule | undefined,
+  lookup: RedirectLookup,
   incoming: readonly T[]
-): RedirectPlan<T> {
+): Promise<RedirectPlan<T>> {
   if (next.to === next.from) return { ok: false, error: 'self' };
-  const via = target?.from === next.to ? target : undefined;
+  const find = async (path: string): Promise<RedirectRule | undefined> => {
+    if (!path.startsWith('/')) return undefined;
+    const rule = await lookup(path);
+    return rule?.from === path ? rule : undefined;
+  };
+  const target = await find(next.to);
+  const via = target !== undefined && !isTemporaryRedirect(target.status) ? target : undefined;
   const to = via?.to ?? next.to;
-  if (to === next.from) return { ok: false, error: 'loop' };
-  const pointing = incoming.filter((rule) => rule.to === next.from && rule.from !== next.from);
-  const rewrites = pointing.map((rule) => ({ ...rule, to }));
+
+  // Follow where the redirect leads, counting the hops a request takes.
+  let current = to;
+  let ahead = via === undefined ? target : await find(to);
+  for (let hops = 1; ; hops += 1) {
+    if (current === next.from) return { ok: false, error: 'loop' };
+    if (ahead === undefined) break;
+    if (hops === MAX_REDIRECT_HOPS) return { ok: false, error: 'too_long' };
+    current = ahead.to;
+    ahead = await find(current);
+  }
+
+  const rewrites = isTemporaryRedirect(next.status)
+    ? []
+    : incoming
+        .filter((rule) => rule.to === next.from && rule.from !== next.from)
+        .map((rule) => ({ ...rule, to }));
   // A rewritten redirect that would now point at itself is the loop's other end.
   if (rewrites.some((rule) => rule.from === rule.to)) return { ok: false, error: 'loop' };
-  if (via !== undefined && isTemporaryRedirect(via.status)) {
-    return { ok: false, error: 'temporary' };
-  }
-  if (pointing.length > 0 && isTemporaryRedirect(next.status)) {
-    return { ok: false, error: 'temporary' };
-  }
   return { ok: true, redirect: { from: next.from, to, status: next.status }, rewrites };
 }

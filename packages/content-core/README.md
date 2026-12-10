@@ -66,16 +66,34 @@ a WordPress `?p=` link). To let tracking parameters through, look up the path wi
 and, when that finds nothing, the path without it. A path target has no `#fragment`; to land on a
 section, use an absolute URL.
 
-`planRedirect` keeps stored redirects free of chains, so a lookup is always one hop. Given the new
-redirect, the stored redirect from its target (if any) and the stored redirects that point at its
-path, it returns the redirect to store and the redirects to rewrite:
+`planRedirect` collapses chains through permanent (301 or 308) redirects, so most lookups take one
+hop. Given the new redirect, a `lookup` for stored redirects by path and the stored redirects that
+point at its path, it resolves to the redirect to store and the redirects to rewrite:
 
-- With B→C stored, adding A→B stores A→C.
-- With X→A stored, adding A→B rewrites it to X→B.
-- A redirect to its own path (`self`) or one that would lead back to itself (`loop`) is refused.
-- Chains never collapse through a temporary (302 or 307) redirect, which would make it permanent:
-  adding A→B when B→C is temporary, or a temporary A→B while redirects point at A, is refused
-  (`temporary`). Point the redirect straight at its destination instead.
+- With B→C stored as permanent, adding A→B stores A→C.
+- With X→A stored, adding a permanent A→B rewrites it to X→B.
+- A temporary (302 or 307) redirect is never collapsed through, which would make it permanent:
+  with B→C temporary, adding A→B stores A→B, and a temporary A→B leaves X→A as it is. A request
+  then takes one hop more.
+- A redirect to its own path (`self`), one that leads back to itself (`loop`), or one that sends a
+  request from its own path through more than `MAX_REDIRECT_HOPS` redirects (`too_long`) is
+  refused. Only the new redirect and the redirects it rewrites are counted: a redirect further up
+  the chain isn't, so a redirect added at the end of a chain can take the chains that lead into it
+  past the limit.
+- Collapsing is final: once A→B and B→C are stored as A→C, making B→C temporary later leaves A→C
+  permanent. Change A's redirect too if it should follow B.
+
+An absolute URL target is never looked up, so a loop through the site's own URL would go
+unnoticed. Convert a pasted full URL with `sitePath` first, listing every origin the site answers
+on:
+
+```ts
+import { sitePath } from '@bates-solutions/content-core';
+
+sitePath('https://example.com/New/#top', 'https://example.com'); // '/New'
+sitePath('https://www.example.com/x', ['https://example.com', 'https://www.example.com']); // '/x'
+sitePath('https://other.example/x', 'https://example.com'); // undefined: keep the URL
+```
 
 Slug changes need no stored redirect: the storage package keeps a retired slug pointing at its
 item, and the host redirects to the item's current URL.

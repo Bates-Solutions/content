@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_REDIRECT_HOPS,
   MAX_REDIRECT_LENGTH,
   isTemporaryRedirect,
   type RedirectRule,
+  type RedirectStatus,
   normalizePath,
   planRedirect,
   redirectSchema,
+  sitePath,
 } from '../redirect.js';
 
 describe('normalizePath', () => {
@@ -134,27 +137,48 @@ describe('isTemporaryRedirect', () => {
 });
 
 describe('planRedirect', () => {
-  const rule = (from: string, to: string): RedirectRule => ({ from, to, status: 301 });
+  const rule = (from: string, to: string, status: RedirectStatus = 301): RedirectRule => ({
+    from,
+    to,
+    status,
+  });
 
-  it('stores a plain redirect', () => {
-    expect(planRedirect(rule('/a', '/b'), undefined, [])).toStrictEqual({
+  /** A store of redirects; `reads` lists every path looked up. */
+  function store(...rules: RedirectRule[]) {
+    const byPath = new Map(rules.map((stored) => [stored.from, stored]));
+    const reads: string[] = [];
+    const lookup = (from: string) => {
+      reads.push(from);
+      return Promise.resolve(byPath.get(from));
+    };
+    return { lookup, reads };
+  }
+
+  const plan = (next: RedirectRule, stored: RedirectRule[] = [], incoming: RedirectRule[] = []) =>
+    planRedirect(next, store(...stored).lookup, incoming);
+
+  it('stores a plain redirect', async () => {
+    expect(await plan(rule('/a', '/b'))).toStrictEqual({
       ok: true,
       redirect: rule('/a', '/b'),
       rewrites: [],
     });
   });
 
-  it('collapses onto the target redirect: B→C stored, A→B stores A→C', () => {
-    const plan = planRedirect(rule('/a', '/b'), rule('/b', '/c'), []);
-    expect(plan).toStrictEqual({ ok: true, redirect: rule('/a', '/c'), rewrites: [] });
+  it.each([301, 308] as const)('collapses through a permanent %i target', async (status) => {
+    expect(await plan(rule('/a', '/b'), [rule('/b', '/c', status)])).toStrictEqual({
+      ok: true,
+      redirect: rule('/a', '/c'),
+      rewrites: [],
+    });
   });
 
-  it('rewrites redirects into the path: X→A stored, A→B rewrites X→B', () => {
+  it('rewrites redirects into the path: X→A stored, A→B rewrites X→B', async () => {
     const incoming = [
-      { ...rule('/x', '/a'), status: 302 as const, rev: 4 },
+      { ...rule('/x', '/a', 302), rev: 4 },
       { ...rule('/y', '/a'), rev: 1 },
     ];
-    expect(planRedirect(rule('/a', '/b'), undefined, incoming)).toStrictEqual({
+    expect(await planRedirect(rule('/a', '/b'), store().lookup, incoming)).toStrictEqual({
       ok: true,
       redirect: rule('/a', '/b'),
       rewrites: [
@@ -164,94 +188,222 @@ describe('planRedirect', () => {
     });
   });
 
-  it('collapses both ways at once', () => {
-    const plan = planRedirect(rule('/a', '/b'), rule('/b', '/c'), [rule('/x', '/a')]);
-    expect(plan).toStrictEqual({
+  it('collapses both ways at once', async () => {
+    expect(await plan(rule('/a', '/b'), [rule('/b', '/c')], [rule('/x', '/a')])).toStrictEqual({
       ok: true,
       redirect: rule('/a', '/c'),
       rewrites: [rule('/x', '/c')],
     });
   });
 
-  it('ignores incoming redirects that do not point at the path, and the path itself', () => {
-    const plan = planRedirect(rule('/a', '/b'), undefined, [rule('/x', '/q'), rule('/a', '/a')]);
-    expect(plan).toStrictEqual({ ok: true, redirect: rule('/a', '/b'), rewrites: [] });
-  });
-
-  it('keeps the new status and ignores a target that is not for its path', () => {
-    const plan = planRedirect({ ...rule('/a', '/b'), status: 308 }, rule('/z', '/c'), []);
-    expect(plan).toStrictEqual({
+  it('ignores incoming redirects that do not point at the path, and the path itself', async () => {
+    expect(await plan(rule('/a', '/b'), [], [rule('/x', '/q'), rule('/a', '/a')])).toStrictEqual({
       ok: true,
-      redirect: { from: '/a', to: '/b', status: 308 },
+      redirect: rule('/a', '/b'),
       rewrites: [],
     });
   });
 
-  it('never collapses an absolute URL target', () => {
-    const plan = planRedirect(rule('/a', 'https://other.example.com/b'), undefined, [
-      rule('/x', '/a'),
-    ]);
-    expect(plan).toStrictEqual({
+  it('keeps the new status and ignores a lookup result for another path', async () => {
+    const lookup = () => rule('/z', '/c');
+    expect(await planRedirect(rule('/a', '/b', 308), lookup, [])).toStrictEqual({
       ok: true,
-      redirect: rule('/a', 'https://other.example.com/b'),
-      rewrites: [rule('/x', 'https://other.example.com/b')],
+      redirect: rule('/a', '/b', 308),
+      rewrites: [],
     });
   });
 
-  it('refuses a redirect to itself', () => {
-    expect(planRedirect(rule('/a', '/a'), undefined, [])).toStrictEqual({
-      ok: false,
-      error: 'self',
+  it('never looks up an absolute URL target', async () => {
+    const { lookup, reads } = store();
+    const target = 'https://other.example.com/b';
+    expect(await planRedirect(rule('/a', target), lookup, [rule('/x', '/a')])).toStrictEqual({
+      ok: true,
+      redirect: rule('/a', target),
+      rewrites: [rule('/x', target)],
     });
+    expect(reads).toStrictEqual([]);
   });
 
-  it('refuses a loop through the target: B→A stored, A→B', () => {
-    expect(planRedirect(rule('/a', '/b'), rule('/b', '/a'), [rule('/b', '/a')])).toStrictEqual({
+  it('refuses a redirect to itself', async () => {
+    expect(await plan(rule('/a', '/a'))).toStrictEqual({ ok: false, error: 'self' });
+  });
+
+  it('refuses a loop through the target: B→A stored, A→B', async () => {
+    expect(await plan(rule('/a', '/b'), [rule('/b', '/a')], [rule('/b', '/a')])).toStrictEqual({
       ok: false,
       error: 'loop',
     });
   });
 
-  it('refuses to collapse through a temporary target', () => {
-    for (const status of [302, 307] as const) {
-      expect(planRedirect(rule('/a', '/b'), { ...rule('/b', '/c'), status }, [])).toStrictEqual({
-        ok: false,
-        error: 'temporary',
+  it('refuses a loop through a chain of temporary redirects', async () => {
+    const stored = [rule('/a', '/b', 302), rule('/b', '/c', 307)];
+    expect(await plan(rule('/c', '/a'), stored, [rule('/b', '/c', 307)])).toStrictEqual({
+      ok: false,
+      error: 'loop',
+    });
+  });
+
+  it('refuses a rewrite that would point at itself', async () => {
+    // X→A arrives as incoming, but the lookup does not find X: A→X would leave X→X.
+    expect(await plan(rule('/a', '/x'), [], [rule('/x', '/a')])).toStrictEqual({
+      ok: false,
+      error: 'loop',
+    });
+  });
+
+  it.each([302, 307] as const)('keeps a %i target as a separate hop', async (status) => {
+    // /sale is a temporary redirect to a campaign; /sales-2025 is retired for good.
+    const stored = [rule('/sale', '/black-friday', status)];
+    expect(await plan(rule('/sales-2025', '/sale'), stored)).toStrictEqual({
+      ok: true,
+      redirect: rule('/sales-2025', '/sale'),
+      rewrites: [],
+    });
+  });
+
+  it.each([302, 307] as const)(
+    'leaves redirects into a %i redirect as they are',
+    async (status) => {
+      // /plans was retired into /pricing; /pricing is down for maintenance for now.
+      const stored = [rule('/plans', '/pricing')];
+      expect(
+        await plan(rule('/pricing', '/maintenance', status), stored, [rule('/plans', '/pricing')])
+      ).toStrictEqual({
+        ok: true,
+        redirect: rule('/pricing', '/maintenance', status),
+        rewrites: [],
       });
     }
-  });
+  );
 
-  it('collapses through a permanent 308 target', () => {
-    const plan = planRedirect(rule('/a', '/b'), { ...rule('/b', '/c'), status: 308 }, []);
-    expect(plan).toStrictEqual({ ok: true, redirect: rule('/a', '/c'), rewrites: [] });
-  });
-
-  it('refuses a temporary redirect that others point at', () => {
-    for (const status of [302, 307] as const) {
-      expect(
-        planRedirect({ ...rule('/a', '/b'), status }, undefined, [rule('/x', '/a')])
-      ).toStrictEqual({ ok: false, error: 'temporary' });
-    }
-  });
-
-  it('lets a temporary redirect end a permanent chain', () => {
-    expect(planRedirect({ ...rule('/a', '/b'), status: 302 }, rule('/b', '/c'), [])).toStrictEqual({
+  it('allows two temporary redirects in a row', async () => {
+    expect(await plan(rule('/a', '/b', 302), [rule('/b', '/c', 307)])).toStrictEqual({
       ok: true,
-      redirect: { from: '/a', to: '/c', status: 302 },
-      rewrites: [],
-    });
-    expect(planRedirect({ ...rule('/a', '/b'), status: 307 }, undefined, [])).toStrictEqual({
-      ok: true,
-      redirect: { from: '/a', to: '/b', status: 307 },
+      redirect: rule('/a', '/b', 302),
       rewrites: [],
     });
   });
 
-  it('refuses a rewrite that would point at itself', () => {
-    // X→A stored and no target found for X: A→X would leave X→X.
-    expect(planRedirect(rule('/a', '/x'), undefined, [rule('/x', '/a')])).toStrictEqual({
+  it('lets a temporary redirect end a permanent chain', async () => {
+    expect(await plan(rule('/a', '/b', 302), [rule('/b', '/c')])).toStrictEqual({
+      ok: true,
+      redirect: rule('/a', '/c', 302),
+      rewrites: [],
+    });
+  });
+
+  it('rewrites into the end of a collapse that a temporary hop follows', async () => {
+    // B→C permanent, then C→D temporary: A→B stores A→C and X→A becomes X→C.
+    const stored = [rule('/b', '/c'), rule('/c', '/d', 302)];
+    expect(await plan(rule('/a', '/b'), stored, [rule('/x', '/a')])).toStrictEqual({
+      ok: true,
+      redirect: rule('/a', '/c'),
+      rewrites: [rule('/x', '/c')],
+    });
+  });
+
+  /** Temporary redirects /p1→/p2→…→/p{n+1}. */
+  const temporaryChain = (n: number) =>
+    Array.from({ length: n }, (_, i) => rule(`/p${String(i + 1)}`, `/p${String(i + 2)}`, 302));
+
+  it(`allows a request ${String(MAX_REDIRECT_HOPS)} hops, and no more`, async () => {
+    const ahead = MAX_REDIRECT_HOPS - 1;
+    const fits = store(...temporaryChain(ahead));
+    expect(await planRedirect(rule('/a', '/p1'), fits.lookup, [])).toMatchObject({ ok: true });
+    expect(fits.reads).toHaveLength(MAX_REDIRECT_HOPS);
+    const over = store(...temporaryChain(ahead + 1));
+    expect(await planRedirect(rule('/a', '/p1'), over.lookup, [])).toStrictEqual({
       ok: false,
-      error: 'loop',
+      error: 'too_long',
     });
   });
+
+  it('counts the collapsed hop once and reads at most one path more', async () => {
+    const ahead = MAX_REDIRECT_HOPS - 1;
+    const stored = [rule('/b', '/p1'), ...temporaryChain(ahead)];
+    const fits = store(...stored);
+    expect(await planRedirect(rule('/a', '/b'), fits.lookup, [])).toStrictEqual({
+      ok: true,
+      redirect: rule('/a', '/p1'),
+      rewrites: [],
+    });
+    expect(fits.reads).toHaveLength(MAX_REDIRECT_HOPS + 1);
+    const cyclic = store(rule('/b', '/c', 302), rule('/c', '/b', 302));
+    expect(await planRedirect(rule('/a', '/b'), cyclic.lookup, [])).toStrictEqual({
+      ok: false,
+      error: 'too_long',
+    });
+    expect(cyclic.reads.length).toBeLessThanOrEqual(MAX_REDIRECT_HOPS + 1);
+  });
+
+  it('does not count redirects further up the chain', async () => {
+    // Y→X is kept while X→A is temporary; a permanent A→B then rewrites X→A
+    // to X→B, and Y's chain grows past the limit unchecked.
+    const ahead = temporaryChain(MAX_REDIRECT_HOPS - 1).map((stored) => ({
+      ...stored,
+      from: stored.from.replace('/p1', '/b'),
+    }));
+    const stored = [...ahead, rule('/x', '/a', 302), rule('/y', '/x')];
+    expect(await plan(rule('/a', '/b'), stored, [rule('/x', '/a', 302)])).toStrictEqual({
+      ok: true,
+      redirect: rule('/a', '/b'),
+      rewrites: [rule('/x', '/b', 302)],
+    });
+  });
+
+  it('accepts a lookup that answers synchronously', async () => {
+    const lookup = (from: string) => (from === '/b' ? rule('/b', '/c') : undefined);
+    expect(await planRedirect(rule('/a', '/b'), lookup, [])).toMatchObject({
+      ok: true,
+      redirect: rule('/a', '/c'),
+    });
+  });
+});
+
+describe('sitePath', () => {
+  const origin = 'https://site.example';
+
+  it.each([
+    ['https://Site.EXAMPLE/New/?b=2&a=1#top', '/New?a=1&b=2'],
+    ['https://site.example', '/'],
+    ['https://site.example?p=1', '/?p=1'],
+    ['http://site.example/x', '/x'],
+    ['https://site.example:443/x', '/x'],
+    ['http://site.example:80/x', '/x'],
+  ])('reads %s as %s', (url, path) => {
+    expect(sitePath(url, origin)).toBe(path);
+  });
+
+  it.each([
+    'https://other.example/x',
+    'https://www.site.example/x',
+    'https://site.example.evil.example/x',
+    'https://site.example:8443/x',
+    '/x',
+    'site.example/x',
+    'https://site.example/a b',
+  ])('leaves %s off the site', (url) => {
+    expect(sitePath(url, origin)).toBeUndefined();
+  });
+
+  it('matches any of several origins', () => {
+    const origins = ['https://site.example', 'https://www.site.example'];
+    expect(sitePath('https://www.site.example/a', origins)).toBe('/a');
+    expect(sitePath('https://site.example/a', origins)).toBe('/a');
+    expect(sitePath('https://cdn.site.example/a', origins)).toBeUndefined();
+    expect(() => sitePath('https://site.example/a', [])).toThrow(RangeError);
+    expect(() => sitePath('https://site.example/a', [origins[0] ?? '', 'bad'])).toThrow(RangeError);
+  });
+
+  it('matches an origin with a port or a trailing slash', () => {
+    expect(sitePath('http://localhost:3000/x', 'http://localhost:3000/')).toBe('/x');
+    expect(sitePath('http://localhost/x', 'http://localhost:3000')).toBeUndefined();
+  });
+
+  it.each(['site.example', 'https://site.example/blog', 'https://site.example?x=1', ''])(
+    'throws on the origin %j',
+    (bad) => {
+      expect(() => sitePath('https://site.example/x', bad)).toThrow(RangeError);
+    }
+  );
 });

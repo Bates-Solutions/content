@@ -126,7 +126,8 @@ export const MAX_ARTICLE_TERMS: number =
 
 /**
  * Up to `max` term ids, each at most once. A per-list check, not one on the
- * article: zod refuses `.extend()` on an object schema with refinements.
+ * article: depending on the zod 4 version, `.extend()` on an object schema with
+ * refinements drops them or throws.
  */
 function termIds(max: number, min = 0): IdArray {
   return z
