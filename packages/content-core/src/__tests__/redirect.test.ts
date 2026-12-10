@@ -336,6 +336,21 @@ describe('planRedirect', () => {
     expect(cyclic.reads.length).toBeLessThanOrEqual(MAX_REDIRECT_HOPS + 1);
   });
 
+  it('does not count redirects further up the chain', async () => {
+    // Y→X is kept while X→A is temporary; a permanent A→B then rewrites X→A
+    // to X→B, and Y's chain grows past the limit unchecked.
+    const ahead = temporaryChain(MAX_REDIRECT_HOPS - 1).map((stored) => ({
+      ...stored,
+      from: stored.from.replace('/p1', '/b'),
+    }));
+    const stored = [...ahead, rule('/x', '/a', 302), rule('/y', '/x')];
+    expect(await plan(rule('/a', '/b'), stored, [rule('/x', '/a', 302)])).toStrictEqual({
+      ok: true,
+      redirect: rule('/a', '/b'),
+      rewrites: [rule('/x', '/b', 302)],
+    });
+  });
+
   it('accepts a lookup that answers synchronously', async () => {
     const lookup = (from: string) => (from === '/b' ? rule('/b', '/c') : undefined);
     expect(await planRedirect(rule('/a', '/b'), lookup, [])).toMatchObject({
@@ -376,7 +391,7 @@ describe('sitePath', () => {
     expect(sitePath('https://www.site.example/a', origins)).toBe('/a');
     expect(sitePath('https://site.example/a', origins)).toBe('/a');
     expect(sitePath('https://cdn.site.example/a', origins)).toBeUndefined();
-    expect(sitePath('https://site.example/a', [])).toBeUndefined();
+    expect(() => sitePath('https://site.example/a', [])).toThrow(RangeError);
     expect(() => sitePath('https://site.example/a', [origins[0] ?? '', 'bad'])).toThrow(RangeError);
   });
 

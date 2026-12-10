@@ -144,11 +144,13 @@ function splitOrigin(url: string): { host: string; port: string; rest: string } 
  *
  * Hosts compare without case, http and https count as the same site, and a
  * default port (80 or 443) is the same as none. The fragment is dropped, as
- * {@link normalizePath} does. Throws a RangeError when an origin is not an
- * http(s) origin with no path.
+ * {@link normalizePath} does. Throws a RangeError when the list is empty or an
+ * origin is not an http(s) origin with no path.
  */
 export function sitePath(url: string, origins: string | readonly string[]): string | undefined {
-  const sites = (typeof origins === 'string' ? [origins] : origins).map((origin) => {
+  const list = typeof origins === 'string' ? [origins] : origins;
+  if (list.length === 0) throw new RangeError('origins must list at least one origin');
+  const sites = list.map((origin) => {
     const site = splitOrigin(origin);
     if (!isAbsoluteUrl(origin) || (site.rest !== '' && site.rest !== '/')) {
       throw new RangeError(
@@ -208,10 +210,10 @@ export type Redirect = z.infer<typeof redirectSchema>;
 
 /**
  * The most redirects {@link planRedirect} lets a request pass through,
- * counted from the new redirect on. Redirects already pointing at it aren't
- * counted: a temporary redirect added at the end of a chain leaves them as
- * they are, so a chain built from its far end can grow past this one
- * temporary redirect at a time.
+ * counted from the new redirect on (and from each redirect it rewrites).
+ * Only those are checked: a redirect that points at one of them, or further
+ * up the chain, isn't counted, so its chain can grow past this. A redirect
+ * added at the end of a chain lengthens every chain that leads into it.
  */
 export const MAX_REDIRECT_HOPS = 5;
 

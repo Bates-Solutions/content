@@ -77,8 +77,9 @@ point at its path, it resolves to the redirect to store and the redirects to rew
   then takes one hop more.
 - A redirect to its own path (`self`), one that leads back to itself (`loop`), or one that sends a
   request from its own path through more than `MAX_REDIRECT_HOPS` redirects (`too_long`) is
-  refused. Redirects already pointing at it aren't counted, so a chain built from its far end,
-  one temporary redirect at a time, can grow past the limit.
+  refused. Only the new redirect and the redirects it rewrites are counted: a redirect further up
+  the chain isn't, so a redirect added at the end of a chain can take the chains that lead into it
+  past the limit.
 - Collapsing is final: once A→B and B→C are stored as A→C, making B→C temporary later leaves A→C
   permanent. Change A's redirect too if it should follow B.
 
