@@ -1,0 +1,480 @@
+import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import {
+  MAX_CATEGORY_DEPTH,
+  authorSchema,
+  categorySchema,
+  checkCategoryParent,
+  tagSchema,
+} from '@bates-solutions/content-core';
+import type { Author, Category, Tag } from '@bates-solutions/content-core';
+import {
+  childKey,
+  childrenPartition,
+  decodeCursor,
+  decodeTableCursor,
+  encodeCursor,
+  itemKey,
+  nameSortKey,
+  slugKey,
+  termPartition,
+  treeKey,
+} from './keys.js';
+import type { Key, TermKind } from './keys.js';
+import {
+  fail,
+  isConditionFailure,
+  keyOf as keyFor,
+  limitOf,
+  notExists,
+  parseWith,
+  revIs,
+  storedOf,
+  transact,
+} from './shared.js';
+import type { Context, Parser, Step } from './shared.js';
+import type { ListOptions, ListPage, StoreError, StoreResult, Stored } from './store.js';
+
+/** Changes to a category. `undefined` clears an optional field: `parentId: undefined` moves it to the top. */
+export type CategoryChanges = Partial<Omit<Category, 'id'>>;
+/** Changes to a tag. `undefined` clears an optional field. */
+export type TagChanges = Partial<Omit<Tag, 'id'>>;
+/** Changes to an author. `undefined` clears an optional field. */
+export type AuthorChanges = Partial<Omit<Author, 'id'>>;
+
+/**
+ * Categories, tags and authors. Slugs are unique per kind across the site.
+ * Terms have no workflow: a term exists or it doesn't.
+ */
+export interface TermRepository<T, C> {
+  /** Writes a new term and claims its slug, in one transaction. */
+  create(input: T): Promise<StoreResult<Stored<T>>>;
+  /** Strongly consistent read by id. */
+  get(id: string): Promise<Stored<T> | undefined>;
+  getBySlug(slug: string): Promise<Stored<T> | undefined>;
+  /** Changes fields; moves the slug claim when the slug changes. */
+  update(id: string, rev: number, changes: C): Promise<StoreResult<Stored<T>>>;
+  /**
+   * Deletes the term and frees its slug. It doesn't yet check whether articles
+   * still reference the term: that guard comes with the article term index.
+   */
+  remove(id: string, rev: number): Promise<StoreResult<null>>;
+  /**
+   * Every term of the kind from the index, by name (case ignored), then id.
+   * Index reads are eventually consistent, so a write may take a moment to show.
+   */
+  list(options?: ListOptions): Promise<ListPage<T>>;
+}
+
+/**
+ * Categories form a tree. `create` and `update` refuse a parent that is
+ * missing (`parent_missing`), that would make a category its own ancestor
+ * (`parent_cycle`), or that would put the category or its subtree deeper than
+ * MAX_CATEGORY_DEPTH (`too_deep`). `remove` refuses a category that still has
+ * children (`has_children`).
+ */
+export interface CategoryRepository extends TermRepository<Category, CategoryChanges> {
+  /**
+   * A category's children by name (case ignored), then id; no parent lists the
+   * top-level categories. A strongly consistent read of the base table.
+   */
+  children(parentId: string | undefined, options?: ListOptions): Promise<ListPage<Category>>;
+}
+
+export type TagRepository = TermRepository<Tag, TagChanges>;
+export type AuthorRepository = TermRepository<Author, AuthorChanges>;
+
+export function termRepositories(ctx: Context): {
+  categories: CategoryRepository;
+  tags: TagRepository;
+  authors: AuthorRepository;
+} {
+  return {
+    categories: categoryRepository(ctx),
+    tags: termRepository<Tag, TagChanges>(ctx, 'tag', tagSchema),
+    authors: termRepository<Author, AuthorChanges>(ctx, 'author', authorSchema),
+  };
+}
+
+type Term = Category | Tag | Author;
+
+/**
+ * What categories add to a term's writes: the writes to put in its
+ * transaction, or an error that stops it. `begin` reads the tree version
+ * before anything the checks depend on is read.
+ */
+interface TreeWrites {
+  begin(): Promise<number>;
+  create(item: Category, version: number): Promise<Step[] | StoreError>;
+  update(
+    before: Category,
+    item: Category,
+    rev: number,
+    version: number
+  ): Promise<Step[] | StoreError>;
+  remove(item: Category, version: number): Promise<Step[] | StoreError>;
+}
+
+function termRepository<T extends Term, C extends object>(
+  ctx: Context,
+  kind: TermKind,
+  schema: Parser<T>,
+  writes?: TreeWrites
+): TermRepository<T, C> {
+  const { client, table, prefix, names } = ctx;
+  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev'];
+  const keyOf = (key: Key) => keyFor(names, key);
+  const claimKey = (item: T) => slugKey(prefix, kind, item.slug);
+
+  function record(item: T, rev: number): Record<string, unknown> {
+    return {
+      ...item,
+      ...keyOf(itemKey(prefix, kind, item.id)),
+      [names.gsi1pk]: termPartition(prefix, kind),
+      [names.gsi1sk]: nameSortKey(item.name, item.id),
+      kind,
+      rev,
+    };
+  }
+
+  const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
+
+  async function get(id: string): Promise<Stored<T> | undefined> {
+    const out = await client.send(
+      new GetCommand({
+        TableName: table,
+        Key: keyOf(itemKey(prefix, kind, id)),
+        ConsistentRead: true,
+      })
+    );
+    return out.Item === undefined ? undefined : stored(out.Item);
+  }
+
+  return {
+    async create(input) {
+      const parsed = parseWith(schema, input);
+      if (!parsed.ok) return parsed;
+      const item = parsed.value;
+      const extra = writes === undefined ? [] : await writes.create(item, await writes.begin());
+      if (typeof extra === 'string') return fail(extra);
+      const result = await transact(client, [
+        {
+          write: { Put: { TableName: table, Item: record(item, 1), ...notExists(names) } },
+          onFail: 'exists',
+        },
+        {
+          write: {
+            Put: {
+              TableName: table,
+              Item: { ...keyOf(claimKey(item)), kind: 'slug', id: item.id },
+              ...notExists(names),
+            },
+          },
+          onFail: 'slug_taken',
+        },
+        ...extra,
+      ]);
+      return result.ok ? { ok: true, value: { item, rev: 1 } } : result;
+    },
+
+    get,
+
+    async getBySlug(slug) {
+      const out = await client.send(
+        new GetCommand({
+          TableName: table,
+          Key: keyOf(slugKey(prefix, kind, slug)),
+          ConsistentRead: true,
+        })
+      );
+      const id: unknown = out.Item?.['id'];
+      return typeof id === 'string' ? get(id) : undefined;
+    },
+
+    async update(id, rev, changes) {
+      // Read before the item, so a structural change after the tree check is caught.
+      const version = await writes?.begin();
+      const found = await get(id);
+      if (found === undefined) return fail('not_found');
+      if (found.rev !== rev) return fail('conflict');
+      const before = found.item;
+      const parsed = parseWith(schema, { ...before, ...changes, id });
+      if (!parsed.ok) return parsed;
+      const item = parsed.value;
+
+      const steps: Step[] = [
+        {
+          write: { Put: { TableName: table, Item: record(item, rev + 1), ...revIs(rev) } },
+          onFail: 'conflict',
+        },
+      ];
+      const from = claimKey(before);
+      const to = claimKey(item);
+      if (from.pk !== to.pk) {
+        steps.push(
+          {
+            // The revision check covers the old claim: at rev, it is this term's.
+            write: { Delete: { TableName: table, Key: keyOf(from) } },
+            onFail: 'conflict',
+          },
+          {
+            write: {
+              Put: {
+                TableName: table,
+                Item: { ...keyOf(to), kind: 'slug', id },
+                ...notExists(names),
+              },
+            },
+            onFail: 'slug_taken',
+          }
+        );
+      }
+      if (writes !== undefined) {
+        const extra = await writes.update(before, item, rev, version ?? 0);
+        if (typeof extra === 'string') return fail(extra);
+        steps.push(...extra);
+      }
+
+      if (steps.length === 1) {
+        try {
+          await client.send(
+            new PutCommand({ TableName: table, Item: record(item, rev + 1), ...revIs(rev) })
+          );
+        } catch (error) {
+          if (isConditionFailure(error)) return fail('conflict');
+          throw error;
+        }
+      } else {
+        const result = await transact(client, steps);
+        if (!result.ok) return result;
+      }
+      return { ok: true, value: { item, rev: rev + 1 } };
+    },
+
+    async remove(id, rev) {
+      const version = await writes?.begin();
+      const found = await get(id);
+      if (found === undefined) return fail('not_found');
+      if (found.rev !== rev) return fail('conflict');
+      const extra = writes === undefined ? [] : await writes.remove(found.item, version ?? 0);
+      if (typeof extra === 'string') return fail(extra);
+      return transact(client, [
+        {
+          write: {
+            Delete: { TableName: table, Key: keyOf(itemKey(prefix, kind, id)), ...revIs(rev) },
+          },
+          onFail: 'conflict',
+        },
+        {
+          write: { Delete: { TableName: table, Key: keyOf(claimKey(found.item)) } },
+          onFail: 'conflict',
+        },
+        ...extra,
+      ]);
+    },
+
+    async list(options = {}) {
+      const partition = termPartition(prefix, kind);
+      let start: Record<string, string> | undefined;
+      if (options.cursor !== undefined) {
+        start = decodeCursor(options.cursor, names, partition, `${prefix}#${kind}#`);
+        if (start === undefined) throw new RangeError('cursor is not from this list');
+      }
+      const out = await client.send(
+        new QueryCommand({
+          TableName: table,
+          IndexName: names.gsi1,
+          KeyConditionExpression: '#gpk = :gpk',
+          ExpressionAttributeNames: { '#gpk': names.gsi1pk },
+          ExpressionAttributeValues: { ':gpk': partition },
+          ScanIndexForward: true,
+          Limit: limitOf(options.limit, 20),
+          ExclusiveStartKey: start,
+        })
+      );
+      const page: ListPage<T> = { items: (out.Items ?? []).map(stored) };
+      if (out.LastEvaluatedKey !== undefined) page.cursor = encodeCursor(out.LastEvaluatedKey);
+      return page;
+    },
+  };
+}
+
+function categoryRepository(ctx: Context): CategoryRepository {
+  const { client, table, prefix, names } = ctx;
+  const internal = [names.pk, names.sk, 'kind', 'rev'];
+  const keyOf = (key: Key) => keyFor(names, key);
+
+  /** A copy of the category in its parent's children partition, kept in step by every write. */
+  function childEntry(item: Category, rev: number): Record<string, unknown> {
+    return { ...item, ...keyOf(childKey(prefix, item)), kind: 'child', rev };
+  }
+
+  async function lookup(id: string): Promise<Category | undefined> {
+    const out = await client.send(
+      new GetCommand({
+        TableName: table,
+        Key: keyOf(itemKey(prefix, 'category', id)),
+        ConsistentRead: true,
+      })
+    );
+    return out.Item as Category | undefined;
+  }
+
+  /** Up to `limit` children's ids, read consistently; every one when no limit. */
+  async function childIds(parentId: string, limit?: number): Promise<string[]> {
+    const ids: string[] = [];
+    let start: Record<string, unknown> | undefined;
+    do {
+      const out = await client.send(
+        new QueryCommand({
+          TableName: table,
+          KeyConditionExpression: '#pk = :pk',
+          ExpressionAttributeNames: { '#pk': names.pk, '#id': 'id' },
+          ExpressionAttributeValues: { ':pk': childrenPartition(prefix, parentId) },
+          ProjectionExpression: '#id',
+          ConsistentRead: true,
+          Limit: limit,
+          ExclusiveStartKey: start,
+        })
+      );
+      for (const rec of out.Items ?? []) ids.push(String(rec['id']));
+      start = out.LastEvaluatedKey;
+    } while (start !== undefined && (limit === undefined || ids.length < limit));
+    return ids;
+  }
+
+  /**
+   * Levels in the subtree under `id`, the category included: 1 for a leaf.
+   * Stops counting past MAX_CATEGORY_DEPTH, which is already too deep.
+   */
+  async function height(id: string): Promise<number> {
+    let level = [id];
+    for (let levels = 1; levels <= MAX_CATEGORY_DEPTH; levels += 1) {
+      const next: string[] = [];
+      for (const parentId of level) next.push(...(await childIds(parentId)));
+      if (next.length === 0) return levels;
+      level = next;
+    }
+    return MAX_CATEGORY_DEPTH + 1;
+  }
+
+  async function checkParent(
+    id: string,
+    parentId: string | undefined,
+    subtreeHeight: number
+  ): Promise<StoreError | undefined> {
+    switch (await checkCategoryParent(lookup, id, parentId, subtreeHeight)) {
+      case 'ok':
+        return undefined;
+      case 'self':
+      case 'cycle':
+        return 'parent_cycle';
+      case 'missing_parent':
+        return 'parent_missing';
+      case 'too_deep':
+        return 'too_deep';
+    }
+  }
+
+  /** Moves the tree version on, conditioned on the version read before the checks. */
+  function bumpTree(version: number): Step {
+    return {
+      write: {
+        Update: {
+          TableName: table,
+          Key: keyOf(treeKey(prefix)),
+          UpdateExpression: 'SET #v = :next',
+          ExpressionAttributeNames: { '#v': 'version' },
+          ...(version === 0
+            ? {
+                ConditionExpression: 'attribute_not_exists(#v)',
+                ExpressionAttributeValues: { ':next': 1 },
+              }
+            : {
+                ConditionExpression: '#v = :v',
+                ExpressionAttributeValues: { ':v': version, ':next': version + 1 },
+              }),
+        },
+      },
+      onFail: 'conflict',
+    };
+  }
+
+  const writes: TreeWrites = {
+    async begin() {
+      const out = await client.send(
+        new GetCommand({ TableName: table, Key: keyOf(treeKey(prefix)), ConsistentRead: true })
+      );
+      return Number(out.Item?.['version'] ?? 0);
+    },
+
+    async create(item, version) {
+      const steps: Step[] = [
+        { write: { Put: { TableName: table, Item: childEntry(item, 1) } }, onFail: 'conflict' },
+      ];
+      // A new top-level category changes no one else's place in the tree.
+      if (item.parentId === undefined) return steps;
+      const problem = await checkParent(item.id, item.parentId, 1);
+      return problem ?? [...steps, bumpTree(version)];
+    },
+
+    async update(before, item, rev, version) {
+      const from = childKey(prefix, before);
+      const to = childKey(prefix, item);
+      const steps: Step[] = [];
+      if (from.pk !== to.pk || from.sk !== to.sk) {
+        steps.push({
+          write: { Delete: { TableName: table, Key: keyOf(from) } },
+          onFail: 'conflict',
+        });
+      }
+      steps.push({
+        write: { Put: { TableName: table, Item: childEntry(item, rev + 1) } },
+        onFail: 'conflict',
+      });
+      if (before.parentId === item.parentId) return steps;
+      const problem = await checkParent(item.id, item.parentId, await height(item.id));
+      return problem ?? [...steps, bumpTree(version)];
+    },
+
+    async remove(item, version) {
+      if ((await childIds(item.id, 1)).length > 0) return 'has_children';
+      return [
+        {
+          write: { Delete: { TableName: table, Key: keyOf(childKey(prefix, item)) } },
+          onFail: 'conflict',
+        },
+        bumpTree(version),
+      ];
+    },
+  };
+
+  return {
+    ...termRepository<Category, CategoryChanges>(ctx, 'category', categorySchema, writes),
+
+    async children(parentId, options = {}) {
+      const partition = childrenPartition(prefix, parentId);
+      let start: Record<string, string> | undefined;
+      if (options.cursor !== undefined) {
+        start = decodeTableCursor(options.cursor, names, partition);
+        if (start === undefined) throw new RangeError('cursor is not from this list');
+      }
+      const out = await client.send(
+        new QueryCommand({
+          TableName: table,
+          KeyConditionExpression: '#pk = :pk',
+          ExpressionAttributeNames: { '#pk': names.pk },
+          ExpressionAttributeValues: { ':pk': partition },
+          ConsistentRead: true,
+          ScanIndexForward: true,
+          Limit: limitOf(options.limit, 20),
+          ExclusiveStartKey: start,
+        })
+      );
+      const page: ListPage<Category> = {
+        items: (out.Items ?? []).map((rec) => storedOf(rec, internal) as Stored<Category>),
+      };
+      if (out.LastEvaluatedKey !== undefined) page.cursor = encodeCursor(out.LastEvaluatedKey);
+      return page;
+    },
+  };
+}

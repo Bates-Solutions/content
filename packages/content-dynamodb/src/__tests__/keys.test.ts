@@ -2,12 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_KEY_NAMES,
   assertPrefix,
+  childKey,
+  childrenPartition,
   decodeCursor,
+  decodeTableCursor,
   encodeCursor,
   itemKey,
+  nameSortKey,
   slugKey,
   statusPartition,
   statusSortKey,
+  termPartition,
+  treeKey,
 } from '../keys.js';
 
 describe('assertPrefix', () => {
@@ -43,6 +49,29 @@ describe('keys', () => {
 
   it('partitions the index by kind and status', () => {
     expect(statusPartition('s', 'page', 'in_review')).toBe('s#page#status#in_review');
+  });
+
+  it('gives terms one slug space and one list per kind', () => {
+    expect(slugKey('s', 'tag', 'news', 'ignored').pk).toBe('s#slug#tag#news');
+    expect(termPartition('s', 'author')).toBe('s#author#all');
+  });
+
+  it('sorts terms by name ignoring case, then by encoded id', () => {
+    expect(nameSortKey('Apple Pie', 'c#1')).toBe('apple pie#c%231');
+  });
+
+  it('partitions children by encoded parent, with the top level under no parent', () => {
+    expect(childrenPartition('s', 'p#1')).toBe('s#category#children#p%231');
+    expect(childrenPartition('s', undefined)).toBe('s#category#children#');
+    expect(childKey('s', { id: 'c1', name: 'Kiwi', parentId: 'p1' })).toEqual({
+      pk: 's#category#children#p1',
+      sk: 'kiwi#c1',
+    });
+  });
+
+  it('keeps the tree version apart from a category with the id tree', () => {
+    expect(treeKey('s')).toEqual({ pk: 's#category#tree', sk: 'tree' });
+    expect(itemKey('s', 'category', 'tree').sk).toBe('item');
   });
 });
 
@@ -92,6 +121,28 @@ describe('cursors', () => {
     ['an item key from another site', encodeCursor({ ...key, pk: 'other#article#a1' })],
     ['an item key of another kind', encodeCursor({ ...key, pk: 's#page#a1' })],
     ['a slug claim as the item key', encodeCursor({ ...key, sk: 'slug' })],
+  ])('refuses %s', (_label, cursor) => {
+    expect(decode(cursor)).toBeUndefined();
+  });
+});
+
+describe('table cursors', () => {
+  const names = DEFAULT_KEY_NAMES;
+  const key = { pk: 's#category#children#p1', sk: 'kiwi#c1' };
+  const decode = (cursor: string, partition = 's#category#children#p1') =>
+    decodeTableCursor(cursor, names, partition);
+
+  it('round-trips a key from the same partition', () => {
+    expect(decode(encodeCursor(key))).toEqual(key);
+  });
+
+  it.each([
+    ['another parent', encodeCursor({ ...key, pk: 's#category#children#p2' })],
+    ['another site', encodeCursor({ ...key, pk: 'o#category#children#p1' })],
+    ['index attributes', encodeCursor({ ...key, gsi1pk: 'x', gsi1sk: 'y' })],
+    ['a missing sort key', encodeCursor({ pk: key.pk })],
+    ['an empty sort key', encodeCursor({ ...key, sk: '' })],
+    ['not base64 JSON', 'nope'],
   ])('refuses %s', (_label, cursor) => {
     expect(decode(cursor)).toBeUndefined();
   });

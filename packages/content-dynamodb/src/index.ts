@@ -17,5 +17,14 @@ export type {
   StoreResult,
   Stored,
 } from './store.js';
+export type {
+  AuthorChanges,
+  AuthorRepository,
+  CategoryChanges,
+  CategoryRepository,
+  TagChanges,
+  TagRepository,
+  TermRepository,
+} from './terms.js';
 export { DEFAULT_KEY_NAMES } from './keys.js';
 export type { KeyNames } from './keys.js';

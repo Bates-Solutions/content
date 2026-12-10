@@ -1,13 +1,13 @@
 {
   "name": "@bates-solutions/content-dynamodb",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts"
   },
   "imports": {
     "@aws-sdk/lib-dynamodb": "npm:@aws-sdk/lib-dynamodb@^3.0.0",
-    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.1.0"
+    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.0"
   },
   "exclude": [
     "**/__tests__",

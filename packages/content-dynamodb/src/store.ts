@@ -3,7 +3,10 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
   WORKFLOW_FIELDS,
   articleSchema,
+  authorSchema,
+  categorySchema,
   pageSchema,
+  tagSchema,
   publishIfDue,
   toUtcTimestamp,
   transition,
@@ -28,6 +31,22 @@ import {
   statusSortKey,
 } from './keys.js';
 import type { ItemKind, Key, KeyNames } from './keys.js';
+import {
+  cancelled,
+  claimedBy,
+  compact,
+  fail,
+  isConditionFailure,
+  keyOf as keyFor,
+  limitOf,
+  notExists,
+  parseWith,
+  revIs,
+  storedOf,
+} from './shared.js';
+import type { Context, Parser } from './shared.js';
+import { termRepositories } from './terms.js';
+import type { AuthorRepository, CategoryRepository, TagRepository } from './terms.js';
 
 export interface ContentStoreConfig {
   /**
@@ -62,6 +81,14 @@ export type StoreError =
   | 'exists'
   /** Another item already has the slug (among its siblings, for pages). */
   | 'slug_taken'
+  /** A category's parent doesn't exist, or a category above it doesn't. */
+  | 'parent_missing'
+  /** A category would be its own ancestor. */
+  | 'parent_cycle'
+  /** A category, or one below it, would sit deeper than MAX_CATEGORY_DEPTH. */
+  | 'too_deep'
+  /** A category still has child categories, so it can't be removed. */
+  | 'has_children'
   | WorkflowError;
 
 export type StoreResult<T> =
@@ -143,10 +170,13 @@ export interface PageRepository extends ItemRepository<Page, NewPage, PageChange
 export interface ContentStore {
   articles: ArticleRepository;
   pages: PageRepository;
+  categories: CategoryRepository;
+  tags: TagRepository;
+  authors: AuthorRepository;
 }
 
 /**
- * Articles and pages for one site, stored in the host's table under `prefix`.
+ * Articles, pages, categories, tags and authors for one site, stored in the host's table under `prefix`.
  * The table needs the keys and index described by {@link KeyNames}.
  */
 export function createContentStore(config: ContentStoreConfig): ContentStore {
@@ -166,6 +196,7 @@ export function createContentStore(config: ContentStoreConfig): ContentStore {
       () => undefined
     ),
     pages: repository<Page, NewPage, PageChanges>(ctx, 'page', pageSchema, (page) => page.parentId),
+    ...termRepositories(ctx),
   };
 }
 
@@ -173,8 +204,12 @@ export function createContentStore(config: ContentStoreConfig): ContentStore {
 const RESERVED = new Set([
   ...Object.keys(articleSchema.shape),
   ...Object.keys(pageSchema.shape),
+  ...Object.keys(categorySchema.shape),
+  ...Object.keys(tagSchema.shape),
+  ...Object.keys(authorSchema.shape),
   'kind',
   'rev',
+  'version',
 ]);
 
 /**
@@ -214,20 +249,6 @@ function assertDefaultUnmarshalling(client: DynamoDBDocumentClient): void {
   }
 }
 
-interface Context {
-  client: DynamoDBDocumentClient;
-  table: string;
-  prefix: string;
-  names: KeyNames;
-}
-
-/** What the repository needs from a zod schema; kept structural so zod stays content-core's peer. */
-interface Parser<T> {
-  safeParse(
-    value: unknown
-  ): { success: true; data: T } | { success: false; error: { issues: Issue[] } };
-}
-
 type Item = Article | Page;
 
 const MANAGED: readonly Managed[] = [...WORKFLOW_FIELDS, 'createdAt', 'updatedAt'];
@@ -245,7 +266,7 @@ function repository<T extends Item, N extends object, C extends object>(
   const { client, table, prefix, names } = ctx;
   const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev'];
 
-  const keyOf = (key: Key) => ({ [names.pk]: key.pk, [names.sk]: key.sk });
+  const keyOf = (key: Key) => keyFor(names, key);
   const claimKey = (item: T) => slugKey(prefix, kind, item.slug, parentOf(item));
 
   function record(item: T, rev: number): Record<string, unknown> {
@@ -263,38 +284,8 @@ function repository<T extends Item, N extends object, C extends object>(
     return { ...keyOf(claimKey(item)), kind: 'slug', id: item.id };
   }
 
-  function stored(rec: Record<string, unknown>): Stored<T> {
-    const item: Record<string, unknown> = { ...rec };
-    for (const name of internal) Reflect.deleteProperty(item, name);
-    return { item: item as T, rev: Number(rec['rev']) };
-  }
-
-  function parse(value: unknown): StoreResult<T> {
-    const parsed = schema.safeParse(value);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        error: 'invalid',
-        issues: parsed.error.issues.map(({ path, message }) => ({ path, message })),
-      };
-    }
-    return { ok: true, value: compact(parsed.data) };
-  }
-
-  const notExists = {
-    ConditionExpression: 'attribute_not_exists(#pk)',
-    ExpressionAttributeNames: { '#pk': names.pk },
-  };
-  const revIs = (rev: number) => ({
-    ConditionExpression: '#rev = :rev',
-    ExpressionAttributeNames: { '#rev': 'rev' },
-    ExpressionAttributeValues: { ':rev': rev },
-  });
-  const claimedBy = (id: string) => ({
-    ConditionExpression: '#id = :id',
-    ExpressionAttributeNames: { '#id': 'id' },
-    ExpressionAttributeValues: { ':id': id },
-  });
+  const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
+  const parse = (value: unknown): StoreResult<T> => parseWith(schema, value);
 
   async function get(id: string): Promise<Stored<T> | undefined> {
     const out = await client.send(
@@ -345,8 +336,8 @@ function repository<T extends Item, N extends object, C extends object>(
         await client.send(
           new TransactWriteCommand({
             TransactItems: [
-              { Put: { TableName: table, Item: record(item, 1), ...notExists } },
-              { Put: { TableName: table, Item: claim(item), ...notExists } },
+              { Put: { TableName: table, Item: record(item, 1), ...notExists(names) } },
+              { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
             ],
           })
         );
@@ -396,7 +387,7 @@ function repository<T extends Item, N extends object, C extends object>(
             TransactItems: [
               { Put: { TableName: table, Item: record(item, rev + 1), ...revIs(rev) } },
               { Delete: { TableName: table, Key: keyOf(from), ...claimedBy(id) } },
-              { Put: { TableName: table, Item: claim(item), ...notExists } },
+              { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
             ],
           })
         );
@@ -523,47 +514,4 @@ function utc(now: string): string {
     throw new RangeError(`now must be an ISO 8601 timestamp with an offset, got ${now}`);
   }
   return at;
-}
-
-function limitOf(limit: number | undefined, fallback: number): number {
-  if (limit === undefined) return fallback;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-    throw new RangeError('limit must be an integer from 1 to 100');
-  }
-  return limit;
-}
-
-function compact<T>(value: T): T {
-  const out: Record<string, unknown> = {};
-  for (const [key, v] of Object.entries(value as object)) if (v !== undefined) out[key] = v;
-  return out as T;
-}
-
-function fail(error: StoreError): { ok: false; error: StoreError } {
-  return { ok: false, error };
-}
-
-function errorName(error: unknown): string | undefined {
-  return typeof error === 'object' && error !== null && 'name' in error
-    ? String(error.name)
-    : undefined;
-}
-
-function isConditionFailure(error: unknown): boolean {
-  return errorName(error) === 'ConditionalCheckFailedException';
-}
-
-/**
- * For a transaction cancelled by failed conditions: which of its writes failed.
- * `conflict` when a concurrent transaction on the same items cancelled it.
- * Undefined for any other error, which the caller rethrows.
- */
-function cancelled(error: unknown): boolean[] | 'conflict' | undefined {
-  if (errorName(error) !== 'TransactionCanceledException') return undefined;
-  const reasons = (error as { CancellationReasons?: { Code?: string }[] }).CancellationReasons;
-  if (reasons === undefined) return undefined;
-  const codes = reasons.map((reason) => reason.Code);
-  if (codes.includes('TransactionConflict')) return 'conflict';
-  if (!codes.includes('ConditionalCheckFailed')) return undefined;
-  return codes.map((code) => code === 'ConditionalCheckFailed');
 }

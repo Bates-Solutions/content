@@ -1,6 +1,7 @@
 # @bates-solutions/content-dynamodb
 
-DynamoDB storage for the Bates Solutions content libraries. It stores articles and pages from
+DynamoDB storage for the Bates Solutions content libraries. It stores articles, pages, categories,
+tags and authors from
 [`@bates-solutions/content-core`](https://jsr.io/@bates-solutions/content-core) in the host's own
 table. The library creates no tables: the host's infrastructure owns the table, and one key prefix
 is one site.
@@ -15,7 +16,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { createContentStore } from '@bates-solutions/content-dynamodb';
 
-const { articles } = createContentStore({
+const { articles, categories } = createContentStore({
   client: DynamoDBDocumentClient.from(new DynamoDBClient({})),
   tableName: process.env.TABLE_NAME ?? '',
   prefix: 'blog', // a tenant's site might use `t-42.blog`
@@ -26,6 +27,9 @@ if (!created.ok) throw new Error(created.error); // 'slug_taken', 'invalid', ...
 
 const { item, rev } = created.value;
 await articles.act(item.id, rev, { type: 'publish' }, actor, new Date().toISOString());
+
+await categories.create({ id: 'c1', slug: 'recipes', name: 'Recipes' });
+const top = await categories.children(undefined); // top-level categories, by name
 ```
 
 ## The table
@@ -34,23 +38,28 @@ The store needs a string partition key and sort key, and one global secondary in
 partition and sort key that **projects ALL attributes**. The default names are `pk`, `sk`, and
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
-names must differ, and none may be an item field (such as `id`) or `kind` or `rev`.
+names must differ, and none may be an item field (such as `id`) or `kind`, `rev` or `version`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
 
 Items it writes, for prefix `<p>`:
 
-| Item               | Partition key                        | Sort key | Index partition              | Index sort key |
-| ------------------ | ------------------------------------ | -------- | ---------------------------- | -------------- |
-| Article or page    | `<p>#article#<id>` / `<p>#page#<id>` | `item`   | `<p>#<kind>#status#<status>` | `<time>#<id>`  |
-| Article slug claim | `<p>#slug#article#<slug>`            | `slug`   |                              |                |
-| Page slug claim    | `<p>#slug#page#<parentId>#<slug>`    | `slug`   |                              |                |
+| Item                    | Partition key                                            | Sort key      | Index partition              | Index sort key |
+| ----------------------- | -------------------------------------------------------- | ------------- | ---------------------------- | -------------- |
+| Article or page         | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>` | `<time>#<id>`  |
+| Article slug claim      | `<p>#slug#article#<slug>`                                | `slug`        |                              |                |
+| Page slug claim         | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                              |                |
+| Category, tag or author | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`             | `<name>#<id>`  |
+| Term slug claim         | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                              |                |
+| Category child entry    | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                              |                |
+| Category tree version   | `<p>#category#tree`                                      | `tree`        |                              |                |
 
 Ids and slugs in keys are URI-encoded. A prefix may hold only letters, digits and `_ . : -`, so one
 site's keys can never fall inside another's. The index sort time is `publishedAt` for published
-and archived items, `scheduledFor` for scheduled ones and `updatedAt` otherwise, in UTC. Items also
-carry `kind` and `rev` attributes.
+and archived items, `scheduledFor` for scheduled ones and `updatedAt` otherwise, in UTC. `<name>`
+is the term's name in lower case, and a top-level category's child entry has an empty `<parentId>`.
+Items also carry `kind` and `rev` attributes; the tree version item carries `version`.
 
 ## Behaviour
 
@@ -67,6 +76,18 @@ carry `kind` and `rev` attributes.
   throws doesn't stop the run, and its item stays due for the next one.
 - **Lists.** `list(status)` reads the index: newest first (soonest first for `scheduled`), up to
   100 a page, with an opaque cursor. Index reads are eventually consistent.
+- **Terms.** `categories`, `tags` and `authors` each have `create`, `get`, `getBySlug`, `update`,
+  `remove` and `list`, with the same revisions and results as articles. Slugs are unique per kind
+  across the site. `list()` reads the index by name, case ignored. Terms have no workflow, and
+  `remove` doesn't yet check whether articles still reference the term.
+- **Category tree.** `create` and `update` refuse a parent that doesn't exist (`parent_missing`),
+  that would make a category its own ancestor (`parent_cycle`), or that would put the category or
+  anything under it deeper than content-core's `MAX_CATEGORY_DEPTH` (`too_deep`). `remove` refuses
+  a category with children (`has_children`). `children(parentId)` lists a category's children by
+  name, or the top level with no parent, from a strongly consistent read. Every change to the
+  tree's shape writes the site's tree version, conditioned on the version it read before checking,
+  so two overlapping changes can't together make a cycle or a tree too deep: one returns
+  `conflict`, and the caller retries.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.
 - **Item size.** DynamoDB items are capped at 400 KB, body included.
