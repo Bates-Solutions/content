@@ -110,6 +110,32 @@ type OptionalSeo = z.ZodOptional<typeof seoSchema>;
 type OptionalTimestamp = z.ZodOptional<z.ZodISODateTime>;
 type IdArray = z.ZodArray<z.ZodString>;
 
+/** Most authors one article credits. */
+export const MAX_ARTICLE_AUTHORS = 5;
+/** Most categories one article sits in. */
+export const MAX_ARTICLE_CATEGORIES = 10;
+/** Most tags one article carries. */
+export const MAX_ARTICLE_TAGS = 15;
+/**
+ * Most terms (authors, categories and tags together) one article references.
+ * The store writes one index entry per term in the article's own transaction,
+ * and DynamoDB caps a transaction at 100 items, so the lists are capped.
+ */
+export const MAX_ARTICLE_TERMS: number =
+  MAX_ARTICLE_AUTHORS + MAX_ARTICLE_CATEGORIES + MAX_ARTICLE_TAGS;
+
+/**
+ * Up to `max` term ids, each at most once. A per-list check, not one on the
+ * article: zod refuses `.extend()` on an object schema with refinements.
+ */
+function termIds(max: number, min = 0): IdArray {
+  return z
+    .array(idSchema)
+    .min(min)
+    .max(max)
+    .refine((ids) => new Set(ids).size === ids.length, { error: 'Ids must not repeat' });
+}
+
 export const imageSchema: z.ZodObject<{
   url: z.ZodURL;
   alt: z.ZodString;
@@ -183,9 +209,9 @@ export const articleSchema: z.ZodObject<
   excerpt: z.string().max(1000).optional(),
   body: bodySchema,
   featuredImage: imageSchema.optional(),
-  authorIds: z.array(idSchema).min(1),
-  categoryIds: z.array(idSchema),
-  tagIds: z.array(idSchema),
+  authorIds: termIds(MAX_ARTICLE_AUTHORS, 1),
+  categoryIds: termIds(MAX_ARTICLE_CATEGORIES),
+  tagIds: termIds(MAX_ARTICLE_TAGS),
   seo: seoSchema.optional(),
   ...workflowFields,
 });

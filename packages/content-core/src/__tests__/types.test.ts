@@ -4,6 +4,7 @@
 // These assertions run under `npm run typecheck`, which covers the test files.
 import { describe, expectTypeOf, it } from 'vitest';
 import type { z } from 'zod';
+import type { RedirectStatus, redirectSchema } from '../redirect.js';
 import { articleSchema, idSchema } from '../schemas.js';
 import type {
   BodyNode,
@@ -96,6 +97,22 @@ interface Author {
   userId?: string | undefined;
 }
 
+interface Redirect {
+  from: string;
+  to: string;
+  status: RedirectStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface RedirectInput {
+  from: string;
+  to: string;
+  status?: RedirectStatus | undefined;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface Extended extends Article<Body> {
   legacyId: string;
 }
@@ -114,6 +131,8 @@ describe('schema types', () => {
     expectTypeOf<z.output<typeof categorySchema>>().toEqualTypeOf<Category>();
     expectTypeOf<z.output<typeof tagSchema>>().toEqualTypeOf<Tag>();
     expectTypeOf<z.output<typeof authorSchema>>().toEqualTypeOf<Author>();
+    expectTypeOf<z.output<typeof redirectSchema>>().toEqualTypeOf<Redirect>();
+    expectTypeOf<RedirectStatus>().toEqualTypeOf<301 | 302 | 307 | 308>();
   });
 
   it('accept the documented inputs', () => {
@@ -125,6 +144,7 @@ describe('schema types', () => {
     expectTypeOf<z.input<typeof categorySchema>>().toEqualTypeOf<Category>();
     expectTypeOf<z.input<typeof tagSchema>>().toEqualTypeOf<Tag>();
     expectTypeOf<z.input<typeof authorSchema>>().toEqualTypeOf<Author>();
+    expectTypeOf<z.input<typeof redirectSchema>>().toEqualTypeOf<RedirectInput>();
   });
 
   it('keep object methods for hosts', () => {
