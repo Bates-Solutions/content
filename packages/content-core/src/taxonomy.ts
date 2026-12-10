@@ -55,7 +55,8 @@ export type CategoryParentCheck = 'ok' | 'self' | 'cycle' | 'missing_parent' | '
  *
  * `subtreeHeight` is how many levels the category brings with it: 1 for a
  * category with no children, 2 when it has children but no grandchildren, and
- * so on. A new category is 1.
+ * so on. A new category is 1. Anything but a whole number from 1 is a bug in
+ * the caller, so it throws a RangeError.
  */
 export async function checkCategoryParent(
   lookup: (id: string) => CategoryNode | undefined | Promise<CategoryNode | undefined>,
@@ -63,6 +64,11 @@ export async function checkCategoryParent(
   parentId: string | undefined,
   subtreeHeight = 1
 ): Promise<CategoryParentCheck> {
+  if (!Number.isInteger(subtreeHeight) || subtreeHeight < 1) {
+    throw new RangeError(
+      `subtreeHeight must be a whole number from 1, got ${String(subtreeHeight)}`
+    );
+  }
   if (subtreeHeight > MAX_CATEGORY_DEPTH) return 'too_deep';
   if (parentId === undefined) return 'ok';
   if (parentId === id) return 'self';

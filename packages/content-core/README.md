@@ -72,4 +72,11 @@ path, it returns the redirect to store and the redirects to rewrite:
 Slug changes need no stored redirect: the storage package keeps a retired slug pointing at its
 item, and the host redirects to the item's current URL.
 
+## Upgrading to 0.2
+
+0.2 adds the taxonomy and redirect rules above, and tightens `articleSchema`: an article over the
+per-list caps, or with an id repeated in one list, no longer parses. Articles stored under 0.1
+that break either rule must be trimmed before they're saved again; the storage package re-validates
+an article on every update.
+
 See the [repository README](https://github.com/Bates-Solutions/content#readme) for the other packages.

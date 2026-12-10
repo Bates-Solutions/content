@@ -91,6 +91,10 @@ describe('checkCategoryParent', () => {
     );
   });
 
+  it.each([0, -1, 1.5, Number.NaN])('throws on a subtreeHeight of %d', async (height) => {
+    await expect(checkCategoryParent(lookup, 'new', 'city', height)).rejects.toThrow(RangeError);
+  });
+
   it('ends on a cycle above the new parent that does not include the category', async () => {
     expect(await checkCategoryParent(tree({ a: 'b', b: 'a' }), 'x', 'a')).toBe('too_deep');
   });

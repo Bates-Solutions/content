@@ -10,18 +10,24 @@ export type RedirectStatus = (typeof REDIRECT_STATUSES)[number];
 
 /**
  * Puts a request path in the one form redirects are stored and looked up in,
- * so `/Old/`, `/Old` and `/Old?b=2&a=1#top` find the same redirect as their
- * normalized forms:
+ * so spelling differences don't matter: `/Old/` and `/Old#top` both become
+ * `/Old`, and `/Old?b=2&a=1` becomes `/Old?a=1&b=2`.
  *
  * - one leading slash, no trailing slash (except the root `/`), no empty,
  *   `.` or `..` segments;
  * - each segment percent-encoded the same way, whatever encoding it came in;
  * - query parameters kept and sorted by name; the fragment dropped.
  *
+ * The query is part of the path, so `/old?p=1` and `/old` are different
+ * redirects: store `/?p=123` for a WordPress `?p=` link. To let tracking
+ * parameters through, a host looks up the path with its query first and, when
+ * that finds nothing, the path without it.
+ *
  * Case is kept: paths are case-sensitive. Returns undefined for anything that
  * isn't a path on this site: a full or protocol-relative URL, a backslash, a
- * control character, broken percent-encoding, or more than
- * {@link MAX_REDIRECT_LENGTH} characters.
+ * control character, broken percent-encoding (including an unpaired
+ * surrogate), or more than {@link MAX_REDIRECT_LENGTH} characters. It never
+ * throws.
  */
 export function normalizePath(input: string): string | undefined {
   if (!input.startsWith('/') || input.startsWith('//')) return undefined;
@@ -42,7 +48,9 @@ export function normalizePath(input: string): string | undefined {
       segments.pop();
       continue;
     }
-    segments.push(encodeURIComponent(segment));
+    const encoded = encode(segment);
+    if (encoded === undefined) return undefined;
+    segments.push(encoded);
   }
 
   const params: [string, string][] = [];
@@ -51,14 +59,15 @@ export function normalizePath(input: string): string | undefined {
     const equals = pair.indexOf('=');
     const name = decode(equals === -1 ? pair : pair.slice(0, equals), true);
     const value = decode(equals === -1 ? '' : pair.slice(equals + 1), true);
-    if (name === undefined || value === undefined) return undefined;
-    params.push([name, value]);
+    const encodedName = name === undefined ? undefined : encode(name);
+    const encodedValue = value === undefined ? undefined : encode(value);
+    if (encodedName === undefined || encodedValue === undefined) return undefined;
+    params.push([name ?? '', `${encodedName}=${encodedValue}`]);
   }
-  // Stable, so repeated names keep their order, as URLSearchParams.sort does.
+  // Sorted by decoded name; stable, so repeated names keep their order, as
+  // URLSearchParams.sort does.
   params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const query = params
-    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`)
-    .join('&');
+  const query = params.map(([, pair]) => pair).join('&');
 
   const path = `/${segments.join('/')}${query === '' ? '' : `?${query}`}`;
   return path.length <= MAX_REDIRECT_LENGTH ? path : undefined;
@@ -77,11 +86,30 @@ function decode(value: string, plusIsSpace = false): string | undefined {
   }
 }
 
-/** An absolute http(s) URL with a host and no whitespace: a target off this site. */
-const ABSOLUTE_URL = /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:[/?#]\S*)?$/i;
+/** Percent-encodes a decoded part; undefined for an unpaired surrogate. */
+function encode(value: string): string | undefined {
+  try {
+    return encodeURIComponent(value);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * An absolute http(s) URL off this site, safe to send as a `Location` header:
+ * a host of dot-separated labels (an internationalized domain in its `xn--`
+ * form), an optional port, and only printable ASCII other than `\` after it. Anything else
+ * (a raw non-ASCII path, a space, an empty label) must be percent-encoded or
+ * punycoded first.
+ */
+const ABSOLUTE_URL =
+  /^https?:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::(\d{1,5}))?(?:[/?#][\x21-\x5b\x5d-\x7e]*)?$/i;
 
 function isAbsoluteUrl(value: string): boolean {
-  return ABSOLUTE_URL.test(value) && !UNSAFE.test(value);
+  const match = ABSOLUTE_URL.exec(value);
+  if (match === null) return false;
+  const port = match[1];
+  return port === undefined || (Number(port) >= 1 && Number(port) <= 65_535);
 }
 
 /** A path already in {@link normalizePath} form. */

@@ -45,6 +45,9 @@ describe('normalizePath', () => {
     ['/a\u0000b'],
     ['/a%E0%A4%A'],
     ['/post?a=%E0%A4%A'],
+    ['/a\uD800'],
+    ['/a?x=\uDC00'],
+    ['/a?\uDC00=1'],
     [`/${'a'.repeat(MAX_REDIRECT_LENGTH)}`],
   ])('refuses %j', (input) => {
     expect(normalizePath(input)).toBeUndefined();
@@ -82,10 +85,25 @@ describe('redirectSchema', () => {
     ['https://', false],
     ['https://exa mple.com/', false],
     ['https://example.com/a\\b', false],
+    ['https://example.com/%E6%97%A5', true],
+    ['https://xn--nxasmq6b.example/', true],
+    ['http://127.0.0.1:8080/x', true],
+    ['https://example.com/\u65e5', false],
+    ['https://example.com/a\u0085b', false],
+    ['https://./x', false],
+    ['https://a..b/x', false],
+    ['https://-a.example/x', false],
+    ['https://example.com:0/x', false],
+    ['https://example.com:99999/x', false],
     ['javascript:alert(1)', false],
     ['ftp://example.com/x', false],
   ])('target %s valid: %s', (to, valid) => {
     expect(redirectSchema.safeParse({ ...base, to }).success).toBe(valid);
+  });
+
+  it('fails, without throwing, on unpaired surrogates', () => {
+    expect(redirectSchema.safeParse({ ...base, from: '/a\uD800' }).success).toBe(false);
+    expect(redirectSchema.safeParse({ ...base, to: '/a?x=\uDC00' }).success).toBe(false);
   });
 
   it('requires a normalized from path', () => {
