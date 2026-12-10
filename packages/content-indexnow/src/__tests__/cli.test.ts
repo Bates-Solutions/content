@@ -145,5 +145,42 @@ describe('content-indexnow CLI', () => {
     expect(await main(t.value(['--sitemap', 'x.xml']))).toBe(2);
     expect(await main(t.value(['--host', 'h', '--sitemap', 'a', '--urls', 'b']))).toBe(2);
     expect(await main(t.value(['--bogus']))).toBe(2);
+    for (const flag of ['--timeout', '--deadline']) {
+      for (const value of ['0', '-1', '1.5', 'abc', '']) {
+        expect(await main(t.value(['--host', 'h', '--urls', 'u', flag, value]))).toBe(2);
+      }
+    }
+  });
+
+  it('passes --timeout and --deadline to the submission', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const t = io({ 'urls.txt': 'https://www.example.com/a' });
+    const args = ['--host', 'www.example.com', '--urls', 'urls.txt'];
+    expect(await main(t.value([...args, '--timeout', '7000']))).toBe(0);
+    expect(await main(t.value([...args, '--timeout', '7000', '--deadline', '3000']))).toBe(0);
+    expect(timeout.mock.calls.map((call) => call[0])).toStrictEqual([7000, 3000]);
+    timeout.mockRestore();
+  });
+
+  it('gives up on a sitemap download that runs past --timeout', async () => {
+    const lines: string[] = [];
+    const code = await main({
+      argv: [
+        '--host',
+        'www.example.com',
+        '--sitemap',
+        'https://www.example.com/sitemap.xml',
+        '--timeout',
+        '20',
+      ],
+      env: { INDEXNOW_KEY: KEY },
+      fetch: () => new Promise<Response>(() => undefined),
+      readFile: () => Promise.reject(new Error('unused')),
+      out: (line) => lines.push(line),
+    });
+    expect(code).toBe(0);
+    expect(lines).toStrictEqual([
+      'Could not read input: https://www.example.com/sitemap.xml: no response within 20 ms',
+    ]);
   });
 });

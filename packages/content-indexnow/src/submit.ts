@@ -1,8 +1,16 @@
+import { positiveOr, within } from './timeout.js';
+
 /** The shared IndexNow endpoint; it forwards to every participating engine. */
 export const DEFAULT_ENDPOINT = 'https://api.indexnow.org/indexnow';
 
 /** Most URLs the protocol accepts in one POST. */
 export const MAX_URLS_PER_REQUEST = 10_000;
+
+/** Default for {@link IndexNowConfig.timeoutMs}. */
+export const DEFAULT_TIMEOUT_MS = 10_000;
+
+/** Default for {@link IndexNowConfig.deadlineMs}. */
+export const DEFAULT_DEADLINE_MS = 30_000;
 
 const KEY_PATTERN = /^[a-zA-Z0-9-]{8,128}$/;
 
@@ -20,10 +28,25 @@ export interface IndexNowConfig {
   retries?: number | undefined;
   /** Delay before the first retry, doubled each time. Default 1000 ms. */
   retryDelayMs?: number | undefined;
+  /**
+   * Longest wait for one request, in ms. A request that runs over is aborted
+   * and retried like a network error. Default {@link DEFAULT_TIMEOUT_MS}.
+   */
+  timeoutMs?: number | undefined;
+  /**
+   * Longest the whole submission may take, in ms: every batch, retry and
+   * backoff. No request outlives it and no retry starts that can't finish
+   * before it; URLs not accepted by then count as failed. Default
+   * {@link DEFAULT_DEADLINE_MS}. Size it under the caller's own limit, such as
+   * a Lambda timeout.
+   */
+  deadlineMs?: number | undefined;
   /** Injected for tests and for runtimes without a global fetch. */
   fetch?: typeof fetch | undefined;
   /** Injected for tests. */
   sleep?: ((ms: number) => Promise<void>) | undefined;
+  /** Injected for tests: the clock the deadline is measured on. */
+  now?: (() => number) | undefined;
   /** Receives one line per notable event. Default: none. */
   log?: ((message: string) => void) | undefined;
 }
@@ -49,7 +72,8 @@ export interface SubmitResult {
 
 /**
  * Sends URLs to IndexNow, in batches of {@link MAX_URLS_PER_REQUEST}, retrying
- * network errors, 429 and 5xx with exponential backoff (honouring Retry-After).
+ * network errors, timeouts, 429 and 5xx with exponential backoff (honouring
+ * Retry-After), all within {@link IndexNowConfig.deadlineMs}.
  *
  * Never throws and never rejects: it runs in publish paths, where a search
  * engine being down must not fail the publish. Check the result instead.
@@ -60,6 +84,14 @@ export async function submitUrls(
 ): Promise<SubmitResult> {
   const log = config.log ?? (() => undefined);
   try {
+    const now = config.now ?? Date.now;
+    const deadlineMs = positiveOr(config.deadlineMs, DEFAULT_DEADLINE_MS);
+    const limits: Limits = {
+      now,
+      deadline: now() + deadlineMs,
+      deadlineMs,
+      timeoutMs: positiveOr(config.timeoutMs, DEFAULT_TIMEOUT_MS),
+    };
     const all = [...urls];
     if (config.enabled === false) {
       log(`IndexNow disabled; skipped ${String(all.length)} URL(s)`);
@@ -78,7 +110,7 @@ export async function submitUrls(
 
     const batches: BatchResult[] = [];
     for (let i = 0; i < list.length; i += MAX_URLS_PER_REQUEST) {
-      batches.push(await sendBatch(config, list.slice(i, i + MAX_URLS_PER_REQUEST), log));
+      batches.push(await sendBatch(config, list.slice(i, i + MAX_URLS_PER_REQUEST), limits, log));
     }
     const submitted = batches.filter((b) => b.ok).reduce((n, b) => n + b.urls, 0);
     return { submitted, failed: list.length - submitted, skipped, batches };
@@ -118,9 +150,18 @@ function onHost(url: string, host: string): boolean {
   }
 }
 
+interface Limits {
+  now: () => number;
+  /** When the submission must be done, on the `now` clock. */
+  deadline: number;
+  deadlineMs: number;
+  timeoutMs: number;
+}
+
 async function sendBatch(
   config: IndexNowConfig,
   urlList: string[],
+  limits: Limits,
   log: (message: string) => void
 ): Promise<BatchResult> {
   const doFetch = config.fetch ?? fetch;
@@ -134,16 +175,25 @@ async function sendBatch(
     urlList,
   });
 
+  const pastDeadline = `deadline of ${String(limits.deadlineMs)} ms reached`;
   let result: BatchResult = { urls: urlList.length, ok: false, attempts: 0 };
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const remaining = limits.deadline - limits.now();
+    if (remaining <= 0) {
+      result.error = result.error === undefined ? pastDeadline : `${result.error}; ${pastDeadline}`;
+      break;
+    }
     result = { urls: urlList.length, ok: false, attempts: attempt + 1 };
     let retryAfterMs: number | undefined;
     try {
-      const response = await doFetch(config.endpoint ?? DEFAULT_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body,
-      });
+      const response = await within(Math.min(limits.timeoutMs, remaining), (signal) =>
+        doFetch(config.endpoint ?? DEFAULT_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body,
+          signal,
+        })
+      );
       result.status = response.status;
       if (response.status === 200 || response.status === 202) {
         result.ok = true;
@@ -157,9 +207,18 @@ async function sendBatch(
     } catch (error) {
       result.error = describe(error);
     }
-    if (attempt < retries) await sleep(retryAfterMs ?? baseDelay * 2 ** attempt);
+    if (attempt < retries) {
+      const delay = retryAfterMs ?? baseDelay * 2 ** attempt;
+      if (limits.now() + delay >= limits.deadline) {
+        result.error = `${result.error ?? 'unknown error'}; no retry, ${pastDeadline}`;
+        break;
+      }
+      await sleep(delay);
+    }
   }
-  log(`IndexNow rejected ${String(urlList.length)} URL(s): ${result.error ?? 'unknown error'}`);
+  log(
+    `IndexNow could not submit ${String(urlList.length)} URL(s): ${result.error ?? 'unknown error'}`
+  );
   return result;
 }
 

@@ -3,8 +3,8 @@
 Tells search engines about changed pages through [IndexNow](https://www.indexnow.org/), so new
 and edited content is recrawled in minutes instead of days.
 
-- `submitUrls`: batched (10,000 URLs a request), retried (network errors, 429, 5xx, with
-  backoff and Retry-After) and never throws, so it is safe in a publish path.
+- `submitUrls`: batched (10,000 URLs a request), retried (network errors, timeouts, 429, 5xx,
+  with backoff and Retry-After), time-limited and never throws, so it is safe in a publish path.
 - `content-indexnow` CLI for CI: diffs the new sitemap against the deployed one and submits the
   added, changed and removed URLs.
 - `createIndexNowHook`: handlers for publish, unpublish and URL-change events.
@@ -12,6 +12,9 @@ and edited content is recrawled in minutes instead of days.
 ```bash
 npx jsr add @bates-solutions/content-indexnow
 ```
+
+No runtime dependencies and no install scripts, so it installs cleanly with
+`npm ci --ignore-scripts`.
 
 The key is configuration, never code. Each site serves it at `https://<host>/<key>.txt`; `keyFile`
 returns that path and body.
@@ -35,6 +38,19 @@ const indexNow = createIndexNowHook<Article>(
 
 await indexNow.published(article); // resolves with a SubmitResult, never rejects
 ```
+
+## Time limits
+
+A stalled endpoint can't hold the caller past its own limit:
+
+- `timeoutMs` (default 10,000): the longest wait for one request. A request that runs over is
+  aborted and retried like a network error.
+- `deadlineMs` (default 30,000): the longest the whole submission may take, every batch, retry
+  and backoff included. No request outlives it and no retry starts that can't finish before it;
+  URLs not accepted by then count as `failed`.
+
+Set `deadlineMs` under the caller's own limit, such as a Lambda timeout, leaving room for the rest
+of the handler.
 
 ## In CI, after a deploy
 
@@ -61,4 +77,5 @@ Exit codes:
 - `1`: a submission failed and `--strict` was given, or the input couldn't be read with `--strict`.
 - `2`: a usage error, such as a missing `--host` or both `--sitemap` and `--urls`.
 
-Run it with `--help` for every option.
+`--timeout <ms>` and `--deadline <ms>` set the same limits; `--timeout` also bounds each sitemap
+download. Run it with `--help` for every option.
