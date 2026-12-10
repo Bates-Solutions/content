@@ -205,22 +205,29 @@ describe.skipIf(endpoint === undefined)('term repositories (DynamoDB Local)', ()
         ['x1', 'Banana'],
         ['x2', 'apple'],
         ['x0', 'banana'],
+        ['x4', 'Apple Pie'],
       ] as const) {
         await terms.create({ ...input, id, slug: id, name });
       }
       const first = await terms.list({ limit: 3 });
-      expect(first.items.map((t) => t.item.id)).toEqual(['x2', 'x0', 'x1']);
+      expect(first.items.map((t) => t.item.id)).toEqual(['x2', 'x4', 'x0']);
       expect(first.items[0]).toEqual({
         item: { ...input, id: 'x2', slug: 'x2', name: 'apple' },
         rev: 1,
       });
       const second = await terms.list({ limit: 3, cursor: first.cursor });
-      expect(second.items.map((t) => t.item.id)).toEqual(['x3']);
+      expect(second.items.map((t) => t.item.id)).toEqual(['x1', 'x3']);
       expect(second.cursor).toBeUndefined();
 
       // A rename moves the term in the list.
       await terms.update('x3', 1, { name: 'Aardvark' });
-      expect((await terms.list()).items.map((t) => t.item.id)).toEqual(['x3', 'x2', 'x0', 'x1']);
+      expect((await terms.list()).items.map((t) => t.item.id)).toEqual([
+        'x3',
+        'x2',
+        'x4',
+        'x0',
+        'x1',
+      ]);
 
       await expect(terms.list({ cursor: 'nonsense' })).rejects.toThrow(RangeError);
       await expect(terms.list({ limit: 101 })).rejects.toThrow(RangeError);
@@ -397,6 +404,32 @@ describe.skipIf(endpoint === undefined)('term repositories (DynamoDB Local)', ()
       });
       expect(await s.categories.get('c')).toBeUndefined();
       expect(await childIds(s, undefined)).toEqual([]);
+    });
+
+    it('reports a taken id as exists, before checking the parent', async () => {
+      const s = store();
+      await chain(s, 2);
+      // c1 under its own child would be a cycle, but c1 is taken first.
+      expect(await s.categories.create({ ...category('c1', 'c2'), slug: 'other' })).toEqual({
+        ok: false,
+        error: 'exists',
+      });
+    });
+
+    it('refuses a move when a category below is renamed meanwhile', async () => {
+      const prefix = `terms${String(++n)}`;
+      const s = store(prefix);
+      await chain(s, 2);
+      await s.categories.create(category('x'));
+      // The rename moves c2's child entry, which a concurrent children read could miss.
+      const raced = racing(prefix, TransactWriteCommand, () =>
+        s.categories.update('c2', 1, { name: 'Renamed' })
+      );
+      expect(await raced.categories.update('c1', 1, { parentId: 'x' })).toEqual({
+        ok: false,
+        error: 'conflict',
+      });
+      expect((await s.categories.get('c1'))?.item.parentId).toBeUndefined();
     });
 
     it('refuses a remove when a child is added meanwhile', async () => {

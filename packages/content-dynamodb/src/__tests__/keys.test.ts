@@ -57,7 +57,11 @@ describe('keys', () => {
   });
 
   it('sorts terms by name ignoring case, then by encoded id', () => {
-    expect(nameSortKey('Apple Pie', 'c#1')).toBe('apple pie#c%231');
+    expect(nameSortKey('Apple Pie', 'c#1')).toBe('apple pie\u0000c%231');
+    // A name sorts before every longer name that starts with it.
+    const names = ['Apple Pie', 'Apple!', 'apple', 'Apple-tree'];
+    const sorted = names.map((name) => nameSortKey(name, 'z')).sort();
+    expect(sorted[0]).toBe(nameSortKey('apple', 'z'));
   });
 
   it('partitions children by encoded parent, with the top level under no parent', () => {
@@ -65,7 +69,7 @@ describe('keys', () => {
     expect(childrenPartition('s', undefined)).toBe('s#category#children#');
     expect(childKey('s', { id: 'c1', name: 'Kiwi', parentId: 'p1' })).toEqual({
       pk: 's#category#children#p1',
-      sk: 'kiwi#c1',
+      sk: 'kiwi\u0000c1',
     });
   });
 

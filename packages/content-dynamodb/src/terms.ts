@@ -408,6 +408,8 @@ function categoryRepository(ctx: Context): CategoryRepository {
     },
 
     async create(item, version) {
+      // A taken id is reported as such, not as whatever its parent check would say.
+      if ((await lookup(item.id)) !== undefined) return 'exists';
       const steps: Step[] = [
         { write: { Put: { TableName: table, Item: childEntry(item, 1) } }, onFail: 'conflict' },
       ];
@@ -431,7 +433,13 @@ function categoryRepository(ctx: Context): CategoryRepository {
         write: { Put: { TableName: table, Item: childEntry(item, rev + 1) } },
         onFail: 'conflict',
       });
-      if (before.parentId === item.parentId) return steps;
+      if (before.parentId === item.parentId) {
+        // A rename moves the child entry. Queries are read-committed, so a
+        // children read could see the delete without the put: a remove's
+        // has_children check or a move's height would miss the category. The
+        // version write makes those overlapping writes conflict instead.
+        return from.pk === to.pk && from.sk === to.sk ? steps : [...steps, bumpTree(version)];
+      }
       const problem = await checkParent(item.id, item.parentId, await height(item.id));
       return problem ?? [...steps, bumpTree(version)];
     },

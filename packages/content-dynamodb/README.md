@@ -58,7 +58,9 @@ Items it writes, for prefix `<p>`:
 Ids and slugs in keys are URI-encoded. A prefix may hold only letters, digits and `_ . : -`, so one
 site's keys can never fall inside another's. The index sort time is `publishedAt` for published
 and archived items, `scheduledFor` for scheduled ones and `updatedAt` otherwise, in UTC. `<name>`
-is the term's name in lower case, and a top-level category's child entry has an empty `<parentId>`.
+is the term's name in lower case, joined to the id by U+0000 (written `#` in the table), so a name
+sorts before longer names that start with it. A top-level category's child entry has an empty
+`<parentId>`.
 Items also carry `kind` and `rev` attributes; the tree version item carries `version`.
 
 ## Behaviour
@@ -85,8 +87,9 @@ Items also carry `kind` and `rev` attributes; the tree version item carries `ver
   anything under it deeper than content-core's `MAX_CATEGORY_DEPTH` (`too_deep`). `remove` refuses
   a category with children (`has_children`). `children(parentId)` lists a category's children by
   name, or the top level with no parent, from a strongly consistent read. Every change to the
-  tree's shape writes the site's tree version, conditioned on the version it read before checking,
-  so two overlapping changes can't together make a cycle or a tree too deep: one returns
+  tree's shape (a create under a parent, a move, a rename that moves the child entry, a remove)
+  writes the site's tree version, conditioned on the version it read before checking, so two
+  overlapping changes can't together make a cycle, a tree too deep or an orphan: one returns
   `conflict`, and the caller retries.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.

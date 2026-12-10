@@ -82,10 +82,12 @@ export function termPartition(prefix: string, kind: TermKind): string {
 
 /**
  * Sorts terms by name, ignoring case, then by id so equal names keep a stable
- * order. The id is encoded, as in every key.
+ * order. The separator is U+0000, which sorts below every character a name
+ * holds, so `apple` lists before `apple pie`; with `#`, a space or `!` in a
+ * longer name would sort first. The id is encoded, as in every key.
  */
 export function nameSortKey(name: string, id: string): string {
-  return `${name.toLowerCase()}#${part(id)}`;
+  return `${name.toLowerCase()}\u0000${part(id)}`;
 }
 
 /** The base-table partition listing a category's children by name; no parent lists the top level. */
