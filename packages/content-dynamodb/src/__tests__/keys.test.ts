@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_KEY_NAMES,
+  archivePartition,
   assertPrefix,
   childKey,
   childrenPartition,
+  decodeArchiveCursor,
   decodeCursor,
   decodeTableCursor,
   encodeCursor,
   itemKey,
+  membershipKey,
+  membershipPartition,
   nameSortKey,
   slugKey,
   statusPartition,
@@ -149,5 +153,53 @@ describe('table cursors', () => {
     ['not base64 JSON', 'nope'],
   ])('refuses %s', (_label, cursor) => {
     expect(decode(cursor)).toBeUndefined();
+  });
+});
+
+describe('term memberships', () => {
+  it('keys a membership by encoded term and article ids', () => {
+    expect(membershipPartition('s', 'tag', 't#1')).toBe('s#terms#tag#t%231');
+    expect(membershipKey('s', 'tag', 't#1', 'a#1')).toEqual({
+      pk: 's#terms#tag#t%231',
+      sk: 'a%231',
+    });
+  });
+
+  it('keeps a term archive apart from the status lists', () => {
+    expect(archivePartition('s', 'category', 'c#1')).toBe('s#article#category#c%231#published');
+    expect(archivePartition('s', 'tag', 'status')).not.toBe(
+      statusPartition('s', 'article', 'published')
+    );
+  });
+});
+
+describe('archive cursors', () => {
+  const names = DEFAULT_KEY_NAMES;
+  const key = {
+    pk: 's#terms#tag#t1',
+    sk: 'a1',
+    gsi1pk: 's#article#tag#t1#published',
+    gsi1sk: 't#a1',
+  };
+  const decode = (cursor: string, termId = 't1') =>
+    decodeArchiveCursor(
+      cursor,
+      names,
+      archivePartition('s', 'tag', termId),
+      membershipPartition('s', 'tag', termId)
+    );
+
+  it('round-trips a key from the same archive', () => {
+    expect(decode(encodeCursor(key))).toEqual(key);
+  });
+
+  it.each([
+    ['another term', encodeCursor(key), 't2'],
+    ['a membership of another term', encodeCursor({ ...key, pk: 's#terms#tag#t2' }), 't1'],
+    ['an article item key', encodeCursor({ ...key, pk: 's#article#a1', sk: 'item' }), 't1'],
+    ['a status list cursor', encodeCursor({ ...key, gsi1pk: 's#article#status#published' }), 't1'],
+    ['a missing attribute', encodeCursor({ ...key, gsi1sk: undefined }), 't1'],
+  ])('refuses a cursor from %s', (_label, cursor, termId) => {
+    expect(decode(cursor, termId)).toBeUndefined();
   });
 });

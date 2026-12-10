@@ -2,7 +2,7 @@
 import { TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Key, KeyNames } from './keys.js';
-import type { Issue, StoreError, StoreResult } from './store.js';
+import type { Issue, StoreError, StoreResult, TermRef } from './store.js';
 
 export interface Context {
   client: DynamoDBDocumentClient;
@@ -69,16 +69,19 @@ export function claimedBy(id: string): Record<string, unknown> {
   };
 }
 
-/** One write in a transaction, and the error to report when its condition fails. */
-export interface Step {
-  write: Record<string, unknown>;
-  onFail: StoreError;
-}
+/**
+ * One write in a transaction, and the error to report when its condition
+ * fails. A `term_missing` step names the term it checks.
+ */
+export type Step =
+  | { write: Record<string, unknown>; onFail: StoreError }
+  | { write: Record<string, unknown>; onFail: 'term_missing'; term: TermRef };
 
 /**
  * Runs the steps as one transaction. When conditions fail, reports the first
- * failed step's error, so order steps by which error should win. A
- * transaction cancelled by a concurrent one is a `conflict`.
+ * failed step's error, so order steps by which error should win; a
+ * `term_missing` lists every term whose check failed. A transaction cancelled
+ * by a concurrent one is a `conflict`.
  */
 export async function transact(
   client: DynamoDBDocumentClient,
@@ -90,7 +93,15 @@ export async function transact(
     const failed = cancelled(error);
     if (failed === undefined) throw error;
     if (failed === 'conflict') return fail('conflict');
-    return fail(steps[failed.indexOf(true)]?.onFail ?? 'conflict');
+    const first = steps[failed.indexOf(true)];
+    if (first?.onFail === 'term_missing') {
+      const missing: TermRef[] = [];
+      steps.forEach((step, i) => {
+        if (failed[i] === true && step.onFail === 'term_missing') missing.push(step.term);
+      });
+      return { ok: false, error: 'term_missing', missing };
+    }
+    return fail(first?.onFail ?? 'conflict');
   }
   return { ok: true, value: null };
 }

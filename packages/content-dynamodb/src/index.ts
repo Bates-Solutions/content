@@ -16,6 +16,7 @@ export type {
   StoreError,
   StoreResult,
   Stored,
+  TermRef,
 } from './store.js';
 export type {
   AuthorChanges,
@@ -27,4 +28,4 @@ export type {
   TermRepository,
 } from './terms.js';
 export { DEFAULT_KEY_NAMES } from './keys.js';
-export type { KeyNames } from './keys.js';
+export type { KeyNames, TermKind } from './keys.js';

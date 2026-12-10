@@ -10,6 +10,7 @@ import type { Author, Category, Tag } from '@bates-solutions/content-core';
 import {
   childKey,
   childrenPartition,
+  membershipPartition,
   decodeCursor,
   decodeTableCursor,
   encodeCursor,
@@ -20,6 +21,7 @@ import {
   treeKey,
 } from './keys.js';
 import type { Key, TermKind } from './keys.js';
+import { REF_VERSION } from './memberships.js';
 import {
   fail,
   isConditionFailure,
@@ -54,8 +56,9 @@ export interface TermRepository<T, C> {
   /** Changes fields; moves the slug claim when the slug changes. */
   update(id: string, rev: number, changes: C): Promise<StoreResult<Stored<T>>>;
   /**
-   * Deletes the term and frees its slug. It doesn't yet check whether articles
-   * still reference the term: that guard comes with the article term index.
+   * Deletes the term and frees its slug. Refuses a term that articles still
+   * reference (`in_use`); an article that adds the term while the remove is
+   * under way makes it a `conflict`.
    */
   remove(id: string, rev: number): Promise<StoreResult<null>>;
   /**
@@ -121,7 +124,7 @@ function termRepository<T extends Term, C extends object>(
   writes?: TreeWrites
 ): TermRepository<T, C> {
   const { client, table, prefix, names } = ctx;
-  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev'];
+  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', REF_VERSION];
   const keyOf = (key: Key) => keyFor(names, key);
   const claimKey = (item: T) => slugKey(prefix, kind, item.slug);
 
@@ -138,7 +141,8 @@ function termRepository<T extends Term, C extends object>(
 
   const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
 
-  async function get(id: string): Promise<Stored<T> | undefined> {
+  /** The term's record as stored, store attributes included. */
+  async function fetch(id: string): Promise<Record<string, unknown> | undefined> {
     const out = await client.send(
       new GetCommand({
         TableName: table,
@@ -146,7 +150,27 @@ function termRepository<T extends Term, C extends object>(
         ConsistentRead: true,
       })
     );
-    return out.Item === undefined ? undefined : stored(out.Item);
+    return out.Item;
+  }
+
+  async function get(id: string): Promise<Stored<T> | undefined> {
+    const rec = await fetch(id);
+    return rec === undefined ? undefined : stored(rec);
+  }
+
+  /** Whether any article references the term: a consistent read of its memberships. */
+  async function inUse(id: string): Promise<boolean> {
+    const out = await client.send(
+      new QueryCommand({
+        TableName: table,
+        KeyConditionExpression: '#pk = :pk',
+        ExpressionAttributeNames: { '#pk': names.pk },
+        ExpressionAttributeValues: { ':pk': membershipPartition(prefix, kind, id) },
+        ConsistentRead: true,
+        Limit: 1,
+      })
+    );
+    return (out.Items ?? []).length > 0;
   }
 
   return {
@@ -252,15 +276,29 @@ function termRepository<T extends Term, C extends object>(
 
     async remove(id, rev) {
       const version = await writes?.begin();
-      const found = await get(id);
-      if (found === undefined) return fail('not_found');
+      const rec = await fetch(id);
+      if (rec === undefined) return fail('not_found');
+      const found = stored(rec);
       if (found.rev !== rev) return fail('conflict');
+      // Read after the term, so a reference added since moves its ref version on.
+      if (await inUse(id)) return fail('in_use');
       const extra = writes === undefined ? [] : await writes.remove(found.item, version ?? 0);
       if (typeof extra === 'string') return fail(extra);
+      const refs = rec[REF_VERSION];
       return transact(client, [
         {
           write: {
-            Delete: { TableName: table, Key: keyOf(itemKey(prefix, kind, id)), ...revIs(rev) },
+            Delete: {
+              TableName: table,
+              Key: keyOf(itemKey(prefix, kind, id)),
+              ConditionExpression:
+                refs === undefined
+                  ? '#rev = :rev AND attribute_not_exists(#refs)'
+                  : '#rev = :rev AND #refs = :refs',
+              ExpressionAttributeNames: { '#rev': 'rev', '#refs': REF_VERSION },
+              ExpressionAttributeValues:
+                refs === undefined ? { ':rev': rev } : { ':rev': rev, ':refs': refs },
+            },
           },
           onFail: 'conflict',
         },

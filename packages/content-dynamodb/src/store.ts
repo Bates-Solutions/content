@@ -1,4 +1,4 @@
-import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
   WORKFLOW_FIELDS,
@@ -30,9 +30,9 @@ import {
   statusPartition,
   statusSortKey,
 } from './keys.js';
-import type { ItemKind, Key, KeyNames } from './keys.js';
+import type { ItemKind, Key, KeyNames, TermKind } from './keys.js';
+import { REF_VERSION, listByTerm, membershipSteps } from './memberships.js';
 import {
-  cancelled,
   claimedBy,
   compact,
   fail,
@@ -43,8 +43,9 @@ import {
   parseWith,
   revIs,
   storedOf,
+  transact,
 } from './shared.js';
-import type { Context, Parser } from './shared.js';
+import type { Context, Parser, Step } from './shared.js';
 import { termRepositories } from './terms.js';
 import type { AuthorRepository, CategoryRepository, TagRepository } from './terms.js';
 
@@ -89,12 +90,22 @@ export type StoreError =
   | 'too_deep'
   /** A category still has child categories, so it can't be removed. */
   | 'has_children'
+  /** Articles still reference the term, so it can't be removed. */
+  | 'in_use'
   | WorkflowError;
+
+/** A term an article references. */
+export interface TermRef {
+  kind: TermKind;
+  id: string;
+}
 
 export type StoreResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: StoreError }
-  | { ok: false; error: 'invalid'; issues: Issue[] };
+  | { ok: false; error: 'invalid'; issues: Issue[] }
+  /** The article references terms that don't exist: the ones whose checks failed. */
+  | { ok: false; error: 'term_missing'; missing: TermRef[] };
 
 type WorkflowField = (typeof WORKFLOW_FIELDS)[number];
 /** Fields the store sets itself: the workflow fields and the audit times. */
@@ -160,6 +171,12 @@ export interface PublishDueResult {
 
 export interface ArticleRepository extends ItemRepository<Article, NewArticle, ArticleChanges> {
   getBySlug(slug: string): Promise<Stored<Article> | undefined>;
+  /**
+   * A term's archive: the published articles that reference it, newest first
+   * by `publishedAt`. Reads the index, which is eventually consistent, then
+   * the articles themselves.
+   */
+  listByTerm(kind: TermKind, termId: string, options?: ListOptions): Promise<ListPage<Article>>;
 }
 
 export interface PageRepository extends ItemRepository<Page, NewPage, PageChanges> {
@@ -189,12 +206,7 @@ export function createContentStore(config: ContentStoreConfig): ContentStore {
     names: keyNamesOf(config.keyNames),
   };
   return {
-    articles: repository<Article, NewArticle, ArticleChanges>(
-      ctx,
-      'article',
-      articleSchema,
-      () => undefined
-    ),
+    articles: articleRepository(ctx),
     pages: repository<Page, NewPage, PageChanges>(ctx, 'page', pageSchema, (page) => page.parentId),
     ...termRepositories(ctx),
   };
@@ -210,6 +222,8 @@ const RESERVED = new Set([
   'kind',
   'rev',
   'version',
+  'articleId',
+  REF_VERSION,
 ]);
 
 /**
@@ -257,11 +271,28 @@ type Repository<T, N, C> = ItemRepository<T, N, C> & {
   getBySlug(slug: string, parentId?: string): Promise<Stored<T> | undefined>;
 };
 
+function articleRepository(ctx: Context): ArticleRepository {
+  const internal = [ctx.names.pk, ctx.names.sk, ctx.names.gsi1pk, ctx.names.gsi1sk, 'kind', 'rev'];
+  return {
+    ...repository<Article, NewArticle, ArticleChanges>(
+      ctx,
+      'article',
+      articleSchema,
+      () => undefined,
+      (before, after) => membershipSteps(ctx, before, after)
+    ),
+    listByTerm: (kind, termId, options = {}) =>
+      listByTerm(ctx, kind, termId, options, (rec) => storedOf(rec, internal) as Stored<Article>),
+  };
+}
+
 function repository<T extends Item, N extends object, C extends object>(
   ctx: Context,
   kind: ItemKind,
   schema: Parser<T>,
-  parentOf: (item: T) => string | undefined
+  parentOf: (item: T) => string | undefined,
+  /** Writes that go with the item's own, such as an article's memberships; none for pages. */
+  linked: (before: T | undefined, after: T | undefined) => Step[] = () => []
 ): Repository<T, N, C> {
   const { client, table, prefix, names } = ctx;
   const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev'];
@@ -311,6 +342,28 @@ function repository<T extends Item, N extends object, C extends object>(
     return { ok: true, value: { item, rev: rev + 1 } };
   }
 
+  /**
+   * Writes a new revision, with `more` writes (a slug claim move) and the
+   * linked writes in the same transaction; a lone Put when there are none.
+   */
+  async function save(
+    before: T,
+    item: T,
+    rev: number,
+    more: Step[] = []
+  ): Promise<StoreResult<Stored<T>>> {
+    const steps = [...more, ...linked(before, item)];
+    if (steps.length === 0) return put(item, rev);
+    const result = await transact(client, [
+      {
+        write: { Put: { TableName: table, Item: record(item, rev + 1), ...revIs(rev) } },
+        onFail: 'conflict',
+      },
+      ...steps,
+    ]);
+    return result.ok ? { ok: true, value: { item, rev: rev + 1 } } : result;
+  }
+
   /** Reads the item and checks the caller's revision. */
   async function current(id: string, rev: number): Promise<StoreResult<Stored<T>>> {
     const found = await get(id);
@@ -332,22 +385,18 @@ function repository<T extends Item, N extends object, C extends object>(
       });
       if (!parsed.ok) return parsed;
       const item = parsed.value;
-      try {
-        await client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              { Put: { TableName: table, Item: record(item, 1), ...notExists(names) } },
-              { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
-            ],
-          })
-        );
-      } catch (error) {
-        const failed = cancelled(error);
-        if (failed === undefined) throw error;
-        if (failed === 'conflict') return fail('conflict');
-        return fail(failed[0] ? 'exists' : 'slug_taken');
-      }
-      return { ok: true, value: { item, rev: 1 } };
+      const result = await transact(client, [
+        {
+          write: { Put: { TableName: table, Item: record(item, 1), ...notExists(names) } },
+          onFail: 'exists',
+        },
+        {
+          write: { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
+          onFail: 'slug_taken',
+        },
+        ...linked(undefined, item),
+      ]);
+      return result.ok ? { ok: true, value: { item, rev: 1 } } : result;
     },
 
     get,
@@ -380,26 +429,17 @@ function repository<T extends Item, N extends object, C extends object>(
 
       const from = claimKey(before);
       const to = claimKey(item);
-      if (from.pk === to.pk) return put(item, rev);
-      try {
-        await client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              { Put: { TableName: table, Item: record(item, rev + 1), ...revIs(rev) } },
-              { Delete: { TableName: table, Key: keyOf(from), ...claimedBy(id) } },
-              { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
-            ],
-          })
-        );
-      } catch (error) {
-        const failed = cancelled(error);
-        if (failed === undefined) throw error;
-        if (failed === 'conflict' || failed[0] === true || failed[1] === true) {
-          return fail('conflict');
-        }
-        return fail('slug_taken');
-      }
-      return { ok: true, value: { item, rev: rev + 1 } };
+      if (from.pk === to.pk) return save(before, item, rev);
+      return save(before, item, rev, [
+        {
+          write: { Delete: { TableName: table, Key: keyOf(from), ...claimedBy(id) } },
+          onFail: 'conflict',
+        },
+        {
+          write: { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
+          onFail: 'slug_taken',
+        },
+      ]);
     },
 
     async act(id, rev, action, actor, now) {
@@ -408,32 +448,25 @@ function repository<T extends Item, N extends object, C extends object>(
       const before = found.value.item;
       const result = transition(workflowOf(before), action, actor, now);
       if (!result.ok) return fail(result.error);
-      return put(withWorkflow(before, result.state, utc(now)), rev);
+      return save(before, withWorkflow(before, result.state, utc(now)), rev);
     },
 
     async remove(id, rev) {
       const found = await current(id, rev);
       if (!found.ok) return found;
-      try {
-        await client.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              {
-                Delete: {
-                  TableName: table,
-                  Key: keyOf(itemKey(prefix, kind, id)),
-                  ...revIs(rev),
-                },
-              },
-              { Delete: { TableName: table, Key: keyOf(claimKey(found.value.item)) } },
-            ],
-          })
-        );
-      } catch (error) {
-        if (cancelled(error) === undefined) throw error;
-        return fail('conflict');
-      }
-      return { ok: true, value: null };
+      return transact(client, [
+        {
+          write: {
+            Delete: { TableName: table, Key: keyOf(itemKey(prefix, kind, id)), ...revIs(rev) },
+          },
+          onFail: 'conflict',
+        },
+        {
+          write: { Delete: { TableName: table, Key: keyOf(claimKey(found.value.item)) } },
+          onFail: 'conflict',
+        },
+        ...linked(found.value.item, undefined),
+      ]);
     },
 
     async list(status, options = {}) {
@@ -483,7 +516,7 @@ function repository<T extends Item, N extends object, C extends object>(
         const next = publishIfDue(workflowOf(item), at);
         if (next === null) continue;
         try {
-          const written = await put(withWorkflow(item, next, at), rev);
+          const written = await save(item, withWorkflow(item, next, at), rev);
           if (written.ok) result.published.push(item.id);
         } catch (error) {
           result.failed.push({ id: item.id, error });
