@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { MAX_REDIRECT_HOPS } from '@bates-solutions/content-core';
 import type { RedirectStatus } from '@bates-solutions/content-core';
@@ -74,7 +74,7 @@ async function put(
   to: string,
   status?: RedirectStatus,
   now = T0
-): Promise<StoreResult<unknown>> {
+): ReturnType<RedirectRepository['put']> {
   return r.put({ from, to, status }, now);
 }
 
@@ -105,9 +105,13 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
         value: {
           item: { from: '/old', to: '/new', status: 301, createdAt: T0, updatedAt: T0 },
           rev: 1,
+          remaining: false,
         },
       });
-      expect(await r.get('/old')).toEqual(result.ok ? result.value : undefined);
+      expect(await r.get('/old')).toEqual({
+        item: { from: '/old', to: '/new', status: 301, createdAt: T0, updatedAt: T0 },
+        rev: 1,
+      });
     });
 
     it('normalizes both paths on put, and the path on get', async () => {
@@ -151,6 +155,7 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
         value: {
           item: { from: '/a', to: '/b', status: 302, createdAt: T0, updatedAt: T1 },
           rev: 2,
+          remaining: false,
         },
       });
       expect((await r.get('/a'))?.rev).toBe(2);
@@ -429,19 +434,63 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
     });
   });
 
+  describe('a path removed and given a redirect again', () => {
+    it('fails as a conflict when a looked-up path is replaced in between', async () => {
+      const prefix = nextPrefix();
+      const r = repoOn(prefix, documentClient());
+      expect((await put(r, '/y', '/z', 302)).ok).toBe(true);
+      // /y goes and comes back, at revision 1 again, now pointing at /p.
+      const raced = repoOn(
+        prefix,
+        racing(async () => {
+          expect((await r.remove('/y', 1)).ok).toBe(true);
+          expect((await put(r, '/y', '/p', 302)).ok).toBe(true);
+        })
+      );
+      // /p → /y read /y as /y → /z; writing it now would store a loop.
+      expect(errorOf(await put(raced, '/p', '/y'))).toBe('conflict');
+      expect(await r.get('/p')).toBeUndefined();
+    });
+
+    it('fails as a conflict when a stale index lists the old redirect from a replaced path', async () => {
+      const prefix = nextPrefix();
+      const r = repoOn(prefix, documentClient());
+      expect((await put(r, '/x', '/p')).ok).toBe(true);
+      const real = documentClient();
+      const old = (
+        await real.send(new GetCommand({ TableName: tableName, Key: redirectKey(prefix, '/x') }))
+      ).Item;
+      expect((await r.remove('/x', 1)).ok).toBe(true);
+      expect((await put(r, '/x', '/z', 302)).ok).toBe(true);
+      // The index still lists /x as it was: revision 1, pointing at /p.
+      const client = {
+        send: async (command: unknown) => {
+          if (command instanceof QueryCommand && command.input.IndexName !== undefined) {
+            return { Items: [old] };
+          }
+          return real.send(command as PutCommand);
+        },
+      } as unknown as DynamoDBDocumentClient;
+      expect(errorOf(await put(repoOn(prefix, client), '/p', '/q'))).toBe('conflict');
+      expect(await at(r, '/x')).toBe('/z 302');
+    });
+  });
+
   describe('transaction size', () => {
     it('rewrites as many redirects into the path as fit, leaving the rest', async () => {
       const prefix = nextPrefix();
       const r = repoOn(prefix, documentClient());
       for (const from of ['/x1', '/x2', '/x3']) expect((await put(r, from, '/a')).ok).toBe(true);
       // /a, its list entry and the check that /b is free leave room for one rewrite.
-      expect((await put(repoOn(prefix, documentClient(), 4), '/a', '/b')).ok).toBe(true);
+      const first = await put(repoOn(prefix, documentClient(), 4), '/a', '/b');
+      expect(first.ok && first.value.remaining).toBe(true);
       expect(await at(r, '/a')).toBe('/b 301');
       expect(await at(r, '/x1')).toBe('/b 301');
       expect(await at(r, '/x2')).toBe('/a 301');
       expect(await at(r, '/x3')).toBe('/a 301');
       // Changing /a again rewrites what is left; now there is no list entry to write.
-      expect((await put(repoOn(prefix, documentClient(), 4), '/a', '/b', 308)).ok).toBe(true);
+      const second = await put(repoOn(prefix, documentClient(), 4), '/a', '/b', 308);
+      expect(second.ok && second.value.remaining).toBe(false);
       expect(await at(r, '/x2')).toBe('/b 301');
       expect(await at(r, '/x3')).toBe('/b 301');
     });
@@ -502,6 +551,7 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
       expect(again.ok && again.value).toEqual({
         item: { from: '/a', to: '/c', status: 301, createdAt: T1, updatedAt: T1 },
         rev: 1,
+        remaining: false,
       });
       expect((await r.list()).items.map((s) => s.item.from)).toEqual(['/a']);
     });

@@ -114,7 +114,10 @@ export type StoreError =
   | 'loop'
   /** Following a redirect takes a request through more than MAX_REDIRECT_HOPS redirects. */
   | 'too_long'
-  /** The change would write or check more items than one transaction holds. */
+  /**
+   * A redirect and the checks it needs don't fit in one transaction. At
+   * DynamoDB's limit of 100 items this doesn't happen: a put needs at most 8.
+   */
   | 'too_many'
   | WorkflowError;
 

@@ -105,7 +105,7 @@ by those first characters. Only a redirect whose target is a path has index keys
 is never looked up. The index can hold only one entry per item, so the list of redirects is a
 second item per redirect.
 Items also carry `kind` and `rev` attributes; the tree version item carries `version`. Articles,
-pages and terms carry `incarnation`, a random token set at create. A slug claim carries its
+pages, terms and redirects carry `incarnation`, a random token set at create. A slug claim carries its
 item's `id` and `incarnation`, and `retired: true` once the item has moved to another slug. A term
 membership is one article's reference to one term. Only a published article's memberships carry
 index keys, so a term's archive partition holds its published articles and nothing else. A term an
@@ -149,12 +149,13 @@ article has referenced carries `refVersion`, which each new reference moves on.
     redirect is never collapsed through. `put` returns `self` for a redirect to its own path,
     `loop` for one that leads back to it, and `too_long` for one that takes a request through
     more than `MAX_REDIRECT_HOPS` (5) redirects.
-  - The redirect, every redirect it rewrites, and a check on every redirect it looked up (or on
-    the path being free) are one transaction, each conditioned on the revision read. A racing
-    change to any of them returns `conflict`. DynamoDB holds 100 items in a transaction. When a
-    path has more redirects into it than fit, the rest are left pointing at it, one hop longer,
-    and the next change to the path's redirect rewrites more of them. `too_many` comes back only
-    when the redirect and its checks alone don't fit.
+  - The redirect, every redirect it rewrites, and a check on every redirect it looked up (or on the
+    path being free) are one transaction, each conditioned on the revision and incarnation read, so
+    a path removed and given a redirect again in between doesn't pass for the one read. A racing
+    change to any of them returns `conflict`. DynamoDB holds 100 items in a transaction. When a path
+    has more redirects into it than fit, the rest are left pointing at it, one hop longer, and the
+    next put of the path's redirect rewrites more of them; put's result has `remaining: true` until
+    none are left. `too_many` comes back only when the redirect and its checks alone don't fit.
   - The redirects into a path are read from the index, which is eventually consistent. One
     added a moment before may be missed and left uncollapsed: it points at the old path, and a
     request takes one hop more. It never makes a loop.

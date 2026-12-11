@@ -22,9 +22,11 @@ import {
   keyOf,
   limitOf,
   notExists,
+  newToken,
   parseWith,
-  revIs,
   storedOf,
+  TOKEN,
+  tokenOf,
   transact,
   utc,
 } from './shared.js';
@@ -44,6 +46,15 @@ export interface RedirectInput {
   status?: RedirectStatus | undefined;
 }
 
+/** A redirect `put` wrote. */
+export type PutRedirect = Stored<Redirect> & {
+  /**
+   * True when some redirects into the path didn't fit in the transaction and
+   * still point at it: put the redirect again to rewrite more of them.
+   */
+  remaining: boolean;
+};
+
 export interface RedirectRepository {
   /**
    * Adds the redirect, or changes the one from the same path, collapsing
@@ -55,7 +66,7 @@ export interface RedirectRepository {
    * redirect and its checks alone don't fit, and `conflict` when a racing write
    * changed a redirect it read.
    */
-  put(input: RedirectInput, now: string): Promise<StoreResult<Stored<Redirect>>>;
+  put(input: RedirectInput, now: string): Promise<StoreResult<PutRedirect>>;
   /** The redirect from the path, read strongly consistent. The path is normalized first. */
   get(path: string): Promise<Stored<Redirect> | undefined>;
   /** Deletes the redirect from the path. Redirects to it stay. */
@@ -82,14 +93,18 @@ export function redirectRepository(
   maxItems = MAX_TRANSACTION_ITEMS
 ): RedirectRepository {
   const { client, table, prefix, names } = ctx;
-  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev'];
+  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', TOKEN];
   // Throws now, rather than on the first put, when an origin is malformed.
   if (origins !== undefined) sitePath('/', origins);
 
   const stored = (rec: Record<string, unknown>) => storedOf(rec, internal) as Stored<Redirect>;
 
   /** The redirect record, indexed under its target when that is a path. */
-  const record = (redirect: Redirect, rev: number): Record<string, unknown> => ({
+  const record = (
+    redirect: Redirect,
+    rev: number,
+    token: string | undefined
+  ): Record<string, unknown> => ({
     ...keyOf(names, redirectKey(prefix, redirect.from)),
     ...(redirect.to.startsWith('/')
       ? {
@@ -99,7 +114,19 @@ export function redirectRepository(
       : {}),
     kind: 'redirect',
     rev,
+    [TOKEN]: token ?? newToken(),
     ...redirect,
+  });
+
+  /**
+   * The record is still the one read: the same revision and the same
+   * incarnation. Revisions start again at 1 when a path is removed and given a
+   * redirect again, so the revision alone can't tell the two apart.
+   */
+  const unchanged = (rec: Record<string, unknown>): Record<string, unknown> => ({
+    ConditionExpression: '#rev = :rev AND #token = :token',
+    ExpressionAttributeNames: { '#rev': 'rev', '#token': TOKEN },
+    ExpressionAttributeValues: { ':rev': Number(rec['rev']), ':token': tokenOf(rec) ?? '' },
   });
 
   /** The record of the redirect from a normalized path, read strongly consistent. */
@@ -195,8 +222,8 @@ export function redirectRepository(
           write: {
             Put: {
               TableName: table,
-              Item: record(redirect, rev),
-              ...(current === undefined ? notExists(names) : revIs(Number(current['rev']))),
+              Item: record(redirect, rev, current === undefined ? undefined : tokenOf(current)),
+              ...(current === undefined ? notExists(names) : unchanged(current)),
             },
           },
           onFail: 'conflict',
@@ -223,7 +250,7 @@ export function redirectRepository(
             ConditionCheck: {
               TableName: table,
               Key: keyOf(names, redirectKey(prefix, path)),
-              ...(rec === undefined ? notExists(names) : revIs(Number(rec['rev']))),
+              ...(rec === undefined ? notExists(names) : unchanged(rec)),
             },
           },
           onFail: 'conflict',
@@ -232,7 +259,8 @@ export function redirectRepository(
       if (steps.length > maxItems) return fail('too_many');
       // A path with more redirects into it than fit keeps the rest as they
       // are: each takes one hop more, as one the index missed would.
-      for (const rewrite of plan.rewrites.slice(0, maxItems - steps.length)) {
+      const fit = plan.rewrites.slice(0, maxItems - steps.length);
+      for (const rewrite of fit) {
         // Only a stale index read can put a redirect in both a check and a
         // write: the revision it was rewritten from is out of date, and
         // DynamoDB refuses a transaction that names an item twice.
@@ -242,8 +270,12 @@ export function redirectRepository(
           write: {
             Put: {
               TableName: table,
-              Item: record({ ...item, to: rewrite.to, updatedAt: at }, was + 1),
-              ...revIs(was),
+              Item: record(
+                { ...item, to: rewrite.to, updatedAt: at },
+                was + 1,
+                tokenOf(rewrite.rec)
+              ),
+              ...unchanged(rewrite.rec),
             },
           },
           onFail: 'conflict',
@@ -251,7 +283,11 @@ export function redirectRepository(
       }
 
       const result = await transact(client, steps);
-      return result.ok ? { ok: true, value: { item: redirect, rev } } : result;
+      if (!result.ok) return result;
+      return {
+        ok: true,
+        value: { item: redirect, rev, remaining: fit.length < plan.rewrites.length },
+      };
     },
 
     async get(path) {
@@ -272,7 +308,7 @@ export function redirectRepository(
             Delete: {
               TableName: table,
               Key: keyOf(names, redirectKey(prefix, path)),
-              ...revIs(rev),
+              ...unchanged(rec),
             },
           },
           onFail: 'conflict',
