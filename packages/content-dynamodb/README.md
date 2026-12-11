@@ -39,7 +39,7 @@ partition and sort key that **projects ALL attributes**. The default names are `
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
 names must differ, and none may be an item field (such as `id`) or `kind`, `rev`, `version`,
-`articleId`, `refVersion` or `retired`.
+`articleId`, `refVersion`, `retired` or `incarnation`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
@@ -63,8 +63,9 @@ and archived items, `scheduledFor` for scheduled ones and `updatedAt` otherwise,
 is the term's name in lower case, joined to the id by U+0000 (written `#` in the table), so a name
 sorts before longer names that start with it. A top-level category's child entry has an empty
 `<parentId>`.
-Items also carry `kind` and `rev` attributes; the tree version item carries `version`. A slug
-claim carries the `id` of its item, and `retired: true` once the item has moved to another slug. A term
+Items also carry `kind` and `rev` attributes; the tree version item carries `version`. Articles,
+pages and terms carry `incarnation`, a random token set at create. A slug claim carries its
+item's `id` and `incarnation`, and `retired: true` once the item has moved to another slug. A term
 membership is one article's reference to one term. Only a published article's memberships carry
 index keys, so a term's archive partition holds its published articles and nothing else. A term an
 article has referenced carries `refVersion`, which each new reference moves on.
@@ -89,7 +90,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
     holds as its current one is still `slug_taken`; of a takeover and a take-back racing for one
     slug, one wins and the other gets `slug_taken`.
   - `remove` deletes the item and its current claim only. Its retired claims stay behind,
-    resolve to nothing, and can be taken over.
+    resolve to nothing, and can be taken over. An item created later with the same id has a new
+    `incarnation`, so they don't lead to it either.
 - **Workflow.** Workflow fields change only through `act`, which applies content-core's
   `transition` and its role rules. `update` ignores workflow and audit fields.
 - **Scheduled publishing.** `publishDue(now)` publishes scheduled items whose time has come, dated

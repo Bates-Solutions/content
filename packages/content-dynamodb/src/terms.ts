@@ -30,11 +30,15 @@ import {
   keyOf as keyFor,
   limitOf,
   notExists,
+  newToken,
   parseWith,
   readClaim,
   revIs,
   storedOf,
+  TOKEN,
+  tokenOf,
   transact,
+  withToken,
 } from './shared.js';
 import type { Context, Parser, Step } from './shared.js';
 import type { ListOptions, ListPage, Resolved, StoreError, StoreResult, Stored } from './store.js';
@@ -133,11 +137,20 @@ function termRepository<T extends Term, C extends object>(
   writes?: TreeWrites
 ): TermRepository<T, C> {
   const { client, table, prefix, names } = ctx;
-  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', REF_VERSION];
+  const internal = [
+    names.pk,
+    names.sk,
+    names.gsi1pk,
+    names.gsi1sk,
+    'kind',
+    'rev',
+    REF_VERSION,
+    TOKEN,
+  ];
   const keyOf = (key: Key) => keyFor(names, key);
   const claimKey = (item: T) => slugKey(prefix, kind, item.slug);
 
-  function record(item: T, rev: number): Record<string, unknown> {
+  function record(item: T, rev: number, token: string | undefined): Record<string, unknown> {
     return {
       ...item,
       ...keyOf(itemKey(prefix, kind, item.id)),
@@ -145,6 +158,7 @@ function termRepository<T extends Term, C extends object>(
       [names.gsi1sk]: nameSortKey(item.name, item.id),
       kind,
       rev,
+      ...withToken(token),
     };
   }
 
@@ -189,16 +203,17 @@ function termRepository<T extends Term, C extends object>(
       const item = parsed.value;
       const extra = writes === undefined ? [] : await writes.create(item, await writes.begin());
       if (typeof extra === 'string') return fail(extra);
+      const token = newToken();
       const result = await transact(client, [
         {
-          write: { Put: { TableName: table, Item: record(item, 1), ...notExists(names) } },
+          write: { Put: { TableName: table, Item: record(item, 1, token), ...notExists(names) } },
           onFail: 'exists',
         },
         {
           write: {
             Put: {
               TableName: table,
-              Item: claimRecord(names, claimKey(item), item.id),
+              Item: claimRecord(names, claimKey(item), item.id, token),
               ...claimable(names),
             },
           },
@@ -219,24 +234,28 @@ function termRepository<T extends Term, C extends object>(
     async resolveSlug(slug) {
       const claim = await readClaim(ctx, slugKey(prefix, kind, slug));
       if (claim === undefined) return undefined;
-      const found = await get(claim.id);
-      return found === undefined ? undefined : { ...found, moved: claim.retired };
+      const rec = await fetch(claim.id);
+      // A claim left by a removed term doesn't lead to a later one with its id.
+      if (rec === undefined || tokenOf(rec) !== claim.token) return undefined;
+      return { ...stored(rec), moved: claim.retired };
     },
 
     async update(id, rev, changes) {
       // Read before the item, so a structural change after the tree check is caught.
       const version = await writes?.begin();
-      const found = await get(id);
-      if (found === undefined) return fail('not_found');
+      const rec = await fetch(id);
+      if (rec === undefined) return fail('not_found');
+      const found = stored(rec);
       if (found.rev !== rev) return fail('conflict');
       const before = found.item;
+      const token = tokenOf(rec);
       const parsed = parseWith(schema, { ...before, ...changes, id });
       if (!parsed.ok) return parsed;
       const item = parsed.value;
 
       const steps: Step[] = [
         {
-          write: { Put: { TableName: table, Item: record(item, rev + 1), ...revIs(rev) } },
+          write: { Put: { TableName: table, Item: record(item, rev + 1, token), ...revIs(rev) } },
           onFail: 'conflict',
         },
       ];
@@ -247,12 +266,16 @@ function termRepository<T extends Term, C extends object>(
           {
             // Retired, so the old slug redirects. The revision check covers the
             // old claim: at rev, it is this term's.
-            write: { Put: { TableName: table, Item: claimRecord(names, from, id, true) } },
+            write: { Put: { TableName: table, Item: claimRecord(names, from, id, token, true) } },
             onFail: 'conflict',
           },
           {
             write: {
-              Put: { TableName: table, Item: claimRecord(names, to, id), ...claimable(names) },
+              Put: {
+                TableName: table,
+                Item: claimRecord(names, to, id, token),
+                ...claimable(names),
+              },
             },
             onFail: 'slug_taken',
           }
@@ -267,7 +290,7 @@ function termRepository<T extends Term, C extends object>(
       if (steps.length === 1) {
         try {
           await client.send(
-            new PutCommand({ TableName: table, Item: record(item, rev + 1), ...revIs(rev) })
+            new PutCommand({ TableName: table, Item: record(item, rev + 1, token), ...revIs(rev) })
           );
         } catch (error) {
           if (isConditionFailure(error)) return fail('conflict');

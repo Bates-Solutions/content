@@ -41,11 +41,15 @@ import {
   keyOf as keyFor,
   limitOf,
   notExists,
+  newToken,
   parseWith,
   readClaim,
   revIs,
   storedOf,
+  TOKEN,
+  tokenOf,
   transact,
+  withToken,
 } from './shared.js';
 import type { Context, Parser, Step } from './shared.js';
 import { termRepositories } from './terms.js';
@@ -245,6 +249,7 @@ const RESERVED = new Set([
   'retired',
   'articleId',
   REF_VERSION,
+  TOKEN,
 ]);
 
 /**
@@ -294,7 +299,8 @@ type Repository<T, N, C> = ItemRepository<T, N, C> & {
 };
 
 function articleRepository(ctx: Context): ArticleRepository {
-  const internal = [ctx.names.pk, ctx.names.sk, ctx.names.gsi1pk, ctx.names.gsi1sk, 'kind', 'rev'];
+  const { names } = ctx;
+  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', TOKEN];
   return {
     ...repository<Article, NewArticle, ArticleChanges>(
       ctx,
@@ -317,12 +323,12 @@ function repository<T extends Item, N extends object, C extends object>(
   linked: (before: T | undefined, after: T | undefined) => Step[] = () => []
 ): Repository<T, N, C> {
   const { client, table, prefix, names } = ctx;
-  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev'];
+  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', TOKEN];
 
   const keyOf = (key: Key) => keyFor(names, key);
   const claimKey = (item: T) => slugKey(prefix, kind, item.slug, parentOf(item));
 
-  function record(item: T, rev: number): Record<string, unknown> {
+  function record(item: T, rev: number, token: string | undefined): Record<string, unknown> {
     return {
       ...item,
       ...keyOf(itemKey(prefix, kind, item.id)),
@@ -330,13 +336,15 @@ function repository<T extends Item, N extends object, C extends object>(
       [names.gsi1sk]: statusSortKey(item),
       kind,
       rev,
+      ...withToken(token),
     };
   }
 
   const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
   const parse = (value: unknown): StoreResult<T> => parseWith(schema, value);
 
-  async function get(id: string): Promise<Stored<T> | undefined> {
+  /** The item's record as stored, store attributes included. */
+  async function fetch(id: string): Promise<Record<string, unknown> | undefined> {
     const out = await client.send(
       new GetCommand({
         TableName: table,
@@ -344,14 +352,23 @@ function repository<T extends Item, N extends object, C extends object>(
         ConsistentRead: true,
       })
     );
-    return out.Item === undefined ? undefined : stored(out.Item);
+    return out.Item;
+  }
+
+  async function get(id: string): Promise<Stored<T> | undefined> {
+    const rec = await fetch(id);
+    return rec === undefined ? undefined : stored(rec);
   }
 
   /** Writes a new revision of an item whose slug claim stays put. */
-  async function put(item: T, rev: number): Promise<StoreResult<Stored<T>>> {
+  async function put(
+    item: T,
+    rev: number,
+    token: string | undefined
+  ): Promise<StoreResult<Stored<T>>> {
     try {
       await client.send(
-        new PutCommand({ TableName: table, Item: record(item, rev + 1), ...revIs(rev) })
+        new PutCommand({ TableName: table, Item: record(item, rev + 1, token), ...revIs(rev) })
       );
     } catch (error) {
       if (isConditionFailure(error)) return fail('conflict');
@@ -368,13 +385,14 @@ function repository<T extends Item, N extends object, C extends object>(
     before: T,
     item: T,
     rev: number,
+    token: string | undefined,
     more: Step[] = []
   ): Promise<StoreResult<Stored<T>>> {
     const steps = [...more, ...linked(before, item)];
-    if (steps.length === 0) return put(item, rev);
+    if (steps.length === 0) return put(item, rev, token);
     const result = await transact(client, [
       {
-        write: { Put: { TableName: table, Item: record(item, rev + 1), ...revIs(rev) } },
+        write: { Put: { TableName: table, Item: record(item, rev + 1, token), ...revIs(rev) } },
         onFail: 'conflict',
       },
       ...steps,
@@ -382,12 +400,16 @@ function repository<T extends Item, N extends object, C extends object>(
     return result.ok ? { ok: true, value: { item, rev: rev + 1 } } : result;
   }
 
-  /** Reads the item and checks the caller's revision. */
-  async function current(id: string, rev: number): Promise<StoreResult<Stored<T>>> {
-    const found = await get(id);
-    if (found === undefined) return fail('not_found');
+  /** Reads the item and checks the caller's revision; also gives its incarnation. */
+  async function current(
+    id: string,
+    rev: number
+  ): Promise<StoreResult<Stored<T> & { token: string | undefined }>> {
+    const rec = await fetch(id);
+    if (rec === undefined) return fail('not_found');
+    const found = stored(rec);
     if (found.rev !== rev) return fail('conflict');
-    return { ok: true, value: found };
+    return { ok: true, value: { ...found, token: tokenOf(rec) } };
   }
 
   return {
@@ -403,16 +425,17 @@ function repository<T extends Item, N extends object, C extends object>(
       });
       if (!parsed.ok) return parsed;
       const item = parsed.value;
+      const token = newToken();
       const result = await transact(client, [
         {
-          write: { Put: { TableName: table, Item: record(item, 1), ...notExists(names) } },
+          write: { Put: { TableName: table, Item: record(item, 1, token), ...notExists(names) } },
           onFail: 'exists',
         },
         {
           write: {
             Put: {
               TableName: table,
-              Item: claimRecord(names, claimKey(item), item.id),
+              Item: claimRecord(names, claimKey(item), item.id, token),
               ...claimable(names),
             },
           },
@@ -433,8 +456,10 @@ function repository<T extends Item, N extends object, C extends object>(
     async resolveSlug(slug, parentId) {
       const claim = await readClaim(ctx, slugKey(prefix, kind, slug, parentId));
       if (claim === undefined) return undefined;
-      const found = await get(claim.id);
-      if (found === undefined) return undefined;
+      const rec = await fetch(claim.id);
+      // A claim left by a removed item doesn't lead to a later one with its id.
+      if (rec === undefined || tokenOf(rec) !== claim.token) return undefined;
+      const found = stored(rec);
       // A redirect never leads to an item the public can't see.
       if (claim.retired && found.item.status !== 'published') return undefined;
       return { ...found, moved: claim.retired };
@@ -443,7 +468,7 @@ function repository<T extends Item, N extends object, C extends object>(
     async update(id, rev, changes, now) {
       const found = await current(id, rev);
       if (!found.ok) return found;
-      const before = found.value.item;
+      const { item: before, token } = found.value;
       const merged: Record<string, unknown> = { ...before, ...changes, id };
       for (const field of MANAGED) {
         if (before[field] === undefined) Reflect.deleteProperty(merged, field);
@@ -456,17 +481,17 @@ function repository<T extends Item, N extends object, C extends object>(
 
       const from = claimKey(before);
       const to = claimKey(item);
-      if (from.pk === to.pk) return save(before, item, rev);
+      if (from.pk === to.pk) return save(before, item, rev, token);
       // The old claim stays, retired, so the old slug redirects to the item. The
       // revision check covers it: at rev, it is this item's live claim.
-      return save(before, item, rev, [
+      return save(before, item, rev, token, [
         {
-          write: { Put: { TableName: table, Item: claimRecord(names, from, id, true) } },
+          write: { Put: { TableName: table, Item: claimRecord(names, from, id, token, true) } },
           onFail: 'conflict',
         },
         {
           write: {
-            Put: { TableName: table, Item: claimRecord(names, to, id), ...claimable(names) },
+            Put: { TableName: table, Item: claimRecord(names, to, id, token), ...claimable(names) },
           },
           onFail: 'slug_taken',
         },
@@ -476,10 +501,10 @@ function repository<T extends Item, N extends object, C extends object>(
     async act(id, rev, action, actor, now) {
       const found = await current(id, rev);
       if (!found.ok) return found;
-      const before = found.value.item;
+      const { item: before, token } = found.value;
       const result = transition(workflowOf(before), action, actor, now);
       if (!result.ok) return fail(result.error);
-      return save(before, withWorkflow(before, result.state, utc(now)), rev);
+      return save(before, withWorkflow(before, result.state, utc(now)), rev, token);
     },
 
     async remove(id, rev) {
@@ -544,10 +569,11 @@ function repository<T extends Item, N extends object, C extends object>(
       const result: PublishDueResult = { published: [], failed: [] };
       for (const rec of out.Items ?? []) {
         const { item, rev } = stored(rec);
+        const token = tokenOf(rec);
         const next = publishIfDue(workflowOf(item), at);
         if (next === null) continue;
         try {
-          const written = await save(item, withWorkflow(item, next, at), rev);
+          const written = await save(item, withWorkflow(item, next, at), rev, token);
           if (written.ok) result.published.push(item.id);
         } catch (error) {
           result.failed.push({ id: item.id, error });

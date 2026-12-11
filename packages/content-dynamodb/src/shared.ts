@@ -74,27 +74,57 @@ export function claimable(names: KeyNames): Record<string, unknown> {
   };
 }
 
+/**
+ * The attribute holding an item's incarnation: a random token set when the item
+ * is created, kept by every later write, and copied into its slug claims. An
+ * item created later with a removed item's id gets a new token, so the removed
+ * item's retired claims don't lead to it.
+ */
+export const TOKEN = 'incarnation';
+
+export function newToken(): string {
+  return crypto.randomUUID();
+}
+
+/** The record's incarnation; undefined for items written before tokens existed. */
+export function tokenOf(rec: Record<string, unknown>): string | undefined {
+  const token = rec[TOKEN];
+  return typeof token === 'string' ? token : undefined;
+}
+
+/** The incarnation attribute to write, if there is one. */
+export function withToken(token: string | undefined): Record<string, string> {
+  return token === undefined ? {} : { [TOKEN]: token };
+}
+
 /** A slug claim: live for the item's current slug, retired for one it has moved from. */
 export function claimRecord(
   names: KeyNames,
   key: Key,
   id: string,
+  token: string | undefined,
   retired = false
 ): Record<string, unknown> {
-  return { ...keyOf(names, key), kind: 'slug', id, ...(retired ? { retired: true } : {}) };
+  return {
+    ...keyOf(names, key),
+    kind: 'slug',
+    id,
+    ...withToken(token),
+    ...(retired ? { retired: true } : {}),
+  };
 }
 
 /** The slug claim at `key`, read strongly consistent. */
 export async function readClaim(
   ctx: Context,
   key: Key
-): Promise<{ id: string; retired: boolean } | undefined> {
+): Promise<{ id: string; token: string | undefined; retired: boolean } | undefined> {
   const out = await ctx.client.send(
     new GetCommand({ TableName: ctx.table, Key: keyOf(ctx.names, key), ConsistentRead: true })
   );
   const id: unknown = out.Item?.['id'];
-  if (typeof id !== 'string') return undefined;
-  return { id, retired: out.Item?.['retired'] === true };
+  if (out.Item === undefined || typeof id !== 'string') return undefined;
+  return { id, token: tokenOf(out.Item), retired: out.Item['retired'] === true };
 }
 
 /**

@@ -206,6 +206,24 @@ describe.skipIf(endpoint === undefined)('slug-change redirects (DynamoDB Local)'
       expect(await at(subject, s, 'old')).toEqual({ id: 'x2', moved: false });
     });
 
+    it('keeps a removed item old slugs from leading to a later item with its id', async () => {
+      const { s } = await site();
+      await subject.create(s, 'x1', 'old');
+      await subject.rename(s, 'x1', 'new');
+      await subject.remove(s, 'x1');
+      expect((await subject.create(s, 'x1', 'unrelated')).ok).toBe(true);
+      expect(await at(subject, s, 'old')).toBeUndefined();
+      expect(await at(subject, s, 'new')).toBeUndefined();
+      // The new item's own slugs work as usual, and its incarnation stays internal.
+      await subject.rename(s, 'x1', 'later');
+      expect(await at(subject, s, 'unrelated')).toEqual({ id: 'x1', moved: true });
+      const found = await subject.resolve(s, 'later');
+      expect(found?.item).not.toHaveProperty('incarnation');
+      // Taking an old slug of the removed item is a takeover: it is live for the new one.
+      expect((await subject.rename(s, 'x1', 'old')).ok).toBe(true);
+      expect(await at(subject, s, 'old')).toEqual({ id: 'x1', moved: false });
+    });
+
     it.each([
       ['a takeover racing a revival', 'takeover'],
       ['a revival racing a takeover', 'revival'],
