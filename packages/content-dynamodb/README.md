@@ -132,6 +132,12 @@ article has referenced carries `refVersion`, which each new reference moves on.
   references them. A content edit writes memberships only for terms it adds. A status change
   (publish, unpublish, archive) writes them all, but without checking that the terms still exist,
   so it can index a term removed in the meantime. Use 0.3 on a table with no 0.2 articles.
+- **Upgrading to 0.4.** 0.4 keeps retired slug claims, which earlier versions don't know. A 0.3
+  store reading them treats an old slug as current (`getBySlug` returns the item, with
+  `incarnation` showing), can return an unrelated item that reuses a removed item's id, and refuses
+  to take a retired slug (`slug_taken`). So move every reader of a table to 0.4 before any writer,
+  and roll back only to a table with no retired claims: delete the slug claims carrying
+  `retired: true` first.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.
 - **Item size.** DynamoDB items are capped at 400 KB, body included.
