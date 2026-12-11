@@ -1,5 +1,6 @@
 // Helpers the article, page and term repositories share. Not exported from the package.
-import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { BatchGetCommand, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { toUtcTimestamp } from '@bates-solutions/content-core';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Key, KeyNames } from './keys.js';
 import type { Issue, StoreError, StoreResult, TermRef } from './store.js';
@@ -162,6 +163,49 @@ export async function transact(
     return fail(first?.onFail ?? 'conflict');
   }
   return { ok: true, value: null };
+}
+
+/** `now` as a UTC timestamp, so stored times and sort keys share one shape. */
+export function utc(now: string): string {
+  const at = toUtcTimestamp(now);
+  if (at === undefined) {
+    throw new RangeError(`now must be an ISO 8601 timestamp with an offset, got ${now}`);
+  }
+  return at;
+}
+
+/** Batch-get rounds before giving up on keys DynamoDB keeps returning unprocessed. */
+const BATCH_ATTEMPTS = 5;
+
+/**
+ * The records at `keys` (at most 100), read strongly consistent, in no
+ * particular order; keys with no item are left out. Unprocessed keys are
+ * retried with backoff.
+ */
+export async function batchGet(
+  ctx: Context,
+  keys: Record<string, string>[]
+): Promise<Record<string, unknown>[]> {
+  const found: Record<string, unknown>[] = [];
+  let pending = keys;
+  for (let attempt = 0; pending.length > 0; attempt += 1) {
+    if (attempt === BATCH_ATTEMPTS) {
+      throw new Error(`items stayed unprocessed after ${String(BATCH_ATTEMPTS)} batch reads`);
+    }
+    if (attempt > 0) await sleep(25 * 2 ** attempt);
+    const got = await ctx.client.send(
+      new BatchGetCommand({
+        RequestItems: { [ctx.table]: { Keys: pending, ConsistentRead: true } },
+      })
+    );
+    found.push(...(got.Responses?.[ctx.table] ?? []));
+    pending = (got.UnprocessedKeys?.[ctx.table]?.Keys ?? []) as Record<string, string>[];
+  }
+  return found;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export function limitOf(limit: number | undefined, fallback: number): number {

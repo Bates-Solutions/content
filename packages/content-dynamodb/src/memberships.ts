@@ -1,4 +1,4 @@
-import { BatchGetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { Article } from '@bates-solutions/content-core';
 import {
   archivePartition,
@@ -10,7 +10,7 @@ import {
   statusSortKey,
 } from './keys.js';
 import type { Key, TermKind } from './keys.js';
-import { keyOf as keyFor, limitOf } from './shared.js';
+import { batchGet, keyOf as keyFor, limitOf } from './shared.js';
 import type { Context, Step } from './shared.js';
 import type { ListOptions, ListPage, Stored } from './store.js';
 
@@ -115,9 +115,6 @@ export function membershipSteps(
   return [...terms, ...writes];
 }
 
-/** Batch-get rounds before giving up on keys DynamoDB keeps returning unprocessed. */
-const BATCH_ATTEMPTS = 5;
-
 /**
  * One page of a term's archive: its published articles, newest first. Reads
  * the archive index, then batch-gets the articles in the index's order. The
@@ -158,18 +155,11 @@ export async function listByTerm(
   );
   const ids = (out.Items ?? []).map((rec) => String(rec['articleId']));
   const found = new Map<string, Record<string, unknown>>();
-  let keys = ids.map((id) => keyFor(names, itemKey(prefix, 'article', id)));
-  for (let attempt = 0; keys.length > 0; attempt += 1) {
-    if (attempt === BATCH_ATTEMPTS) {
-      throw new Error(`articles stayed unprocessed after ${String(BATCH_ATTEMPTS)} batch reads`);
-    }
-    if (attempt > 0) await sleep(25 * 2 ** attempt);
-    const got = await client.send(
-      new BatchGetCommand({ RequestItems: { [table]: { Keys: keys, ConsistentRead: true } } })
-    );
-    for (const rec of got.Responses?.[table] ?? []) found.set(String(rec['id']), rec);
-    keys = (got.UnprocessedKeys?.[table]?.Keys ?? []) as Record<string, string>[];
-  }
+  const recs = await batchGet(
+    ctx,
+    ids.map((id) => keyFor(names, itemKey(prefix, 'article', id)))
+  );
+  for (const rec of recs) found.set(String(rec['id']), rec);
   const items: Stored<Article>[] = [];
   for (const id of ids) {
     const rec = found.get(id);
@@ -183,8 +173,4 @@ export async function listByTerm(
   const page: ListPage<Article> = { items };
   if (out.LastEvaluatedKey !== undefined) page.cursor = encodeCursor(out.LastEvaluatedKey);
   return page;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

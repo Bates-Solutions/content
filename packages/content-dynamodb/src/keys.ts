@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { toUtcTimestamp } from '@bates-solutions/content-core';
 import type { ContentStatus } from '@bates-solutions/content-core';
 
@@ -142,6 +143,52 @@ export function membershipKey(
  */
 export function archivePartition(prefix: string, kind: TermKind, termId: string): string {
   return `${prefix}#article#${kind}#${part(termId)}#published`;
+}
+
+/**
+ * The longest path a key holds as it is. DynamoDB caps a sort key at 1024
+ * bytes, and a normalized path runs to MAX_REDIRECT_LENGTH (2048) characters.
+ */
+const PATH_IN_KEY = 900;
+
+/**
+ * A normalized path as a key part. Normalized paths are printable ASCII with
+ * no `#` (normalizePath percent-encodes everything else), so they go into keys
+ * as they are. A path longer than PATH_IN_KEY keeps its first characters, then
+ * U+0000 and its SHA-256: no normalized path holds U+0000, so a cut path can't
+ * meet a whole one, and reads still check the stored path.
+ */
+export function pathPart(path: string): string {
+  if (path.length <= PATH_IN_KEY) return path;
+  const hash = createHash('sha256').update(path).digest('hex');
+  return `${path.slice(0, PATH_IN_KEY - hash.length - 1)}\u0000${hash}`;
+}
+
+/** A path redirect: `<prefix>#redirect#<from>`, sort key `redirect`. */
+export function redirectKey(prefix: string, from: string): Key {
+  return { pk: `${prefix}#redirect#${pathPart(from)}`, sk: 'redirect' };
+}
+
+/**
+ * The index partition of the redirects to a path, sorted by the path they
+ * come from. Only path targets are indexed: an absolute URL is never looked up.
+ */
+export function redirectTargetPartition(prefix: string, to: string): string {
+  return `${prefix}#redirect#to#${pathPart(to)}`;
+}
+
+/**
+ * The base-table partition listing every redirect by the path it comes from.
+ * The index already holds each redirect's target entry, so the list is a
+ * second, small item per redirect.
+ */
+export function redirectListPartition(prefix: string): string {
+  return `${prefix}#redirect#all`;
+}
+
+/** A redirect's entry in the list partition. */
+export function redirectListKey(prefix: string, from: string): Key {
+  return { pk: redirectListPartition(prefix), sk: pathPart(from) };
 }
 
 /** The index partition listing one kind of item in one status. */

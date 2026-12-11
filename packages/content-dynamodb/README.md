@@ -1,7 +1,7 @@
 # @bates-solutions/content-dynamodb
 
 DynamoDB storage for the Bates Solutions content libraries. It stores articles, pages, categories,
-tags and authors from
+tags, authors and path redirects from
 [`@bates-solutions/content-core`](https://jsr.io/@bates-solutions/content-core) in the host's own
 table. The library creates no tables: the host's infrastructure owns the table, and one key prefix
 is one site.
@@ -32,14 +32,46 @@ await categories.create({ id: 'c1', slug: 'recipes', name: 'Recipes' });
 const top = await categories.children(undefined); // top-level categories, by name
 ```
 
+## Serving redirects
+
+A host answers a request in this order: a path redirect, then a slug redirect, then the page.
+
+```ts
+import { normalizePath } from '@bates-solutions/content-core';
+
+const { redirects, articles } = createContentStore({
+  client,
+  tableName,
+  prefix: 'blog',
+  siteOrigins: ['https://example.com', 'https://www.example.com'],
+});
+
+async function route(pathAndQuery: string, slug: string) {
+  // The path with its query first, then without it, so tracking parameters pass through.
+  const path = normalizePath(pathAndQuery);
+  const found =
+    (path && (await redirects.get(path))) ??
+    (path?.includes('?') ? await redirects.get(path.slice(0, path.indexOf('?'))) : undefined);
+  if (found) return { status: found.item.status, location: found.item.to };
+
+  const article = await articles.resolveSlug(slug);
+  if (article?.moved) return { status: 301, location: `/blog/${article.item.slug}` };
+  return article ? { status: 200, article: article.item } : { status: 404 };
+}
+```
+
+`found.item.status` is 301 or 308 for a permanent move, 302 or 307 for a temporary one
+(`isTemporaryRedirect`). Each redirect is one response, and the browser follows the next one
+itself.
+
 ## The table
 
 The store needs a string partition key and sort key, and one global secondary index with a string
 partition and sort key that **projects ALL attributes**. The default names are `pk`, `sk`, and
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
-names must differ, and none may be an item field (such as `id`) or `kind`, `rev`, `version`,
-`articleId`, `refVersion`, `retired` or `incarnation`.
+names must differ, and none may be an item field (such as `id`, or a redirect's `from`, `to` and
+`status`) or `kind`, `rev`, `version`, `articleId`, `refVersion`, `retired` or `incarnation`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
@@ -56,6 +88,8 @@ Items it writes, for prefix `<p>`:
 | Category child entry    | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                                         |                |
 | Category tree version   | `<p>#category#tree`                                      | `tree`        |                                         |                |
 | Term membership         | `<p>#terms#<kind>#<termId>`                              | `<articleId>` | `<p>#article#<kind>#<termId>#published` | `<time>#<id>`  |
+| Path redirect           | `<p>#redirect#<from>`                                    | `redirect`    | `<p>#redirect#to#<to>`                  | `<from>`       |
+| Redirect list entry     | `<p>#redirect#all`                                       | `<from>`      |                                         |                |
 
 Ids and slugs in keys are URI-encoded. A prefix may hold only letters, digits and `_ . : -`, so one
 site's keys can never fall inside another's. The index sort time is `publishedAt` for published
@@ -63,6 +97,12 @@ and archived items, `scheduledFor` for scheduled ones and `updatedAt` otherwise,
 is the term's name in lower case, joined to the id by U+0000 (written `#` in the table), so a name
 sorts before longer names that start with it. A top-level category's child entry has an empty
 `<parentId>`.
+Redirect paths are stored normalized (content-core's `normalizePath`), which leaves only printable
+ASCII and no `#`, so they go into keys as they are. A path longer than 900 characters is cut to
+its first 835, then U+0000 and its SHA-256, to stay inside DynamoDB's key size limits; it lists
+by those first characters. Only a redirect whose target is a path has index keys: an absolute URL
+is never looked up. The index can hold only one entry per item, so the list of redirects is a
+second item per redirect.
 Items also carry `kind` and `rev` attributes; the tree version item carries `version`. Articles,
 pages and terms carry `incarnation`, a random token set at create. A slug claim carries its
 item's `id` and `incarnation`, and `retired: true` once the item has moved to another slug. A term
@@ -95,6 +135,35 @@ article has referenced carries `refVersion`, which each new reference moves on.
   - A current slug resolves whenever it is the item's current one. A version before 0.4 drops the
     `incarnation` when it rewrites an item; the item's current slug still resolves, but the old
     slugs it had under 0.4 resolve to nothing.
+- **Path redirects.** `redirects` has `put`, `get`, `remove` and `list`.
+  `put({ from, to, status }, now)` adds a redirect or changes the one from that path; `status` is
+  301 (the default), 302, 307 or 308. `from` and a path `to` are normalized first, so `/Old/` and
+  `/Old#top` are one redirect. With `siteOrigins`, a `to` that is a URL on one of the site's
+  origins is stored as its path, so a loop through it is caught; any other URL is stored as it
+  is. `get(path)` normalizes the path and reads strongly consistent. `remove(from, rev)` is
+  conditioned on the revision, like the other repositories, and leaves redirects to the path as
+  they are. `list()` pages through every redirect by the path it comes from.
+  - Chains collapse as content-core's `planRedirect` describes: with B→C stored, adding A→B
+    stores A→C, and with A→B stored, adding a permanent B→C rewrites A→B to A→C. A temporary
+    redirect is never collapsed through. `put` returns `self` for a redirect to its own path,
+    `loop` for one that leads back to it, and `too_long` for one that takes a request through
+    more than `MAX_REDIRECT_HOPS` (5) redirects.
+  - The redirect, every redirect it rewrites, and a check on every redirect it looked up (or on
+    the path being free) are one transaction, each conditioned on the revision read. A racing
+    change to any of them returns `conflict`. DynamoDB holds 100 items in a transaction: a change
+    that needs more, such as a permanent redirect from a path a hundred others point at, returns
+    `too_many`.
+  - The redirects into a path are read from the index, which is eventually consistent. One
+    added a moment before may be missed and left uncollapsed: it points at the old path, and a
+    request takes one hop more. It never makes a loop.
+  - The hop limit holds for the redirect being added and those it rewrites, as they are written.
+    A redirect pointing at one of them is not counted, nor one the index missed, nor one into a
+    temporary redirect (never rewritten), so a later change at the end of a chain can make a
+    longer one. Each hop is one response, and browsers give up after
+    about 20.
+  - Path redirects and slug redirects don't see each other. A path redirect to an item's old
+    slug, where the item's slug redirect leads back to that path, loops in the browser: point
+    path redirects at current URLs.
 - **Workflow.** Workflow fields change only through `act`, which applies content-core's
   `transition` and its role rules. `update` ignores workflow and audit fields.
 - **Scheduled publishing.** `publishDue(now)` publishes scheduled items whose time has come, dated
@@ -138,6 +207,9 @@ article has referenced carries `refVersion`, which each new reference moves on.
   to take a retired slug (`slug_taken`). So move every reader of a table to 0.4 before any writer,
   and roll back only to a table with no retired claims: delete the slug claims carrying
   `retired: true` first.
+- **Upgrading to 0.5.** 0.5 adds redirect items under `<p>#redirect#` and changes nothing else;
+  earlier versions ignore them. A table whose `keyNames` use `from` or `to` must
+  rename them first.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.
 - **Item size.** DynamoDB items are capped at 400 KB, body included.
