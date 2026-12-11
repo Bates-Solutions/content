@@ -1,5 +1,5 @@
 // Helpers the article, page and term repositories share. Not exported from the package.
-import { TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Key, KeyNames } from './keys.js';
 import type { Issue, StoreError, StoreResult, TermRef } from './store.js';
@@ -61,12 +61,40 @@ export function revIs(rev: number): Record<string, unknown> {
   };
 }
 
-export function claimedBy(id: string): Record<string, unknown> {
+/**
+ * Where a live slug claim may be written: where no claim is, or over a retired
+ * one. Taking over a retired claim drops its redirect; an item taking back one
+ * of its own old slugs makes that claim live again.
+ */
+export function claimable(names: KeyNames): Record<string, unknown> {
   return {
-    ConditionExpression: '#id = :id',
-    ExpressionAttributeNames: { '#id': 'id' },
-    ExpressionAttributeValues: { ':id': id },
+    ConditionExpression: 'attribute_not_exists(#pk) OR #retired = :true',
+    ExpressionAttributeNames: { '#pk': names.pk, '#retired': 'retired' },
+    ExpressionAttributeValues: { ':true': true },
   };
+}
+
+/** A slug claim: live for the item's current slug, retired for one it has moved from. */
+export function claimRecord(
+  names: KeyNames,
+  key: Key,
+  id: string,
+  retired = false
+): Record<string, unknown> {
+  return { ...keyOf(names, key), kind: 'slug', id, ...(retired ? { retired: true } : {}) };
+}
+
+/** The slug claim at `key`, read strongly consistent. */
+export async function readClaim(
+  ctx: Context,
+  key: Key
+): Promise<{ id: string; retired: boolean } | undefined> {
+  const out = await ctx.client.send(
+    new GetCommand({ TableName: ctx.table, Key: keyOf(ctx.names, key), ConsistentRead: true })
+  );
+  const id: unknown = out.Item?.['id'];
+  if (typeof id !== 'string') return undefined;
+  return { id, retired: out.Item?.['retired'] === true };
 }
 
 /**

@@ -23,18 +23,21 @@ import {
 import type { Key, TermKind } from './keys.js';
 import { REF_VERSION } from './memberships.js';
 import {
+  claimRecord,
+  claimable,
   fail,
   isConditionFailure,
   keyOf as keyFor,
   limitOf,
   notExists,
   parseWith,
+  readClaim,
   revIs,
   storedOf,
   transact,
 } from './shared.js';
 import type { Context, Parser, Step } from './shared.js';
-import type { ListOptions, ListPage, StoreError, StoreResult, Stored } from './store.js';
+import type { ListOptions, ListPage, Resolved, StoreError, StoreResult, Stored } from './store.js';
 
 /** Changes to a category. `undefined` clears an optional field: `parentId: undefined` moves it to the top. */
 export type CategoryChanges = Partial<Omit<Category, 'id'>>;
@@ -52,8 +55,14 @@ export interface TermRepository<T, C> {
   create(input: T): Promise<StoreResult<Stored<T>>>;
   /** Strongly consistent read by id. */
   get(id: string): Promise<Stored<T> | undefined>;
+  /** The term that holds the slug now. */
   getBySlug(slug: string): Promise<Stored<T> | undefined>;
-  /** Changes fields; moves the slug claim when the slug changes. */
+  /** The term at the slug, now or before: an old slug gives the term with `moved: true`. */
+  resolveSlug(slug: string): Promise<Resolved<T> | undefined>;
+  /**
+   * Changes fields. A slug change claims the new slug and keeps the old one as
+   * a retired claim, so it redirects to the term.
+   */
   update(id: string, rev: number, changes: C): Promise<StoreResult<Stored<T>>>;
   /**
    * Deletes the term and frees its slug. Refuses a term that articles still
@@ -189,8 +198,8 @@ function termRepository<T extends Term, C extends object>(
           write: {
             Put: {
               TableName: table,
-              Item: { ...keyOf(claimKey(item)), kind: 'slug', id: item.id },
-              ...notExists(names),
+              Item: claimRecord(names, claimKey(item), item.id),
+              ...claimable(names),
             },
           },
           onFail: 'slug_taken',
@@ -203,15 +212,15 @@ function termRepository<T extends Term, C extends object>(
     get,
 
     async getBySlug(slug) {
-      const out = await client.send(
-        new GetCommand({
-          TableName: table,
-          Key: keyOf(slugKey(prefix, kind, slug)),
-          ConsistentRead: true,
-        })
-      );
-      const id: unknown = out.Item?.['id'];
-      return typeof id === 'string' ? get(id) : undefined;
+      const claim = await readClaim(ctx, slugKey(prefix, kind, slug));
+      return claim === undefined || claim.retired ? undefined : get(claim.id);
+    },
+
+    async resolveSlug(slug) {
+      const claim = await readClaim(ctx, slugKey(prefix, kind, slug));
+      if (claim === undefined) return undefined;
+      const found = await get(claim.id);
+      return found === undefined ? undefined : { ...found, moved: claim.retired };
     },
 
     async update(id, rev, changes) {
@@ -236,17 +245,14 @@ function termRepository<T extends Term, C extends object>(
       if (from.pk !== to.pk) {
         steps.push(
           {
-            // The revision check covers the old claim: at rev, it is this term's.
-            write: { Delete: { TableName: table, Key: keyOf(from) } },
+            // Retired, so the old slug redirects. The revision check covers the
+            // old claim: at rev, it is this term's.
+            write: { Put: { TableName: table, Item: claimRecord(names, from, id, true) } },
             onFail: 'conflict',
           },
           {
             write: {
-              Put: {
-                TableName: table,
-                Item: { ...keyOf(to), kind: 'slug', id },
-                ...notExists(names),
-              },
+              Put: { TableName: table, Item: claimRecord(names, to, id), ...claimable(names) },
             },
             onFail: 'slug_taken',
           }

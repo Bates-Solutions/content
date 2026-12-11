@@ -33,7 +33,8 @@ import {
 import type { ItemKind, Key, KeyNames, TermKind } from './keys.js';
 import { REF_VERSION, listByTerm, membershipSteps } from './memberships.js';
 import {
-  claimedBy,
+  claimRecord,
+  claimable,
   compact,
   fail,
   isConditionFailure,
@@ -41,6 +42,7 @@ import {
   limitOf,
   notExists,
   parseWith,
+  readClaim,
   revIs,
   storedOf,
   transact,
@@ -118,6 +120,12 @@ export type ArticleChanges = Partial<Omit<Article, Managed | 'id'>>;
 export type NewPage = Omit<Page, Managed> & { ownerId: string };
 export type PageChanges = Partial<Omit<Page, Managed | 'id'>>;
 
+/**
+ * An item found by slug. `moved` is true when the slug is one the item has
+ * moved away from: the host redirects to the item's current URL.
+ */
+export type Resolved<T> = Stored<T> & { moved: boolean };
+
 export interface ListOptions {
   /** 1 to 100; default 20. */
   limit?: number | undefined;
@@ -170,7 +178,13 @@ export interface PublishDueResult {
 }
 
 export interface ArticleRepository extends ItemRepository<Article, NewArticle, ArticleChanges> {
+  /** The article that holds the slug now. */
   getBySlug(slug: string): Promise<Stored<Article> | undefined>;
+  /**
+   * The article at the slug, now or before: an old slug gives the article with
+   * `moved: true` while it is published, and undefined otherwise.
+   */
+  resolveSlug(slug: string): Promise<Resolved<Article> | undefined>;
   /**
    * A term's archive: the published articles that reference it, newest first
    * by `publishedAt`. Reads the index, which is eventually consistent, then
@@ -182,6 +196,12 @@ export interface ArticleRepository extends ItemRepository<Article, NewArticle, A
 export interface PageRepository extends ItemRepository<Page, NewPage, PageChanges> {
   /** A page's slug is unique among its siblings, so the parent is part of the lookup. */
   getBySlug(slug: string, parentId?: string): Promise<Stored<Page> | undefined>;
+  /**
+   * The page at the slug under the parent, now or before: an old slug or
+   * parent gives the page with `moved: true` while it is published, and
+   * undefined otherwise.
+   */
+  resolveSlug(slug: string, parentId?: string): Promise<Resolved<Page> | undefined>;
 }
 
 export interface ContentStore {
@@ -222,6 +242,7 @@ const RESERVED = new Set([
   'kind',
   'rev',
   'version',
+  'retired',
   'articleId',
   REF_VERSION,
 ]);
@@ -269,6 +290,7 @@ const MANAGED: readonly Managed[] = [...WORKFLOW_FIELDS, 'createdAt', 'updatedAt
 
 type Repository<T, N, C> = ItemRepository<T, N, C> & {
   getBySlug(slug: string, parentId?: string): Promise<Stored<T> | undefined>;
+  resolveSlug(slug: string, parentId?: string): Promise<Resolved<T> | undefined>;
 };
 
 function articleRepository(ctx: Context): ArticleRepository {
@@ -309,10 +331,6 @@ function repository<T extends Item, N extends object, C extends object>(
       kind,
       rev,
     };
-  }
-
-  function claim(item: T): Record<string, unknown> {
-    return { ...keyOf(claimKey(item)), kind: 'slug', id: item.id };
   }
 
   const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
@@ -391,7 +409,13 @@ function repository<T extends Item, N extends object, C extends object>(
           onFail: 'exists',
         },
         {
-          write: { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
+          write: {
+            Put: {
+              TableName: table,
+              Item: claimRecord(names, claimKey(item), item.id),
+              ...claimable(names),
+            },
+          },
           onFail: 'slug_taken',
         },
         ...linked(undefined, item),
@@ -402,15 +426,18 @@ function repository<T extends Item, N extends object, C extends object>(
     get,
 
     async getBySlug(slug, parentId) {
-      const out = await client.send(
-        new GetCommand({
-          TableName: table,
-          Key: keyOf(slugKey(prefix, kind, slug, parentId)),
-          ConsistentRead: true,
-        })
-      );
-      const id: unknown = out.Item?.['id'];
-      return typeof id === 'string' ? get(id) : undefined;
+      const claim = await readClaim(ctx, slugKey(prefix, kind, slug, parentId));
+      return claim === undefined || claim.retired ? undefined : get(claim.id);
+    },
+
+    async resolveSlug(slug, parentId) {
+      const claim = await readClaim(ctx, slugKey(prefix, kind, slug, parentId));
+      if (claim === undefined) return undefined;
+      const found = await get(claim.id);
+      if (found === undefined) return undefined;
+      // A redirect never leads to an item the public can't see.
+      if (claim.retired && found.item.status !== 'published') return undefined;
+      return { ...found, moved: claim.retired };
     },
 
     async update(id, rev, changes, now) {
@@ -430,13 +457,17 @@ function repository<T extends Item, N extends object, C extends object>(
       const from = claimKey(before);
       const to = claimKey(item);
       if (from.pk === to.pk) return save(before, item, rev);
+      // The old claim stays, retired, so the old slug redirects to the item. The
+      // revision check covers it: at rev, it is this item's live claim.
       return save(before, item, rev, [
         {
-          write: { Delete: { TableName: table, Key: keyOf(from), ...claimedBy(id) } },
+          write: { Put: { TableName: table, Item: claimRecord(names, from, id, true) } },
           onFail: 'conflict',
         },
         {
-          write: { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
+          write: {
+            Put: { TableName: table, Item: claimRecord(names, to, id), ...claimable(names) },
+          },
           onFail: 'slug_taken',
         },
       ]);
