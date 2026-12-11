@@ -143,7 +143,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
   origins is stored as its path, so a loop through it is caught; a path holds no `#fragment`, so
   the fragment is dropped. Any other URL is stored as it is. `get(path)` normalizes the path and reads strongly consistent. `remove(from, rev)` is
   conditioned on the revision, like the other repositories, and leaves redirects to the path as
-  they are. `list()` pages through every redirect by the path it comes from.
+  they are. As for items, a path removed and given a redirect again starts at revision 1, so a
+  `rev` read before the removal still matches: re-read before removing. `list()` pages through every redirect by the path it comes from.
   - Chains collapse as content-core's `planRedirect` describes: with B→C stored, adding A→B
     stores A→C, and with A→B stored, adding a permanent B→C rewrites A→B to A→C. A temporary
     redirect is never collapsed through. `put` returns `self` for a redirect to its own path,
@@ -156,7 +157,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
     has more redirects into it than fit, the rest are left pointing at it, one hop longer, and the
     next put of the path's redirect rewrites more of them; put's result has `remaining: true` until
     none are left. `too_many` comes back only when the redirect and its checks alone don't fit.
-  - The redirects into a path are read from the index, which is eventually consistent. One
+  - The redirects into a path are found in the index, which is eventually consistent, then read
+    again strongly consistent, and only those still pointing at the path are rewritten. One
     added a moment before may be missed and left uncollapsed: it points at the old path, and a
     request takes one hop more. It never makes a loop.
   - The hop limit holds for the redirect being added and those it rewrites, as they are written.

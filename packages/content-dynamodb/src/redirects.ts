@@ -69,7 +69,12 @@ export interface RedirectRepository {
   put(input: RedirectInput, now: string): Promise<StoreResult<PutRedirect>>;
   /** The redirect from the path, read strongly consistent. The path is normalized first. */
   get(path: string): Promise<Stored<Redirect> | undefined>;
-  /** Deletes the redirect from the path. Redirects to it stay. */
+  /**
+   * Deletes the redirect from the path. Redirects to it stay. Like every
+   * repository's revisions, a path removed and given a redirect again starts
+   * at revision 1, so a `rev` read before the removal matches the new
+   * redirect: re-read before removing.
+   */
   remove(from: string, rev: number): Promise<StoreResult<null>>;
   /** Every redirect, by the path it comes from. */
   list(options?: ListOptions): Promise<ListPage<Redirect>>;
@@ -148,12 +153,13 @@ export function redirectRepository(
   };
 
   /**
-   * The redirects to `path`, from the index, up to as many as one transaction
-   * holds: no more can be rewritten. The index is eventually consistent; each
-   * rewrite is conditioned on the revision read here.
+   * The redirects to `path`, found in the index, up to as many as one
+   * transaction holds (no more can be rewritten), as they are now. The index
+   * is eventually consistent: one added a moment ago may be missing. Each
+   * rewrite is conditioned on the revision and incarnation read here.
    */
   const incomingTo = async (path: string): Promise<Read[]> => {
-    const found: Read[] = [];
+    const found: string[] = [];
     let start: Record<string, unknown> | undefined;
     do {
       const out = await client.send(
@@ -166,11 +172,22 @@ export function redirectRepository(
           ExclusiveStartKey: start,
         })
       );
-      found.push(...(out.Items ?? []).map(ruleOf));
-      if (found.length >= maxItems) return found.slice(0, maxItems);
+      for (const rec of out.Items ?? []) found.push(String(rec['from']));
       start = out.LastEvaluatedKey;
-    } while (start !== undefined);
-    return found;
+    } while (start !== undefined && found.length < maxItems);
+    // The index may still list a redirect that has moved on, such as one a
+    // put just rewrote: read each again, strongly consistent, so its checks
+    // use its revision now. planRedirect keeps only those still pointing at
+    // the path.
+    const recs = await batchGet(
+      ctx,
+      found.slice(0, maxItems).map((from) => keyOf(names, redirectKey(prefix, from)))
+    );
+    const current = new Map(recs.map((rec) => [String(rec['from']), rec]));
+    return found.slice(0, maxItems).flatMap((from) => {
+      const rec = current.get(from);
+      return rec === undefined ? [] : [ruleOf(rec)];
+    });
   };
 
   /** Parses the input: both paths normalized, a target on the site's own origins made a path. */
