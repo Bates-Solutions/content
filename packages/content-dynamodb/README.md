@@ -65,6 +65,110 @@ async function route(pathAndQuery: string, slug: string) {
 (`isTemporaryRedirect`). Each redirect is one response, and the browser follows the next one
 itself.
 
+## Taxonomy
+
+Create terms before the articles that reference them, and a category's parent before the
+category:
+
+```ts
+const { articles, categories, tags, authors } = store;
+
+await authors.create({ id: 'a1', slug: 'sam', name: 'Sam' });
+await categories.create({ id: 'c1', slug: 'recipes', name: 'Recipes' });
+const sub = await categories.create({
+  id: 'c2',
+  slug: 'preserves',
+  name: 'Preserves',
+  parentId: 'c1',
+});
+if (!sub.ok) throw new Error(sub.error); // 'parent_missing', 'parent_cycle', 'too_deep', 'slug_taken'
+await tags.create({ id: 't1', slug: 'quick', name: 'Quick' });
+
+const created = await articles.create(
+  { ...newArticle, authorIds: ['a1'], categoryIds: ['c2'], tagIds: ['t1'] },
+  now
+);
+if (!created.ok && created.error === 'term_missing') {
+  console.warn(created.missing); // every missing term, as [{ kind: 'tag', id: 't9' }]
+}
+```
+
+A term's archive page and a category menu:
+
+```ts
+const page = await articles.listByTerm('category', 'c2', { limit: 10 }); // published, newest first
+const next = page.cursor && (await articles.listByTerm('category', 'c2', { cursor: page.cursor }));
+const menu = await categories.children(undefined); // top level, by name
+const submenu = await categories.children('c1');
+```
+
+Removing a term needs its `rev`, like every other write:
+
+```ts
+const tag = await tags.get('t1');
+const removed = tag && (await tags.remove('t1', tag.rev));
+// 'in_use' while any article references the tag; a category with children gives 'has_children'
+```
+
+## Managing redirects
+
+An admin screen adds, lists and removes path redirects:
+
+```ts
+const added = await redirects.put({ from: '/old-post', to: '/blog/new-post', status: 301 }, now);
+if (!added.ok) {
+  // 'invalid' (not a path), 'self', 'loop', 'too_long', 'conflict' (re-read and retry), 'too_many'
+} else if (added.value.remaining) {
+  // More redirects point at /old-post than one transaction can rewrite: put it again to
+  // rewrite the next batch, until remaining is false.
+}
+
+let cursor: string | undefined;
+do {
+  const page = await redirects.list({ limit: 50, cursor });
+  for (const { item, rev } of page.items) show(item.from, item.to, item.status, rev);
+  cursor = page.cursor;
+} while (cursor !== undefined);
+
+const found = await redirects.get('/old-post');
+if (found) await redirects.remove('/old-post', found.rev);
+```
+
+A `to` pasted as a full URL on one of the `siteOrigins` is stored as its path, so
+`https://www.example.com/blog/new-post` and `/blog/new-post` are the same target.
+
+## Importing existing content
+
+A site moving its posts in from elsewhere keeps their dates and old URLs:
+
+1. **Terms first**, parents before children: authors, then categories from the top down, then
+   tags. Keep the old ids if they are stable; ids are never shown in URLs.
+2. **Each article**, with its original dates as `now`:
+   - `create` it with its **oldest** slug, dated at its first publication.
+   - If it was published, `act` it with `{ type: 'publish' }` and the same date as `now`: that
+     becomes its `publishedAt`, and archives sort by it.
+   - `update` it to each later slug in turn, dated at its last edit. Each step keeps the slug
+     before it as a retired claim, so `resolveSlug` on any old slug returns the article with
+     `moved: true`. A draft's old slugs resolve to nothing until it is published.
+3. **Other old URLs** become path redirects: a different URL shape (`/news/2019/05/x`), a query
+   link (`/?p=123`), or a post that was merged into another. Point each at the item's current URL,
+   never at one of its old slugs: the slug redirect would send it back, and the browser loops.
+4. **Run it again safely.** `create` returns `exists` for an id already imported, and a second
+   `put` of the same redirect stores it unchanged. Re-read before retrying a step that returned
+   `conflict`.
+
+```ts
+let r = await articles.create({ ...post, slug: 'events' }, firstPublished);
+if (!r.ok) throw new Error(r.error);
+r = await articles.act(post.id, r.value.rev, { type: 'publish' }, importer, firstPublished);
+if (!r.ok) throw new Error(r.error);
+r = await articles.update(post.id, r.value.rev, { slug: 'summer-events-2025' }, lastEdited);
+
+await redirects.put({ from: '/?p=123', to: '/blog/summer-events-2025' }, now);
+```
+
+`importer` is an `Actor` with the `editor` role, which may publish anyone's article.
+
 ## The table
 
 The store needs a string partition key and sort key, and one global secondary index with a string
@@ -202,23 +306,64 @@ article has referenced carries `refVersion`, which each new reference moves on.
   writes the site's tree version, conditioned on the version it read before checking, so two
   overlapping changes can't together make a cycle, a tree too deep or an orphan: one returns
   `conflict`, and the caller retries.
-- **Upgrading from 0.2.** 0.2 wrote no term memberships, and 0.3 doesn't backfill them. An
-  article stored by 0.2 is missing from its archives, and its terms can be removed while it still
-  references them. A content edit writes memberships only for terms it adds. A status change
-  (publish, unpublish, archive) writes them all, but without checking that the terms still exist,
-  so it can index a term removed in the meantime. Use 0.3 on a table with no 0.2 articles.
-- **Upgrading to 0.4.** 0.4 keeps retired slug claims, which earlier versions don't know. A 0.3
-  store reading them treats an old slug as current (`getBySlug` returns the item, with
-  `incarnation` showing), can return an unrelated item that reuses a removed item's id, and refuses
-  to take a retired slug (`slug_taken`). So move every reader of a table to 0.4 before any writer,
-  and roll back only to a table with no retired claims: delete the slug claims carrying
-  `retired: true` first.
-- **Upgrading to 0.5.** 0.5 adds redirect items under `<p>#redirect#` and changes nothing else;
-  earlier versions ignore them. A table whose `keyNames` use `from` or `to` must
-  rename them first.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.
 - **Item size.** DynamoDB items are capped at 400 KB, body included.
+
+## Permissions
+
+A process that only reads (a public site rendering pages and following redirects) needs
+`dynamodb:GetItem`, `dynamodb:Query` and `dynamodb:BatchGetItem` on the table and its `gsi1`
+index. A process that writes (an admin API, the scheduled-publish job) also needs
+`dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem` and `dynamodb:ConditionCheckItem`
+on the table: writes are transactions, and DynamoDB checks each item's own action.
+
+## Upgrading from 0.2 to 0.5
+
+Each version changes what is stored, so upgrade one step at a time, in this order, and deploy each
+step to every process using the table before the next.
+
+**Before you start.** Each step reserves more attribute names, and `createContentStore` throws a
+`RangeError` when `keyNames` uses one: `articleId` and `refVersion` (0.3), `retired` and
+`incarnation` (0.4), `from` and `to` (0.5). Rename the table's keys first if any clash. 0.3 and
+0.5 add `StoreError` values, so an exhaustive `switch` on `error` stops compiling until it handles
+them: that is the list of results the host must now show.
+
+**0.2 to 0.3: term references.**
+
+- An article may reference only terms that exist. Create authors, categories and tags before
+  articles, and handle `term_missing` and its `missing` list in the editor. A term remove now
+  returns `in_use` while any article references it.
+- 0.3 keeps an index of each article's terms (term memberships), and doesn't build it for articles
+  0.2 wrote. Those articles are missing from archives, and their terms can be removed under them.
+  A table holding 0.2 articles needs them copied: read every article and term with the 0.2 store
+  and import them into a new prefix with 0.5, as [Importing existing content](#importing-existing-content)
+  describes, then point the host at the new prefix. Delete the old prefix's items once the new one
+  is live.
+- A table with no 0.2 articles needs nothing.
+
+**0.3 to 0.4: slug-change redirects.**
+
+- 0.4 keeps the old slug claim when an item's slug changes, marked retired. 0.3 doesn't know that
+  mark: it treats an old slug as current, can return an unrelated item that reuses a removed
+  item's id, and refuses to take a retired slug (`slug_taken`).
+- So **move every reader to 0.4 before any writer**: first the public site and anything else that
+  only reads, then the admin API and the scheduled-publish job.
+- Then route old slugs: `resolveSlug` returns `moved: true` for an old one, and the host answers
+  with a 301 to the item's current URL (see [Serving redirects](#serving-redirects)).
+  `getBySlug` still finds current slugs only.
+- To roll back to 0.3, first delete the slug claims carrying `retired: true`; the old slugs then
+  stop redirecting.
+
+**0.4 to 0.5: path redirects.**
+
+- 0.5 adds redirect items under `<p>#redirect#` and changes nothing else, so readers and writers
+  can move in any order, and a 0.4 process ignores the redirects.
+- Pass `siteOrigins`, every origin the site answers on, so a pasted full URL is stored as a path
+  and loops through it are caught.
+- Look up path redirects before slugs when serving a request, and add an admin screen to manage
+  them (see [Managing redirects](#managing-redirects)).
+- To roll back to 0.4, stop serving redirects; the items can stay.
 
 ## Development
 
