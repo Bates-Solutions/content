@@ -37,7 +37,8 @@ export interface RedirectInput {
   from: string;
   /**
    * Where it goes: a path on the site (normalized), or an absolute http(s)
-   * URL. With `siteOrigins` set, a URL on one of them is stored as its path.
+   * URL. With `siteOrigins` set, a URL on one of them is stored as its path,
+   * without its `#fragment` (a path can't hold one).
    */
   to: string;
   status?: RedirectStatus | undefined;
@@ -47,11 +48,12 @@ export interface RedirectRepository {
   /**
    * Adds the redirect, or changes the one from the same path, collapsing
    * chains through permanent redirects as `planRedirect` in content-core
-   * describes: the redirect and every redirect it rewrites are written in one
-   * transaction, conditioned on what was read. Fails with `self`, `loop` or
-   * `too_long` as planRedirect does, `too_many` when the change would write or
-   * check more items than one transaction holds, and `conflict` when a racing
-   * write changed a redirect it read.
+   * describes: the redirect and the redirects it rewrites are written in one
+   * transaction, conditioned on what was read. Rewrites that don't fit in the
+   * transaction are left pointing at the path, one hop longer. Fails with
+   * `self`, `loop` or `too_long` as planRedirect does, `too_many` when the
+   * redirect and its checks alone don't fit, and `conflict` when a racing write
+   * changed a redirect it read.
    */
   put(input: RedirectInput, now: string): Promise<StoreResult<Stored<Redirect>>>;
   /** The redirect from the path, read strongly consistent. The path is normalized first. */
@@ -119,11 +121,11 @@ export function redirectRepository(
   };
 
   /**
-   * The redirects to `path`, from the index: every page, or `too_many` once
-   * they alone fill a transaction. The index is eventually consistent; each
+   * The redirects to `path`, from the index, up to as many as one transaction
+   * holds: no more can be rewritten. The index is eventually consistent; each
    * rewrite is conditioned on the revision read here.
    */
-  const incomingTo = async (path: string): Promise<Read[] | 'too_many'> => {
+  const incomingTo = async (path: string): Promise<Read[]> => {
     const found: Read[] = [];
     let start: Record<string, unknown> | undefined;
     do {
@@ -138,7 +140,7 @@ export function redirectRepository(
         })
       );
       found.push(...(out.Items ?? []).map(ruleOf));
-      if (found.length >= maxItems) return 'too_many';
+      if (found.length >= maxItems) return found.slice(0, maxItems);
       start = out.LastEvaluatedKey;
     } while (start !== undefined);
     return found;
@@ -169,7 +171,6 @@ export function redirectRepository(
       const current = await fetch(next.from);
       // A temporary redirect rewrites nothing, so it needs no incoming read.
       const incoming = isTemporaryRedirect(next.status) ? [] : await incomingTo(next.from);
-      if (incoming === 'too_many') return fail('too_many');
 
       const looked = new Map<string, Record<string, unknown> | undefined>();
       const plan = await planRedirect(
@@ -216,26 +217,7 @@ export function redirectRepository(
           onFail: 'conflict',
         });
       }
-      const written = new Set([next.from]);
-      for (const rewrite of plan.rewrites) {
-        const { item, rev: was } = stored(rewrite.rec);
-        written.add(rewrite.from);
-        steps.push({
-          write: {
-            Put: {
-              TableName: table,
-              Item: record({ ...item, to: rewrite.to, updatedAt: at }, was + 1),
-              ...revIs(was),
-            },
-          },
-          onFail: 'conflict',
-        });
-      }
       for (const [path, rec] of looked) {
-        // Only a stale index read can put a redirect in both: the revision it
-        // was rewritten from is out of date, and DynamoDB refuses a
-        // transaction that names an item twice.
-        if (written.has(path)) return fail('conflict');
         steps.push({
           write: {
             ConditionCheck: {
@@ -248,6 +230,25 @@ export function redirectRepository(
         });
       }
       if (steps.length > maxItems) return fail('too_many');
+      // A path with more redirects into it than fit keeps the rest as they
+      // are: each takes one hop more, as one the index missed would.
+      for (const rewrite of plan.rewrites.slice(0, maxItems - steps.length)) {
+        // Only a stale index read can put a redirect in both a check and a
+        // write: the revision it was rewritten from is out of date, and
+        // DynamoDB refuses a transaction that names an item twice.
+        if (looked.has(rewrite.from)) return fail('conflict');
+        const { item, rev: was } = stored(rewrite.rec);
+        steps.push({
+          write: {
+            Put: {
+              TableName: table,
+              Item: record({ ...item, to: rewrite.to, updatedAt: at }, was + 1),
+              ...revIs(was),
+            },
+          },
+          onFail: 'conflict',
+        });
+      }
 
       const result = await transact(client, steps);
       return result.ok ? { ok: true, value: { item: redirect, rev } } : result;

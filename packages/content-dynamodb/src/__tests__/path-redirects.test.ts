@@ -1,11 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { PutCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { MAX_REDIRECT_HOPS } from '@bates-solutions/content-core';
 import type { RedirectStatus } from '@bates-solutions/content-core';
 import type { StoreResult } from '../index.js';
 import { createContentStore } from '../index.js';
-import { DEFAULT_KEY_NAMES, pathPart, redirectKey } from '../keys.js';
+import {
+  DEFAULT_KEY_NAMES,
+  pathPart,
+  redirectKey,
+  redirectListPartition,
+  redirectTargetPartition,
+} from '../keys.js';
 import { redirectRepository } from '../redirects.js';
 import type { RedirectRepository } from '../redirects.js';
 import { createTable, documentClient, endpoint } from './table.js';
@@ -424,35 +430,39 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
   });
 
   describe('transaction size', () => {
-    it('fails with too_many when the redirects into the path fill a transaction', async () => {
+    it('rewrites as many redirects into the path as fit, leaving the rest', async () => {
       const prefix = nextPrefix();
       const r = repoOn(prefix, documentClient());
       for (const from of ['/x1', '/x2', '/x3']) expect((await put(r, from, '/a')).ok).toBe(true);
-      const real = documentClient();
-      let reads = 0;
-      const counting = {
-        send: (command: unknown) => {
-          if (command instanceof GetCommand) reads += 1;
-          return real.send(command as PutCommand);
-        },
-      } as unknown as DynamoDBDocumentClient;
-      expect(errorOf(await put(repoOn(prefix, counting, 3), '/a', '/b'))).toBe('too_many');
-      // It stops at the index read: only /a itself was read, nothing looked up.
-      expect(reads).toBe(1);
-      expect(await r.get('/a')).toBeUndefined();
-      // A temporary redirect rewrites nothing, so it fits.
-      expect((await put(repoOn(prefix, documentClient(), 3), '/a', '/b', 302)).ok).toBe(true);
+      // /a, its list entry and the check that /b is free leave room for one rewrite.
+      expect((await put(repoOn(prefix, documentClient(), 4), '/a', '/b')).ok).toBe(true);
+      expect(await at(r, '/a')).toBe('/b 301');
+      expect(await at(r, '/x1')).toBe('/b 301');
+      expect(await at(r, '/x2')).toBe('/a 301');
+      expect(await at(r, '/x3')).toBe('/a 301');
+      // Changing /a again rewrites what is left; now there is no list entry to write.
+      expect((await put(repoOn(prefix, documentClient(), 4), '/a', '/b', 308)).ok).toBe(true);
+      expect(await at(r, '/x2')).toBe('/b 301');
+      expect(await at(r, '/x3')).toBe('/b 301');
     });
 
-    it('fails with too_many when writes and checks together pass the limit', async () => {
+    it('writes the redirect when no rewrite fits', async () => {
       const prefix = nextPrefix();
       const r = repoOn(prefix, documentClient());
-      expect((await put(r, '/x1', '/a')).ok).toBe(true);
-      expect((await put(r, '/x2', '/a')).ok).toBe(true);
-      // /a, its list entry, two rewrites and the check that /b is free: five.
-      expect(errorOf(await put(repoOn(prefix, documentClient(), 4), '/a', '/b'))).toBe('too_many');
-      expect((await put(repoOn(prefix, documentClient(), 5), '/a', '/b')).ok).toBe(true);
-      expect(await at(r, '/x1')).toBe('/b 301');
+      for (const from of ['/x1', '/x2', '/x3']) expect((await put(r, from, '/a')).ok).toBe(true);
+      expect((await put(repoOn(prefix, documentClient(), 3), '/a', '/b')).ok).toBe(true);
+      expect(await at(r, '/a')).toBe('/b 301');
+      expect(await at(r, '/x1')).toBe('/a 301');
+    });
+
+    it('fails with too_many when the redirect and its checks alone pass the limit', async () => {
+      const prefix = nextPrefix();
+      const r = repoOn(prefix, documentClient());
+      expect((await put(r, '/b', '/c', 302)).ok).toBe(true);
+      // /a, its list entry, and checks on /b and /c: four.
+      expect(errorOf(await put(repoOn(prefix, documentClient(), 3), '/a', '/b'))).toBe('too_many');
+      expect(await r.get('/a')).toBeUndefined();
+      expect((await put(repoOn(prefix, documentClient(), 4), '/a', '/b')).ok).toBe(true);
     });
   });
 
@@ -549,7 +559,20 @@ describe('redirect keys', () => {
   });
 
   it('keeps redirect items, target partitions and the list apart', () => {
-    const key = redirectKey('site', '/all');
-    expect(key).toEqual({ pk: 'site#redirect#/all', sk: 'redirect' });
+    // A path always starts with `/`, so `/all` can't meet the list or a target partition.
+    const partitions = [
+      redirectKey('site', '/all').pk,
+      redirectKey('site', '/to').pk,
+      redirectTargetPartition('site', '/all'),
+      redirectListPartition('site'),
+    ];
+    expect(partitions).toEqual([
+      'site#redirect#/all',
+      'site#redirect#/to',
+      'site#redirect#to#/all',
+      'site#redirect#all',
+    ]);
+    expect(new Set(partitions).size).toBe(partitions.length);
+    expect(redirectKey('site', '/all').sk).toBe('redirect');
   });
 });

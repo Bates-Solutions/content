@@ -47,7 +47,8 @@ const { redirects, articles } = createContentStore({
 });
 
 async function route(pathAndQuery: string, slug: string) {
-  // The path with its query first, then without it, so tracking parameters pass through.
+  // The path with its query first, then without it, so a link with tracking parameters still
+  // finds its redirect. The parameters aren't carried to the target.
   const path = normalizePath(pathAndQuery);
   const found =
     (path && (await redirects.get(path))) ??
@@ -139,8 +140,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
   `put({ from, to, status }, now)` adds a redirect or changes the one from that path; `status` is
   301 (the default), 302, 307 or 308. `from` and a path `to` are normalized first, so `/Old/` and
   `/Old#top` are one redirect. With `siteOrigins`, a `to` that is a URL on one of the site's
-  origins is stored as its path, so a loop through it is caught; any other URL is stored as it
-  is. `get(path)` normalizes the path and reads strongly consistent. `remove(from, rev)` is
+  origins is stored as its path, so a loop through it is caught; a path holds no `#fragment`, so
+  the fragment is dropped. Any other URL is stored as it is. `get(path)` normalizes the path and reads strongly consistent. `remove(from, rev)` is
   conditioned on the revision, like the other repositories, and leaves redirects to the path as
   they are. `list()` pages through every redirect by the path it comes from.
   - Chains collapse as content-core's `planRedirect` describes: with B→C stored, adding A→B
@@ -150,14 +151,16 @@ article has referenced carries `refVersion`, which each new reference moves on.
     more than `MAX_REDIRECT_HOPS` (5) redirects.
   - The redirect, every redirect it rewrites, and a check on every redirect it looked up (or on
     the path being free) are one transaction, each conditioned on the revision read. A racing
-    change to any of them returns `conflict`. DynamoDB holds 100 items in a transaction: a change
-    that needs more, such as a permanent redirect from a path a hundred others point at, returns
-    `too_many`.
+    change to any of them returns `conflict`. DynamoDB holds 100 items in a transaction. When a
+    path has more redirects into it than fit, the rest are left pointing at it, one hop longer,
+    and the next change to the path's redirect rewrites more of them. `too_many` comes back only
+    when the redirect and its checks alone don't fit.
   - The redirects into a path are read from the index, which is eventually consistent. One
     added a moment before may be missed and left uncollapsed: it points at the old path, and a
     request takes one hop more. It never makes a loop.
   - The hop limit holds for the redirect being added and those it rewrites, as they are written.
-    A redirect pointing at one of them is not counted, nor one the index missed, nor one into a
+    A redirect pointing at one of them is not counted, nor one the index missed or that didn't
+    fit, nor one into a
     temporary redirect (never rewritten), so a later change at the end of a chain can make a
     longer one. Each hop is one response, and browsers give up after
     about 20.
