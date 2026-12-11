@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Actor } from '@bates-solutions/content-core';
 import type { ContentStore, Resolved, StoreResult } from '../index.js';
 import { createContentStore } from '../index.js';
+import { DEFAULT_KEY_NAMES, itemKey } from '../keys.js';
+import type { ItemKind, TermKind } from '../keys.js';
 import { createTable, documentClient, endpoint } from './table.js';
 
 const T0 = '2026-12-10T12:00:00.000Z';
@@ -26,6 +28,24 @@ function storeOn(prefix: string, between?: () => Promise<unknown>): ContentStore
         await run();
       }
       return real.send(command as PutCommand);
+    },
+  } as unknown as DynamoDBDocumentClient;
+  return createContentStore({ client, tableName, prefix });
+}
+
+/** A store on `prefix` that runs `between` once, just after its first read by key. */
+function afterFirstGet(prefix: string, between: () => Promise<unknown>): ContentStore {
+  const real = documentClient();
+  let pending: (() => Promise<unknown>) | undefined = between;
+  const client = {
+    send: async (command: unknown) => {
+      const out: unknown = await real.send(command as PutCommand);
+      if (pending !== undefined && command instanceof GetCommand) {
+        const run = pending;
+        pending = undefined;
+        await run();
+      }
+      return out;
     },
   } as unknown as DynamoDBDocumentClient;
   return createContentStore({ client, tableName, prefix });
@@ -135,7 +155,7 @@ describe.skipIf(endpoint === undefined)('slug-change redirects (DynamoDB Local)'
     await drop();
   });
 
-  describe.each(Object.entries(subjects))('%s', (_kind, subject) => {
+  describe.each(Object.entries(subjects))('%s', (kind, subject) => {
     it('resolves an old slug to the item, moved, and the new one in place', async () => {
       const { s } = await site();
       expect((await subject.create(s, 'x1', 'old')).ok).toBe(true);
@@ -222,6 +242,33 @@ describe.skipIf(endpoint === undefined)('slug-change redirects (DynamoDB Local)'
       // Taking an old slug of the removed item is a takeover: it is live for the new one.
       expect((await subject.rename(s, 'x1', 'old')).ok).toBe(true);
       expect(await at(subject, s, 'old')).toEqual({ id: 'x1', moved: false });
+    });
+
+    it('resolves nothing when the item moves between the claim read and the item read', async () => {
+      const { prefix, s } = await site();
+      await subject.create(s, 'x1', 'old');
+      // The claim reads as live; the item has moved on by the time it is read.
+      const late = afterFirstGet(prefix, () => subject.rename(s, 'x1', 'new'));
+      expect(await subject.resolve(late, 'old')).toBeUndefined();
+      expect(await at(subject, s, 'old')).toEqual({ id: 'x1', moved: true });
+    });
+
+    it('resolves a live slug after an older writer drops the incarnation', async () => {
+      const { prefix, s } = await site();
+      await subject.create(s, 'x1', 'old');
+      await subject.rename(s, 'x1', 'now');
+      // A writer from before 0.4 rewrites the item without its incarnation.
+      const key = itemKey(prefix, kind as ItemKind | TermKind, 'x1');
+      await documentClient().send(
+        new UpdateCommand({
+          TableName: tableName,
+          Key: { [DEFAULT_KEY_NAMES.pk]: key.pk, [DEFAULT_KEY_NAMES.sk]: key.sk },
+          UpdateExpression: 'REMOVE incarnation',
+        })
+      );
+      expect(await at(subject, s, 'now')).toEqual({ id: 'x1', moved: false });
+      // Its retired claims can no longer show they are its own, so they lead nowhere.
+      expect(await at(subject, s, 'old')).toBeUndefined();
     });
 
     it.each([

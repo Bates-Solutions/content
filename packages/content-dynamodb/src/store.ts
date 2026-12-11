@@ -454,15 +454,18 @@ function repository<T extends Item, N extends object, C extends object>(
     },
 
     async resolveSlug(slug, parentId) {
-      const claim = await readClaim(ctx, slugKey(prefix, kind, slug, parentId));
+      const key = slugKey(prefix, kind, slug, parentId);
+      const claim = await readClaim(ctx, key);
       if (claim === undefined) return undefined;
       const rec = await fetch(claim.id);
-      // A claim left by a removed item doesn't lead to a later one with its id.
-      if (rec === undefined || tokenOf(rec) !== claim.token) return undefined;
+      if (rec === undefined) return undefined;
       const found = stored(rec);
-      // A redirect never leads to an item the public can't see.
-      if (claim.retired && found.item.status !== 'published') return undefined;
-      return { ...found, moved: claim.retired };
+      if (!claim.retired)
+        return claimKey(found.item).pk === key.pk ? { ...found, moved: false } : undefined;
+      // A retired claim left by a removed item doesn't lead to a later one with its id,
+      // and a redirect never leads to an item the public can't see.
+      if (tokenOf(rec) !== claim.token || found.item.status !== 'published') return undefined;
+      return { ...found, moved: true };
     },
 
     async update(id, rev, changes, now) {

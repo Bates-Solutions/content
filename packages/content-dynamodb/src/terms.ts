@@ -232,12 +232,16 @@ function termRepository<T extends Term, C extends object>(
     },
 
     async resolveSlug(slug) {
-      const claim = await readClaim(ctx, slugKey(prefix, kind, slug));
+      const key = slugKey(prefix, kind, slug);
+      const claim = await readClaim(ctx, key);
       if (claim === undefined) return undefined;
       const rec = await fetch(claim.id);
-      // A claim left by a removed term doesn't lead to a later one with its id.
-      if (rec === undefined || tokenOf(rec) !== claim.token) return undefined;
-      return { ...stored(rec), moved: claim.retired };
+      if (rec === undefined) return undefined;
+      const found = stored(rec);
+      if (!claim.retired)
+        return claimKey(found.item).pk === key.pk ? { ...found, moved: false } : undefined;
+      // A retired claim left by a removed term doesn't lead to a later one with its id.
+      return tokenOf(rec) === claim.token ? { ...found, moved: true } : undefined;
     },
 
     async update(id, rev, changes) {

@@ -92,6 +92,9 @@ article has referenced carries `refVersion`, which each new reference moves on.
   - `remove` deletes the item and its current claim only. Its retired claims stay behind,
     resolve to nothing, and can be taken over. An item created later with the same id has a new
     `incarnation`, so they don't lead to it either.
+  - A current slug resolves whenever it is the item's current one. A version before 0.4 drops the
+    `incarnation` when it rewrites an item; the item's current slug still resolves, but the old
+    slugs it had under 0.4 resolve to nothing.
 - **Workflow.** Workflow fields change only through `act`, which applies content-core's
   `transition` and its role rules. `update` ignores workflow and audit fields.
 - **Scheduled publishing.** `publishDue(now)` publishes scheduled items whose time has come, dated
