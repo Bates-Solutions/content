@@ -39,7 +39,7 @@ partition and sort key that **projects ALL attributes**. The default names are `
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
 names must differ, and none may be an item field (such as `id`) or `kind`, `rev`, `version`,
-`articleId` or `refVersion`.
+`articleId`, `refVersion`, `retired` or `incarnation`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
@@ -63,7 +63,9 @@ and archived items, `scheduledFor` for scheduled ones and `updatedAt` otherwise,
 is the term's name in lower case, joined to the id by U+0000 (written `#` in the table), so a name
 sorts before longer names that start with it. A top-level category's child entry has an empty
 `<parentId>`.
-Items also carry `kind` and `rev` attributes; the tree version item carries `version`. A term
+Items also carry `kind` and `rev` attributes; the tree version item carries `version`. Articles,
+pages and terms carry `incarnation`, a random token set at create. A slug claim carries its
+item's `id` and `incarnation`, and `retired: true` once the item has moved to another slug. A term
 membership is one article's reference to one term. Only a published article's memberships carry
 index keys, so a term's archive partition holds its published articles and nothing else. A term an
 article has referenced carries `refVersion`, which each new reference moves on.
@@ -75,7 +77,24 @@ article has referenced carries `refVersion`, which each new reference moves on.
   overwrite each other.
 - **Slugs.** A slug claim item is written in the same transaction as the item, so a slug cannot be
   taken twice. Article slugs are unique in the site; page slugs among their siblings. Changing
-  the slug (or a page's parent) moves the claim.
+  the slug (or a page's parent) claims the new one and keeps the old claim, retired.
+- **Slug-change redirects.** Articles, pages and terms each have `resolveSlug(slug)` (pages:
+  `resolveSlug(slug, parentId)`). It returns `{ item, rev, moved }`: `moved: false` for the
+  item's current slug, `moved: true` for one it moved away from, so the host redirects to the
+  item's current URL. Every old slug points at the item, not at the next slug, so redirects
+  never chain. `getBySlug` finds current slugs only.
+  - An old slug of an article or page that isn't published resolves to nothing, so a redirect
+    never reveals a draft. Its current slug resolves as `getBySlug` does.
+  - An item can take back one of its old slugs, which makes it current again. Another item can
+    take over a retired slug, on create or update, which drops the redirect. A slug another item
+    holds as its current one is still `slug_taken`; of a takeover and a take-back racing for one
+    slug, one wins and the other gets `slug_taken`.
+  - `remove` deletes the item and its current claim only. Its retired claims stay behind,
+    resolve to nothing, and can be taken over. An item created later with the same id has a new
+    `incarnation`, so they don't lead to it either.
+  - A current slug resolves whenever it is the item's current one. A version before 0.4 drops the
+    `incarnation` when it rewrites an item; the item's current slug still resolves, but the old
+    slugs it had under 0.4 resolve to nothing.
 - **Workflow.** Workflow fields change only through `act`, which applies content-core's
   `transition` and its role rules. `update` ignores workflow and audit fields.
 - **Scheduled publishing.** `publishDue(now)` publishes scheduled items whose time has come, dated
@@ -113,6 +132,12 @@ article has referenced carries `refVersion`, which each new reference moves on.
   references them. A content edit writes memberships only for terms it adds. A status change
   (publish, unpublish, archive) writes them all, but without checking that the terms still exist,
   so it can index a term removed in the meantime. Use 0.3 on a table with no 0.2 articles.
+- **Upgrading to 0.4.** 0.4 keeps retired slug claims, which earlier versions don't know. A 0.3
+  store reading them treats an old slug as current (`getBySlug` returns the item, with
+  `incarnation` showing), can return an unrelated item that reuses a removed item's id, and refuses
+  to take a retired slug (`slug_taken`). So move every reader of a table to 0.4 before any writer,
+  and roll back only to a table with no retired claims: delete the slug claims carrying
+  `retired: true` first.
 - **Errors.** Expected outcomes come back as `{ ok: false, error }`; DynamoDB and network failures
   throw.
 - **Item size.** DynamoDB items are capped at 400 KB, body included.

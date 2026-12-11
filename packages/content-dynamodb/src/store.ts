@@ -33,17 +33,23 @@ import {
 import type { ItemKind, Key, KeyNames, TermKind } from './keys.js';
 import { REF_VERSION, listByTerm, membershipSteps } from './memberships.js';
 import {
-  claimedBy,
+  claimRecord,
+  claimable,
   compact,
   fail,
   isConditionFailure,
   keyOf as keyFor,
   limitOf,
   notExists,
+  newToken,
   parseWith,
+  readClaim,
   revIs,
   storedOf,
+  TOKEN,
+  tokenOf,
   transact,
+  withToken,
 } from './shared.js';
 import type { Context, Parser, Step } from './shared.js';
 import { termRepositories } from './terms.js';
@@ -118,6 +124,12 @@ export type ArticleChanges = Partial<Omit<Article, Managed | 'id'>>;
 export type NewPage = Omit<Page, Managed> & { ownerId: string };
 export type PageChanges = Partial<Omit<Page, Managed | 'id'>>;
 
+/**
+ * An item found by slug. `moved` is true when the slug is one the item has
+ * moved away from: the host redirects to the item's current URL.
+ */
+export type Resolved<T> = Stored<T> & { moved: boolean };
+
 export interface ListOptions {
   /** 1 to 100; default 20. */
   limit?: number | undefined;
@@ -170,7 +182,13 @@ export interface PublishDueResult {
 }
 
 export interface ArticleRepository extends ItemRepository<Article, NewArticle, ArticleChanges> {
+  /** The article that holds the slug now. */
   getBySlug(slug: string): Promise<Stored<Article> | undefined>;
+  /**
+   * The article at the slug, now or before: an old slug gives the article with
+   * `moved: true` while it is published, and undefined otherwise.
+   */
+  resolveSlug(slug: string): Promise<Resolved<Article> | undefined>;
   /**
    * A term's archive: the published articles that reference it, newest first
    * by `publishedAt`. Reads the index, which is eventually consistent, then
@@ -182,6 +200,12 @@ export interface ArticleRepository extends ItemRepository<Article, NewArticle, A
 export interface PageRepository extends ItemRepository<Page, NewPage, PageChanges> {
   /** A page's slug is unique among its siblings, so the parent is part of the lookup. */
   getBySlug(slug: string, parentId?: string): Promise<Stored<Page> | undefined>;
+  /**
+   * The page at the slug under the parent, now or before: an old slug or
+   * parent gives the page with `moved: true` while it is published, and
+   * undefined otherwise.
+   */
+  resolveSlug(slug: string, parentId?: string): Promise<Resolved<Page> | undefined>;
 }
 
 export interface ContentStore {
@@ -222,8 +246,10 @@ const RESERVED = new Set([
   'kind',
   'rev',
   'version',
+  'retired',
   'articleId',
   REF_VERSION,
+  TOKEN,
 ]);
 
 /**
@@ -269,10 +295,12 @@ const MANAGED: readonly Managed[] = [...WORKFLOW_FIELDS, 'createdAt', 'updatedAt
 
 type Repository<T, N, C> = ItemRepository<T, N, C> & {
   getBySlug(slug: string, parentId?: string): Promise<Stored<T> | undefined>;
+  resolveSlug(slug: string, parentId?: string): Promise<Resolved<T> | undefined>;
 };
 
 function articleRepository(ctx: Context): ArticleRepository {
-  const internal = [ctx.names.pk, ctx.names.sk, ctx.names.gsi1pk, ctx.names.gsi1sk, 'kind', 'rev'];
+  const { names } = ctx;
+  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', TOKEN];
   return {
     ...repository<Article, NewArticle, ArticleChanges>(
       ctx,
@@ -295,12 +323,12 @@ function repository<T extends Item, N extends object, C extends object>(
   linked: (before: T | undefined, after: T | undefined) => Step[] = () => []
 ): Repository<T, N, C> {
   const { client, table, prefix, names } = ctx;
-  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev'];
+  const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', TOKEN];
 
   const keyOf = (key: Key) => keyFor(names, key);
   const claimKey = (item: T) => slugKey(prefix, kind, item.slug, parentOf(item));
 
-  function record(item: T, rev: number): Record<string, unknown> {
+  function record(item: T, rev: number, token: string | undefined): Record<string, unknown> {
     return {
       ...item,
       ...keyOf(itemKey(prefix, kind, item.id)),
@@ -308,17 +336,15 @@ function repository<T extends Item, N extends object, C extends object>(
       [names.gsi1sk]: statusSortKey(item),
       kind,
       rev,
+      ...withToken(token),
     };
-  }
-
-  function claim(item: T): Record<string, unknown> {
-    return { ...keyOf(claimKey(item)), kind: 'slug', id: item.id };
   }
 
   const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
   const parse = (value: unknown): StoreResult<T> => parseWith(schema, value);
 
-  async function get(id: string): Promise<Stored<T> | undefined> {
+  /** The item's record as stored, store attributes included. */
+  async function fetch(id: string): Promise<Record<string, unknown> | undefined> {
     const out = await client.send(
       new GetCommand({
         TableName: table,
@@ -326,14 +352,23 @@ function repository<T extends Item, N extends object, C extends object>(
         ConsistentRead: true,
       })
     );
-    return out.Item === undefined ? undefined : stored(out.Item);
+    return out.Item;
+  }
+
+  async function get(id: string): Promise<Stored<T> | undefined> {
+    const rec = await fetch(id);
+    return rec === undefined ? undefined : stored(rec);
   }
 
   /** Writes a new revision of an item whose slug claim stays put. */
-  async function put(item: T, rev: number): Promise<StoreResult<Stored<T>>> {
+  async function put(
+    item: T,
+    rev: number,
+    token: string | undefined
+  ): Promise<StoreResult<Stored<T>>> {
     try {
       await client.send(
-        new PutCommand({ TableName: table, Item: record(item, rev + 1), ...revIs(rev) })
+        new PutCommand({ TableName: table, Item: record(item, rev + 1, token), ...revIs(rev) })
       );
     } catch (error) {
       if (isConditionFailure(error)) return fail('conflict');
@@ -350,13 +385,14 @@ function repository<T extends Item, N extends object, C extends object>(
     before: T,
     item: T,
     rev: number,
+    token: string | undefined,
     more: Step[] = []
   ): Promise<StoreResult<Stored<T>>> {
     const steps = [...more, ...linked(before, item)];
-    if (steps.length === 0) return put(item, rev);
+    if (steps.length === 0) return put(item, rev, token);
     const result = await transact(client, [
       {
-        write: { Put: { TableName: table, Item: record(item, rev + 1), ...revIs(rev) } },
+        write: { Put: { TableName: table, Item: record(item, rev + 1, token), ...revIs(rev) } },
         onFail: 'conflict',
       },
       ...steps,
@@ -364,12 +400,16 @@ function repository<T extends Item, N extends object, C extends object>(
     return result.ok ? { ok: true, value: { item, rev: rev + 1 } } : result;
   }
 
-  /** Reads the item and checks the caller's revision. */
-  async function current(id: string, rev: number): Promise<StoreResult<Stored<T>>> {
-    const found = await get(id);
-    if (found === undefined) return fail('not_found');
+  /** Reads the item and checks the caller's revision; also gives its incarnation. */
+  async function current(
+    id: string,
+    rev: number
+  ): Promise<StoreResult<Stored<T> & { token: string | undefined }>> {
+    const rec = await fetch(id);
+    if (rec === undefined) return fail('not_found');
+    const found = stored(rec);
     if (found.rev !== rev) return fail('conflict');
-    return { ok: true, value: found };
+    return { ok: true, value: { ...found, token: tokenOf(rec) } };
   }
 
   return {
@@ -385,13 +425,20 @@ function repository<T extends Item, N extends object, C extends object>(
       });
       if (!parsed.ok) return parsed;
       const item = parsed.value;
+      const token = newToken();
       const result = await transact(client, [
         {
-          write: { Put: { TableName: table, Item: record(item, 1), ...notExists(names) } },
+          write: { Put: { TableName: table, Item: record(item, 1, token), ...notExists(names) } },
           onFail: 'exists',
         },
         {
-          write: { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
+          write: {
+            Put: {
+              TableName: table,
+              Item: claimRecord(names, claimKey(item), item.id, token),
+              ...claimable(names),
+            },
+          },
           onFail: 'slug_taken',
         },
         ...linked(undefined, item),
@@ -402,21 +449,29 @@ function repository<T extends Item, N extends object, C extends object>(
     get,
 
     async getBySlug(slug, parentId) {
-      const out = await client.send(
-        new GetCommand({
-          TableName: table,
-          Key: keyOf(slugKey(prefix, kind, slug, parentId)),
-          ConsistentRead: true,
-        })
-      );
-      const id: unknown = out.Item?.['id'];
-      return typeof id === 'string' ? get(id) : undefined;
+      const claim = await readClaim(ctx, slugKey(prefix, kind, slug, parentId));
+      return claim === undefined || claim.retired ? undefined : get(claim.id);
+    },
+
+    async resolveSlug(slug, parentId) {
+      const key = slugKey(prefix, kind, slug, parentId);
+      const claim = await readClaim(ctx, key);
+      if (claim === undefined) return undefined;
+      const rec = await fetch(claim.id);
+      if (rec === undefined) return undefined;
+      const found = stored(rec);
+      if (!claim.retired)
+        return claimKey(found.item).pk === key.pk ? { ...found, moved: false } : undefined;
+      // A retired claim left by a removed item doesn't lead to a later one with its id,
+      // and a redirect never leads to an item the public can't see.
+      if (tokenOf(rec) !== claim.token || found.item.status !== 'published') return undefined;
+      return { ...found, moved: true };
     },
 
     async update(id, rev, changes, now) {
       const found = await current(id, rev);
       if (!found.ok) return found;
-      const before = found.value.item;
+      const { item: before, token } = found.value;
       const merged: Record<string, unknown> = { ...before, ...changes, id };
       for (const field of MANAGED) {
         if (before[field] === undefined) Reflect.deleteProperty(merged, field);
@@ -429,14 +484,18 @@ function repository<T extends Item, N extends object, C extends object>(
 
       const from = claimKey(before);
       const to = claimKey(item);
-      if (from.pk === to.pk) return save(before, item, rev);
-      return save(before, item, rev, [
+      if (from.pk === to.pk) return save(before, item, rev, token);
+      // The old claim stays, retired, so the old slug redirects to the item. The
+      // revision check covers it: at rev, it is this item's live claim.
+      return save(before, item, rev, token, [
         {
-          write: { Delete: { TableName: table, Key: keyOf(from), ...claimedBy(id) } },
+          write: { Put: { TableName: table, Item: claimRecord(names, from, id, token, true) } },
           onFail: 'conflict',
         },
         {
-          write: { Put: { TableName: table, Item: claim(item), ...notExists(names) } },
+          write: {
+            Put: { TableName: table, Item: claimRecord(names, to, id, token), ...claimable(names) },
+          },
           onFail: 'slug_taken',
         },
       ]);
@@ -445,10 +504,10 @@ function repository<T extends Item, N extends object, C extends object>(
     async act(id, rev, action, actor, now) {
       const found = await current(id, rev);
       if (!found.ok) return found;
-      const before = found.value.item;
+      const { item: before, token } = found.value;
       const result = transition(workflowOf(before), action, actor, now);
       if (!result.ok) return fail(result.error);
-      return save(before, withWorkflow(before, result.state, utc(now)), rev);
+      return save(before, withWorkflow(before, result.state, utc(now)), rev, token);
     },
 
     async remove(id, rev) {
@@ -513,10 +572,11 @@ function repository<T extends Item, N extends object, C extends object>(
       const result: PublishDueResult = { published: [], failed: [] };
       for (const rec of out.Items ?? []) {
         const { item, rev } = stored(rec);
+        const token = tokenOf(rec);
         const next = publishIfDue(workflowOf(item), at);
         if (next === null) continue;
         try {
-          const written = await save(item, withWorkflow(item, next, at), rev);
+          const written = await save(item, withWorkflow(item, next, at), rev, token);
           if (written.ok) result.published.push(item.id);
         } catch (error) {
           result.failed.push({ id: item.id, error });
