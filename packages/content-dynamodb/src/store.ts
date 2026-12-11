@@ -6,9 +6,9 @@ import {
   authorSchema,
   categorySchema,
   pageSchema,
+  redirectSchema,
   tagSchema,
   publishIfDue,
-  toUtcTimestamp,
   transition,
 } from '@bates-solutions/content-core';
 import type {
@@ -32,6 +32,8 @@ import {
 } from './keys.js';
 import type { ItemKind, Key, KeyNames, TermKind } from './keys.js';
 import { REF_VERSION, listByTerm, membershipSteps } from './memberships.js';
+import { redirectRepository } from './redirects.js';
+import type { RedirectRepository } from './redirects.js';
 import {
   claimRecord,
   claimable,
@@ -49,6 +51,7 @@ import {
   TOKEN,
   tokenOf,
   transact,
+  utc,
   withToken,
 } from './shared.js';
 import type { Context, Parser, Step } from './shared.js';
@@ -66,6 +69,13 @@ export interface ContentStoreConfig {
   /** This site's key prefix; one prefix is one site. See {@link assertPrefix}. */
   prefix: string;
   keyNames?: Partial<KeyNames> | undefined;
+  /**
+   * Every origin the site answers on, such as `https://example.com` and
+   * `https://www.example.com`. A redirect target that is a URL on one of them
+   * is stored as its path, so loops through it are caught. Without it, every
+   * absolute URL target is stored as it is.
+   */
+  siteOrigins?: readonly string[] | undefined;
 }
 
 /** An item with its revision. Pass `rev` back to change it: a stale one is a `conflict`. */
@@ -98,6 +108,17 @@ export type StoreError =
   | 'has_children'
   /** Articles still reference the term, so it can't be removed. */
   | 'in_use'
+  /** A redirect points at its own path. */
+  | 'self'
+  /** Following a redirect leads back to its own path. */
+  | 'loop'
+  /** Following a redirect takes a request through more than MAX_REDIRECT_HOPS redirects. */
+  | 'too_long'
+  /**
+   * A redirect and the checks it needs don't fit in one transaction. At
+   * DynamoDB's limit of 100 items this doesn't happen: a put needs at most 8.
+   */
+  | 'too_many'
   | WorkflowError;
 
 /** A term an article references. */
@@ -214,10 +235,12 @@ export interface ContentStore {
   categories: CategoryRepository;
   tags: TagRepository;
   authors: AuthorRepository;
+  redirects: RedirectRepository;
 }
 
 /**
- * Articles, pages, categories, tags and authors for one site, stored in the host's table under `prefix`.
+ * Articles, pages, categories, tags, authors and path redirects for one site,
+ * stored in the host's table under `prefix`.
  * The table needs the keys and index described by {@link KeyNames}.
  */
 export function createContentStore(config: ContentStoreConfig): ContentStore {
@@ -233,6 +256,7 @@ export function createContentStore(config: ContentStoreConfig): ContentStore {
     articles: articleRepository(ctx),
     pages: repository<Page, NewPage, PageChanges>(ctx, 'page', pageSchema, (page) => page.parentId),
     ...termRepositories(ctx),
+    redirects: redirectRepository(ctx, config.siteOrigins),
   };
 }
 
@@ -243,6 +267,7 @@ const RESERVED = new Set([
   ...Object.keys(categorySchema.shape),
   ...Object.keys(tagSchema.shape),
   ...Object.keys(authorSchema.shape),
+  ...Object.keys(redirectSchema.shape),
   'kind',
   'rev',
   'version',
@@ -599,12 +624,4 @@ function withWorkflow<T extends Item>(item: T, state: WorkflowState, now: string
   const next: Record<string, unknown> = { ...item };
   for (const field of WORKFLOW_FIELDS) Reflect.deleteProperty(next, field);
   return { ...next, ...compact(state), updatedAt: now } as T;
-}
-
-function utc(now: string): string {
-  const at = toUtcTimestamp(now);
-  if (at === undefined) {
-    throw new RangeError(`now must be an ISO 8601 timestamp with an offset, got ${now}`);
-  }
-  return at;
 }
