@@ -79,3 +79,5 @@ Exit codes:
 
 `--timeout <ms>` and `--deadline <ms>` set the same limits; `--timeout` also bounds each sitemap
 download. Run it with `--help` for every option.
+
+Made by [Bates Solutions](https://bates-solutions.com/?utm_source=jsr&utm_medium=readme&utm_campaign=content-indexnow).
