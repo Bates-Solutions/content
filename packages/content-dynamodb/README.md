@@ -344,7 +344,7 @@ them: that is the list of results the host must now show.
 - 0.3 keeps an index of each article's terms (term memberships), and doesn't build it for articles
   0.2 wrote. Those articles are missing from archives, and their terms can be removed under them.
   A table holding 0.2 articles needs them copied: read every article and term with the 0.2 store
-  and import them into a new prefix with 0.5, as [Importing existing content](#importing-existing-content)
+  and import them into a new prefix with 0.6, as [Importing existing content](#importing-existing-content)
   describes, then point the host at the new prefix. Delete the old prefix's items once the new one
   is live.
 - A table with no 0.2 articles needs nothing.
@@ -375,11 +375,14 @@ them: that is the list of results the host must now show.
 **0.5 to 0.6: revisions never reused.**
 
 - 0.6 leaves a tombstone where it removes an item or redirect, so an id or path used again carries
-  on from the removed one's revisions. 0.5 doesn't know tombstones: it reads one as an item (with
-  no fields), and its creates fail as `exists` at a tombstoned id.
-- So **move every reader to 0.6 before any writer**, as for 0.4.
-- Revisions are never reused only once the last 0.5 writer is gone. Until then a 0.5 writer can
-  read a tombstone as an item and remove it, and that id or path starts again at revision 1.
+  on from the removed one's revisions. 0.5 doesn't know tombstones: it reads one as a live item
+  with no fields. Its creates fail at a tombstoned id (`exists`, or `conflict` for a redirect),
+  it accepts a removed term or category as an article's term or a category's parent, it can
+  remove a tombstone (so that id or path starts again at revision 1), and a 0.5 redirect put that
+  looks up a tombstoned path throws.
+- So **move every reader to 0.6 before any writer**, as for 0.4, and **remove nothing while any
+  0.5 writer is still running**: switch all writers in one deploy, or hold removes until the last
+  0.5 writer is gone. Revisions are never reused from then on.
 - Items removed before 0.6 left no tombstone; an id or path reused after them starts at revision
   1, as before.
 - To roll back to 0.5: move every writer back first, so no new tombstones appear; then delete the

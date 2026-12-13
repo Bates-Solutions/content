@@ -665,6 +665,27 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
       });
     });
 
+    it('leaves out a redirect removed between the list read and the redirect reads', async () => {
+      const prefix = nextPrefix();
+      const r = repoOn(prefix, documentClient());
+      expect((await put(r, '/p', '/target')).ok).toBe(true);
+      expect((await put(r, '/q', '/target')).ok).toBe(true);
+      const real = documentClient();
+      let pending = true;
+      const client = {
+        send: async (command: unknown) => {
+          if (pending && command instanceof BatchGetCommand) {
+            pending = false;
+            // /q's list entry was read; it is a tombstone by the time it is fetched.
+            expect((await r.remove('/q', 1)).ok).toBe(true);
+          }
+          return real.send(command as PutCommand);
+        },
+      } as unknown as DynamoDBDocumentClient;
+      const page = await repoOn(prefix, client).list();
+      expect(page.items.map((s) => s.item.from)).toEqual(['/p']);
+    });
+
     it('refuses a cursor from another list or site', async () => {
       const r = site();
       const other = site();
