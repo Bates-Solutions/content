@@ -465,7 +465,7 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
       const prefix = nextPrefix();
       const r = repoOn(prefix, documentClient());
       expect((await put(r, '/y', '/z', 302)).ok).toBe(true);
-      // /y goes and comes back, at revision 1 again, now pointing at /p.
+      // /y goes and comes back, now pointing at /p.
       const raced = repoOn(
         prefix,
         racing(async () => {
@@ -482,7 +482,7 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
       const prefix = nextPrefix();
       const r = repoOn(prefix, documentClient());
       expect((await put(r, '/x', '/p')).ok).toBe(true);
-      // /x goes and comes back, at revision 1 again, still pointing at /p but temporary.
+      // /x goes and comes back, still pointing at /p but temporary.
       const raced = repoOn(
         prefix,
         racing(async () => {
@@ -495,13 +495,50 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
       expect(await at(r, '/x')).toBe('/p 302');
     });
 
-    it('lets a stale rev remove the redirect that replaced the one read', async () => {
+    it('refuses a stale rev on the redirect that replaced the one read', async () => {
       const r = site();
       expect((await put(r, '/y', '/old')).ok).toBe(true);
       expect((await r.remove('/y', 1)).ok).toBe(true);
-      expect((await put(r, '/y', '/new')).ok).toBe(true);
-      // Documented: revisions start again at 1, as for every repository.
+      expect(errorOf(await r.remove('/y', 2))).toBe('not_found');
+      const again = await put(r, '/y', '/new');
+      expect(again.ok && again.value.rev).toBe(3);
+      expect(errorOf(await r.remove('/y', 1))).toBe('conflict');
+      expect(await at(r, '/y')).toBe('/new 301');
+    });
+
+    it('treats a removed path as free when looking it up', async () => {
+      const r = site();
+      expect((await put(r, '/y', '/z', 302)).ok).toBe(true);
       expect((await r.remove('/y', 1)).ok).toBe(true);
+      // /y left a tombstone; the check that nothing redirects from it passes.
+      expect((await put(r, '/p', '/y')).ok).toBe(true);
+      expect(await at(r, '/p')).toBe('/y 301');
+      expect((await r.list()).items.map((s) => s.item.from)).toEqual(['/p']);
+    });
+
+    it('skips a redirect the index still lists after it was removed', async () => {
+      const prefix = nextPrefix();
+      const r = repoOn(prefix, documentClient());
+      expect((await put(r, '/x', '/a')).ok).toBe(true);
+      const real = documentClient();
+      let before: unknown;
+      const lagging = {
+        send: async (command: unknown) => {
+          if (command instanceof QueryCommand && command.input.IndexName !== undefined) {
+            before ??= await real.send(command);
+            return before;
+          }
+          return real.send(command as PutCommand);
+        },
+      } as unknown as DynamoDBDocumentClient;
+      const stale = repoOn(prefix, lagging);
+      // Prime the lagging index read while /x still points at /a (the put rewrites it).
+      expect((await put(stale, '/a', '/b')).ok).toBe(true);
+      expect((await r.remove('/x', 2)).ok).toBe(true);
+      // The index answers as before; /x is a tombstone now and is left alone.
+      expect((await put(stale, '/a', '/c')).ok).toBe(true);
+      expect(await r.get('/x')).toBeUndefined();
+      expect(await at(r, '/a')).toBe('/c 301');
     });
   });
 
@@ -590,9 +627,10 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
       expect((await put(r, '/a', '/b')).ok).toBe(true);
       expect((await r.remove('/a', 1)).ok).toBe(true);
       const again = await put(r, '/a', '/c', 301, T1);
+      // It carries on from the removed redirect's revisions.
       expect(again.ok && again.value).toEqual({
         item: { from: '/a', to: '/c', status: 301, createdAt: T1, updatedAt: T1 },
-        rev: 1,
+        rev: 3,
         remaining: false,
       });
       expect((await r.list()).items.map((s) => s.item.from)).toEqual(['/a']);

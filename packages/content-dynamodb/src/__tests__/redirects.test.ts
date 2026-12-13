@@ -61,11 +61,11 @@ interface Subject {
   getBySlug(s: ContentStore, slug: string): Promise<{ item: { id: string } } | undefined>;
 }
 
-async function published<T>(
-  created: StoreResult<T>,
-  act: () => Promise<StoreResult<unknown>>
+async function published(
+  created: StoreResult<{ rev: number }>,
+  act: (rev: number) => Promise<StoreResult<unknown>>
 ): Promise<StoreResult<unknown>> {
-  return created.ok ? act() : created;
+  return created.ok ? act(created.value.rev) : created;
 }
 
 const subjects: Record<string, Subject> = {
@@ -85,7 +85,7 @@ const subjects: Record<string, Subject> = {
           },
           T0
         ),
-        () => s.articles.act(id, 1, { type: 'publish' }, author, T0)
+        (rev) => s.articles.act(id, rev, { type: 'publish' }, author, T0)
       ),
     rename: async (s, id, slug) =>
       s.articles.update(id, (await s.articles.get(id))?.rev ?? 0, { slug }, T0),
@@ -95,8 +95,8 @@ const subjects: Record<string, Subject> = {
   },
   page: {
     create: async (s, id, slug) =>
-      published(await s.pages.create({ id, slug, title: id, body, ownerId: 'au-1' }, T0), () =>
-        s.pages.act(id, 1, { type: 'publish' }, author, T0)
+      published(await s.pages.create({ id, slug, title: id, body, ownerId: 'au-1' }, T0), (rev) =>
+        s.pages.act(id, rev, { type: 'publish' }, author, T0)
       ),
     rename: async (s, id, slug) =>
       s.pages.update(id, (await s.pages.get(id))?.rev ?? 0, { slug }, T0),

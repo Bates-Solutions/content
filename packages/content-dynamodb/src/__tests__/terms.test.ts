@@ -114,6 +114,28 @@ describe.skipIf(endpoint === undefined)('term repositories (DynamoDB Local)', ()
       expect((await terms.create({ ...input, id: 'other', slug: 'renamed' })).ok).toBe(true);
     });
 
+    it('carries revisions on past a removed id, so a stale rev never reaches the new term', async () => {
+      const terms = store()[repo] as unknown as ContentStore['tags'];
+      await terms.create(input);
+      expect((await terms.remove(input.id, 1)).ok).toBe(true);
+      expect(await terms.update(input.id, 2, changes as never)).toEqual({
+        ok: false,
+        error: 'not_found',
+      });
+      expect(await terms.resolveSlug(input.slug)).toBeUndefined();
+      expect((await terms.list()).items).toEqual([]);
+      const again = await terms.create(input);
+      expect(again).toEqual({ ok: true, value: { item: input, rev: 3 } });
+      expect(await terms.update(input.id, 1, changes as never)).toEqual({
+        ok: false,
+        error: 'conflict',
+      });
+      expect(await terms.remove(input.id, 1)).toEqual({ ok: false, error: 'conflict' });
+      expect(await terms.get(input.id)).toEqual({ item: input, rev: 3 });
+      expect((await terms.list()).items).toEqual([{ item: input, rev: 3 }]);
+      expect(await terms.create(input)).toEqual({ ok: false, error: 'exists' });
+    });
+
     it('clears an optional field set to undefined', async () => {
       const terms = store()[repo] as unknown as ContentStore['tags'];
       const created = await terms.create({ ...input, [optional]: 'x' });
@@ -263,6 +285,27 @@ describe.skipIf(endpoint === undefined)('term repositories (DynamoDB Local)', ()
         ok: false,
         error: 'parent_missing',
       });
+    });
+
+    it('refuses a removed parent, and keeps a re-created category in step with its children entry', async () => {
+      const s = store();
+      await s.categories.create(category('gone'));
+      expect((await s.categories.remove('gone', 1)).ok).toBe(true);
+      expect(await s.categories.create(category('a', 'gone'))).toEqual({
+        ok: false,
+        error: 'parent_missing',
+      });
+      await s.categories.create(category('a'));
+      expect(await s.categories.update('a', 1, { parentId: 'gone' })).toEqual({
+        ok: false,
+        error: 'parent_missing',
+      });
+      const again = await s.categories.create(category('gone'));
+      expect(again.ok && again.value.rev).toBe(3);
+      expect((await s.categories.children(undefined)).items).toEqual([
+        { item: category('a'), rev: 1 },
+        { item: category('gone'), rev: 3 },
+      ]);
     });
 
     it('refuses a category as its own parent or under its own descendant', async () => {

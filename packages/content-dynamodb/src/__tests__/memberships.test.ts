@@ -337,6 +337,18 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       expect((await s.articles.get('a1'))?.item.categoryIds).toEqual([]);
     });
 
+    it('reports a removed term as missing, and takes it again once re-created', async () => {
+      const s = await store();
+      expect((await removeTag(s, 't1')).ok).toBe(true);
+      expect(await s.articles.create(article('a1', { tagIds: ['t1'] }), T0)).toEqual({
+        ok: false,
+        error: 'term_missing',
+        missing: [{ kind: 'tag', id: 't1' }],
+      });
+      expect((await s.tags.create({ id: 't1', slug: 't1', name: 'Again' })).ok).toBe(true);
+      expect((await s.articles.create(article('a1', { tagIds: ['t1'] }), T0)).ok).toBe(true);
+    });
+
     it('refuses to remove a term an article references, until it no longer does', async () => {
       const s = await store();
       await s.articles.create(article('a1', { tagIds: ['t1'] }), T0);

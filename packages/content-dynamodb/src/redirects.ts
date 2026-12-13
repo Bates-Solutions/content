@@ -17,18 +17,22 @@ import {
   redirectTargetPartition,
 } from './keys.js';
 import {
+  absent,
   batchGet,
   fail,
+  isRemoved,
   keyOf,
   limitOf,
-  notExists,
+  live,
   newToken,
   parseWith,
   storedOf,
   TOKEN,
   tokenOf,
+  tombstone,
   transact,
   utc,
+  vacant,
 } from './shared.js';
 import type { Context, Step } from './shared.js';
 import type { ListOptions, ListPage, StoreResult, Stored } from './store.js';
@@ -70,10 +74,9 @@ export interface RedirectRepository {
   /** The redirect from the path, read strongly consistent. The path is normalized first. */
   get(path: string): Promise<Stored<Redirect> | undefined>;
   /**
-   * Deletes the redirect from the path. Redirects to it stay. Like every
-   * repository's revisions, a path removed and given a redirect again starts
-   * at revision 1, so a `rev` read before the removal matches the new
-   * redirect: re-read before removing.
+   * Removes the redirect from the path. Redirects to it stay. A path removed
+   * and given a redirect again carries on from the removed one's revisions,
+   * so a `rev` read before the removal never matches the new redirect.
    */
   remove(from: string, rev: number): Promise<StoreResult<null>>;
   /** Every redirect, by the path it comes from. */
@@ -125,8 +128,9 @@ export function redirectRepository(
 
   /**
    * The record is still the one read: the same revision and the same
-   * incarnation. Revisions start again at 1 when a path is removed and given a
-   * redirect again, so the revision alone can't tell the two apart.
+   * incarnation. Before tombstones, revisions started again at 1 when a path
+   * was removed and given a redirect again; the incarnation still tells those
+   * apart.
    */
   const unchanged = (rec: Record<string, unknown>): Record<string, unknown> => ({
     ConditionExpression: '#rev = :rev AND #token = :token',
@@ -134,8 +138,11 @@ export function redirectRepository(
     ExpressionAttributeValues: { ':rev': Number(rec['rev']), ':token': tokenOf(rec) ?? '' },
   });
 
-  /** The record of the redirect from a normalized path, read strongly consistent. */
-  const fetch = async (path: string): Promise<Record<string, unknown> | undefined> => {
+  /**
+   * What is stored for a normalized path, read strongly consistent: the
+   * redirect, its tombstone or nothing.
+   */
+  const read = async (path: string): Promise<Record<string, unknown> | undefined> => {
     const out = await client.send(
       new GetCommand({
         TableName: table,
@@ -146,6 +153,10 @@ export function redirectRepository(
     // A cut key ends in the path's hash; check the path itself all the same.
     return out.Item?.['from'] === path ? out.Item : undefined;
   };
+
+  /** The record of the redirect from a normalized path; undefined once removed. */
+  const fetch = async (path: string): Promise<Record<string, unknown> | undefined> =>
+    live(await read(path));
 
   const ruleOf = (rec: Record<string, unknown>): Read => {
     const { item } = stored(rec);
@@ -183,7 +194,9 @@ export function redirectRepository(
       ctx,
       found.slice(0, maxItems).map((from) => keyOf(names, redirectKey(prefix, from)))
     );
-    const current = new Map(recs.map((rec) => [String(rec['from']), rec]));
+    const current = new Map(
+      recs.filter((rec) => !isRemoved(rec)).map((rec) => [String(rec['from']), rec])
+    );
     return found.slice(0, maxItems).flatMap((from) => {
       const rec = current.get(from);
       return rec === undefined ? [] : [ruleOf(rec)];
@@ -212,7 +225,8 @@ export function redirectRepository(
       const parsed = parse(input, at);
       if (!parsed.ok) return parsed;
       const next = parsed.value;
-      const current = await fetch(next.from);
+      const prior = await read(next.from);
+      const current = live(prior);
       // A temporary redirect rewrites nothing, so it needs no incoming read.
       const incoming = isTemporaryRedirect(next.status) ? [] : await incomingTo(next.from);
 
@@ -228,7 +242,11 @@ export function redirectRepository(
       );
       if (!plan.ok) return fail(plan.error);
 
-      const rev = current === undefined ? 1 : Number(current['rev']) + 1;
+      // A path used before carries on from the removed redirect's revisions.
+      const { condition, rev } =
+        current === undefined
+          ? vacant(names, prior)
+          : { condition: unchanged(current), rev: Number(current['rev']) + 1 };
       const redirect: Redirect = {
         ...next,
         to: plan.redirect.to,
@@ -240,7 +258,7 @@ export function redirectRepository(
             Put: {
               TableName: table,
               Item: record(redirect, rev, current === undefined ? undefined : tokenOf(current)),
-              ...(current === undefined ? notExists(names) : unchanged(current)),
+              ...condition,
             },
           },
           onFail: 'conflict',
@@ -267,7 +285,7 @@ export function redirectRepository(
             ConditionCheck: {
               TableName: table,
               Key: keyOf(names, redirectKey(prefix, path)),
-              ...(rec === undefined ? notExists(names) : unchanged(rec)),
+              ...(rec === undefined ? absent(names) : unchanged(rec)),
             },
           },
           onFail: 'conflict',
@@ -321,10 +339,14 @@ export function redirectRepository(
       if (Number(rec['rev']) !== rev) return fail('conflict');
       return transact(client, [
         {
+          // A tombstone, not a delete, so the path's revisions are never handed out
+          // again. It keeps `from`, which reads check against a cut key.
           write: {
-            Delete: {
+            Put: {
               TableName: table,
-              Key: keyOf(names, redirectKey(prefix, path)),
+              Item: tombstone(names, redirectKey(prefix, path), 'redirect', Number(rec['rev']), {
+                from: path,
+              }),
               ...unchanged(rec),
             },
           },
@@ -361,7 +383,9 @@ export function redirectRepository(
         ctx,
         paths.map((path) => keyOf(names, redirectKey(prefix, path)))
       );
-      const byPath = new Map(recs.map((rec) => [String(rec['from']), rec]));
+      const byPath = new Map(
+        recs.filter((rec) => !isRemoved(rec)).map((rec) => [String(rec['from']), rec])
+      );
       const items: Stored<Redirect>[] = [];
       for (const path of paths) {
         const rec = byPath.get(path);

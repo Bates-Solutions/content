@@ -42,16 +42,19 @@ import {
   isConditionFailure,
   keyOf as keyFor,
   limitOf,
-  notExists,
+  live,
   newToken,
+  REMOVED,
   parseWith,
   readClaim,
   revIs,
   storedOf,
   TOKEN,
   tokenOf,
+  tombstone,
   transact,
   utc,
+  vacant,
   withToken,
 } from './shared.js';
 import type { Context, Parser, Step } from './shared.js';
@@ -179,7 +182,11 @@ export interface ItemRepository<T, N, C> {
     actor: Actor,
     now: string
   ): Promise<StoreResult<Stored<T>>>;
-  /** Deletes the item and frees its slug. Whether a published item may go is the caller's rule. */
+  /**
+   * Removes the item and frees its slug. Whether a published item may go is
+   * the caller's rule. Its id may be used again, and the new item's revisions
+   * carry on from the removed one's, so a `rev` read before never matches it.
+   */
   remove(id: string, rev: number): Promise<StoreResult<null>>;
   /**
    * One status's items from the index: newest first, except `scheduled`, which
@@ -275,6 +282,7 @@ const RESERVED = new Set([
   'articleId',
   REF_VERSION,
   TOKEN,
+  REMOVED,
 ]);
 
 /**
@@ -368,8 +376,8 @@ function repository<T extends Item, N extends object, C extends object>(
   const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
   const parse = (value: unknown): StoreResult<T> => parseWith(schema, value);
 
-  /** The item's record as stored, store attributes included. */
-  async function fetch(id: string): Promise<Record<string, unknown> | undefined> {
+  /** What is stored at the item's key, store attributes included: the item, its tombstone or nothing. */
+  async function read(id: string): Promise<Record<string, unknown> | undefined> {
     const out = await client.send(
       new GetCommand({
         TableName: table,
@@ -378,6 +386,11 @@ function repository<T extends Item, N extends object, C extends object>(
       })
     );
     return out.Item;
+  }
+
+  /** The item's record as stored, store attributes included; undefined once removed. */
+  async function fetch(id: string): Promise<Record<string, unknown> | undefined> {
+    return live(await read(id));
   }
 
   async function get(id: string): Promise<Stored<T> | undefined> {
@@ -450,10 +463,14 @@ function repository<T extends Item, N extends object, C extends object>(
       });
       if (!parsed.ok) return parsed;
       const item = parsed.value;
+      const prior = await read(item.id);
+      if (live(prior) !== undefined) return fail('exists');
+      // An id used before carries on from the removed item's revisions.
+      const { condition, rev } = vacant(names, prior);
       const token = newToken();
       const result = await transact(client, [
         {
-          write: { Put: { TableName: table, Item: record(item, 1, token), ...notExists(names) } },
+          write: { Put: { TableName: table, Item: record(item, rev, token), ...condition } },
           onFail: 'exists',
         },
         {
@@ -468,7 +485,7 @@ function repository<T extends Item, N extends object, C extends object>(
         },
         ...linked(undefined, item),
       ]);
-      return result.ok ? { ok: true, value: { item, rev: 1 } } : result;
+      return result.ok ? { ok: true, value: { item, rev } } : result;
     },
 
     get,
@@ -540,8 +557,13 @@ function repository<T extends Item, N extends object, C extends object>(
       if (!found.ok) return found;
       return transact(client, [
         {
+          // A tombstone, not a delete, so the id's revisions are never handed out again.
           write: {
-            Delete: { TableName: table, Key: keyOf(itemKey(prefix, kind, id)), ...revIs(rev) },
+            Put: {
+              TableName: table,
+              Item: tombstone(names, itemKey(prefix, kind, id), kind, rev),
+              ...revIs(rev),
+            },
           },
           onFail: 'conflict',
         },
