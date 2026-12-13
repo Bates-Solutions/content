@@ -376,3 +376,5 @@ DYNAMODB_ENDPOINT=http://localhost:8000 npm test -w packages/content-dynamodb
 ```
 
 See the [repository README](https://github.com/Bates-Solutions/content#readme) for the other packages.
+
+Made by [Bates Solutions](https://bates-solutions.com/?utm_source=jsr&utm_medium=readme&utm_campaign=content-dynamodb).

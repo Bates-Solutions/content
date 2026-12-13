@@ -56,6 +56,8 @@ Each package with a `jsr.json` publishes to JSR. Bump the version in its `jsr.js
 `package.json` together in a PR, merge it, then run the Publish workflow (Actions, Publish, Run
 workflow) for that package. CI runs a JSR dry run on every PR.
 
+Made by [Bates Solutions](https://bates-solutions.com/?utm_source=github&utm_medium=readme&utm_campaign=content).
+
 ## License
 
 [MIT](LICENSE)

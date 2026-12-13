@@ -106,3 +106,5 @@ that break either rule must be trimmed before they're saved again; the storage p
 an article on every update.
 
 See the [repository README](https://github.com/Bates-Solutions/content#readme) for the other packages.
+
+Made by [Bates Solutions](https://bates-solutions.com/?utm_source=jsr&utm_medium=readme&utm_campaign=content-core).
