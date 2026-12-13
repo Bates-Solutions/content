@@ -194,6 +194,8 @@ export function redirectRepository(
       ctx,
       found.slice(0, maxItems).map((from) => keyOf(names, redirectKey(prefix, from)))
     );
+    // A tombstone has no target, so planRedirect would drop it anyway; leaving
+    // it out here keeps a removed redirect from ever reaching it as a rule.
     const current = new Map(
       recs.filter((rec) => !isRemoved(rec)).map((rec) => [String(rec['from']), rec])
     );

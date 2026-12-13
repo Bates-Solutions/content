@@ -516,6 +516,27 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
       expect(await other.getBySlug('mine')).toBeUndefined();
     });
 
+    it('refuses a create over a tombstone that moved on since it was read', async () => {
+      const prefix = 'race-recreate-removed';
+      const other = (await store(prefix)).articles;
+      await other.create(article('a1', 'first'), T0);
+      expect((await other.remove('a1', 1)).ok).toBe(true);
+      // Between the read (tombstone at 2) and the write, an item comes and goes:
+      // it had rev 3 and leaves a tombstone at 4. Writing at 3 would reuse its rev.
+      const { articles } = racing(prefix, TransactWriteCommand, async () => {
+        const between = await other.create(article('a1', 'between'), T1);
+        expect(between.ok && between.value.rev).toBe(3);
+        expect((await other.remove('a1', 3)).ok).toBe(true);
+      });
+      expect(await articles.create(article('a1', 'mine'), T1)).toEqual({
+        ok: false,
+        error: 'exists',
+      });
+      expect(await other.get('a1')).toBeUndefined();
+      const again = await other.create(article('a1', 'later'), T2);
+      expect(again.ok && again.value.rev).toBe(5);
+    });
+
     it('refuses a delete when an edit lands between its read and write', async () => {
       const prefix = 'race-remove';
       const other = (await store(prefix)).articles;

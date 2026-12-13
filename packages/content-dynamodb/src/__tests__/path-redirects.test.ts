@@ -535,7 +535,9 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
       // Prime the lagging index read while /x still points at /a (the put rewrites it).
       expect((await put(stale, '/a', '/b')).ok).toBe(true);
       expect((await r.remove('/x', 2)).ok).toBe(true);
-      // The index answers as before; /x is a tombstone now and is left alone.
+      // The index answers as before; /x is a tombstone now and is left alone. The
+      // tombstone filter in incomingTo is a guard: planRedirect would drop /x
+      // anyway, since a tombstone has no target, so this checks the outcome only.
       expect((await put(stale, '/a', '/c')).ok).toBe(true);
       expect(await r.get('/x')).toBeUndefined();
       expect(await at(r, '/a')).toBe('/c 301');

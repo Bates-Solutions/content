@@ -378,9 +378,13 @@ them: that is the list of results the host must now show.
   on from the removed one's revisions. 0.5 doesn't know tombstones: it reads one as an item (with
   no fields), and its creates fail as `exists` at a tombstoned id.
 - So **move every reader to 0.6 before any writer**, as for 0.4.
+- Revisions are never reused only once the last 0.5 writer is gone. Until then a 0.5 writer can
+  read a tombstone as an item and remove it, and that id or path starts again at revision 1.
 - Items removed before 0.6 left no tombstone; an id or path reused after them starts at revision
   1, as before.
-- To roll back to 0.5, first delete the items carrying `removed: true`.
+- To roll back to 0.5: move every writer back first, so no new tombstones appear; then delete the
+  tombstones; then move the readers. Tombstones have no index keys, so find them with a Scan
+  filtered on `removed = true` and a partition key beginning with the site's prefix.
 
 ## Development
 
