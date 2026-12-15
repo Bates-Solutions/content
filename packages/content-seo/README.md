@@ -105,16 +105,17 @@ Descriptions are plain text, escaped so readers show `<` and `&` as typed. To se
 HTML; it goes in `content:encoded`, and an article it returns `undefined` for gets none.
 
 A category, tag or author feed is the same call with that archive's articles, such as a page from an
-`ArticleRepository` in `@bates-solutions/content-dynamodb`, and the archive as the channel:
+`ArticleRepository` in `@bates-solutions/content-dynamodb`, and the archive as the channel. Build the
+links the way the archive's URL builder does; a nested category needs its ancestors:
 
 ```ts
-const { items } = await articleRepo.listByTerm('category', category.id);
-const categoryFeed = renderRss({
+const { items } = await articleRepo.listByTerm('tag', tag.id);
+const tagFeed = renderRss({
   site,
   feed: {
-    title: `${site.name}: ${category.name}`,
-    link: `${origin}/category/${category.slug}`,
-    selfUrl: `${origin}/category/${category.slug}/feed.xml`,
+    title: `${site.name}: ${tag.name}`,
+    link: `${origin}/tag/${tag.slug}`,
+    selfUrl: `${origin}/tag/${tag.slug}/feed.xml`,
   },
   articles: items,
   authors,
