@@ -1,7 +1,7 @@
 # @bates-solutions/content-seo
 
-SEO output for the Bates Solutions content libraries: sitemaps and robots.txt from content items.
-RSS feeds and JSON-LD follow. Plain TypeScript with no Node, DOM or framework dependency, so it
+SEO output for the Bates Solutions content libraries: sitemaps, robots.txt and RSS feeds from
+content items. JSON-LD follows. Plain TypeScript with no Node, DOM or framework dependency, so it
 runs in Lambda, edge runtimes and browsers. It reads items you pass in and returns strings; it never
 touches storage or routing.
 
@@ -45,8 +45,7 @@ const site: SiteConfig = {
 
 `ancestors` are an item's parents, root first, for nested paths such as `/about/team`.
 
-An item is **listed** (in sitemaps, and later feeds) when it is published and not marked
-`seo.noindex`. `isListed` applies that rule; `seoTitle`, `seoDescription` and `seoImage` apply the
+An item is **listed** (in sitemaps and feeds) when it is published and not marked `seo.noindex`. `isListed` applies that rule; `seoTitle`, `seoDescription` and `seoImage` apply the
 fallbacks the generators share: the item's SEO override, then its own field, then the site default.
 
 ## Sitemaps
@@ -79,6 +78,61 @@ const index = renderSitemapIndex(files.map((_, i) => `${origin}/sitemap-${String
 The output reads back with `parseSitemap` from
 [`@bates-solutions/content-indexnow`](https://jsr.io/@bates-solutions/content-indexnow), so the
 IndexNow sitemap diff works on it as is.
+
+## RSS feeds
+
+`renderRss` writes an RSS 2.0 feed of the newest listed articles, 20 by default (`limit`). Each item
+has its title, link, a permalink `guid`, `pubDate` from `publishedAt` (`updatedAt` when unset), one
+`dc:creator` per author and one `category` per category you pass, and a `description` from the same
+fallback as `seoDescription`. Author and category ids with no match are skipped. Timestamps need a `Z` or `±hh:mm` offset, as content-core stores them; one without throws a `RangeError` rather than being read in the server's timezone. Titles and names write `&` and `<` as `&#x26;` and `&#x3C;`, as the RSS Best Practices Profile asks. The channel's
+`lastBuildDate` is its newest item's date, not the clock, so the same content renders the same
+bytes and caches well. `feed.link` and `feed.selfUrl` must be canonical URLs on the site's origin,
+like every builder result.
+
+```ts
+import { renderRss } from '@bates-solutions/content-seo';
+
+const xml = renderRss({
+  site,
+  feed: { title: site.name, link: `${origin}/`, selfUrl: `${origin}/feed.xml` },
+  articles,
+  authors,
+  categories,
+}); // serve as /feed.xml with Content-Type application/rss+xml
+```
+
+Descriptions are plain text, escaped so readers show `<` and `&` as typed. To send full posts, pass `html`, which returns an article's rendered
+HTML; it goes in `content:encoded`, and an article it returns `undefined` for gets none.
+
+A category, tag or author feed is the same call with that archive's articles, such as a page from an
+`ArticleRepository` in `@bates-solutions/content-dynamodb`, and the archive as the channel. Build the
+links the way the archive's URL builder does; a nested category needs its ancestors:
+
+```ts
+const { items } = await articleRepo.listByTerm('tag', tag.id);
+const tagFeed = renderRss({
+  site,
+  feed: {
+    title: `${site.name}: ${tag.name}`,
+    link: `${origin}/tag/${tag.slug}`,
+    selfUrl: `${origin}/tag/${tag.slug}/feed.xml`,
+  },
+  articles: items,
+  authors,
+  categories,
+});
+```
+
+Point readers at each feed from the matching HTML page's `<head>`; the library leaves pages to you:
+
+```html
+<link
+  rel="alternate"
+  type="application/rss+xml"
+  title="Example"
+  href="https://example.com/feed.xml"
+/>
+```
 
 ## robots.txt
 
