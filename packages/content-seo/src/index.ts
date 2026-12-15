@@ -21,4 +21,11 @@ export {
   sitemapEntries,
 } from './sitemap.js';
 export { type RobotsOptions, renderRobots } from './robots.js';
+export {
+  DEFAULT_FEED_LIMIT,
+  type FeedChannel,
+  type RssOptions,
+  renderRss,
+  rfc822Date,
+} from './rss.js';
 export { escapeXml } from './xml.js';

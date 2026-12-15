@@ -14,9 +14,14 @@ const ESCAPES: Record<string, string> = {
   "'": '&apos;',
 };
 
+/** Text with the characters XML forbids dropped, for CDATA and other unescaped output. */
+export function xmlText(value: string): string {
+  return value.replace(NOT_XML, '');
+}
+
 /** Text or an attribute value made safe for XML: escaped, with forbidden characters dropped. */
 export function escapeXml(value: string): string {
-  return value.replace(NOT_XML, '').replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
+  return xmlText(value).replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
 }
 
 /** `<name>text</name>`, with the text escaped. */
