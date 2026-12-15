@@ -73,6 +73,8 @@ describe('siteUrl', () => {
     ['with an upper-case scheme', 'HTTPS://example.com', 'HTTPS://example.com/a'],
     ['with the https default port', 'https://example.com:443', 'https://example.com:443/a'],
     ['with the http default port', 'http://example.com:80', 'http://example.com:80/a'],
+    ['with a zero-padded default port', 'https://example.com:0443', 'https://example.com:0443/a'],
+    ['with a zero-padded port', 'https://example.com:08080', 'https://example.com:08080/a'],
   ])('throws for an origin %s, even with a URL spelled the same', (_, origin, url) => {
     expect(() => siteUrl({ origin }, url)).toThrow(RangeError);
   });

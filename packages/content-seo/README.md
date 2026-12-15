@@ -13,8 +13,8 @@ deno add jsr:@bates-solutions/content-seo  # Deno
 ## Site config
 
 Every generator takes a `SiteConfig`. Your app owns its routes, so you give the URL builders, and
-the library never makes up a path. `origin` is written the way URL parsers write it: lower case,
-no default port. Each builder returns an absolute URL starting with `origin`, then a path starting
+the library never makes up a path. `origin` is written the way URL parsers write it: lower case, no
+default port and no leading zeros in a port. Each builder returns an absolute URL starting with `origin`, then a path starting
 with `/` (the home page is `origin` plus `/`), in the canonical form you want listed. Anything else
 (a relative path, another host, another scheme, a different host case or an explicit port, a `.`,
 `..` or empty path segment, plain or percent-encoded, a fragment) throws a `RangeError`, so a

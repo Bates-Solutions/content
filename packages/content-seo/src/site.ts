@@ -56,16 +56,22 @@ const ORIGIN_PARTS = /^(https?):\/\/[^/?#:]+(?::(\d+))?\/?$/;
 
 /**
  * The origin without a trailing slash, once checked to be canonical: lower
- * case and no default port, as URL parsers write it. Throws a RangeError
- * otherwise, since no URL could match a non-canonical origin's spelling and
- * also be canonical itself.
+ * case, no default port and no leading zeros in a port, as URL parsers write
+ * it. Throws a RangeError otherwise, since no URL could match a non-canonical
+ * origin's spelling and also be canonical itself.
  */
 function canonicalOrigin(origin: string): string {
   const parts = ORIGIN_PARTS.exec(origin);
   const defaultPort = parts?.[1] === 'https' ? '443' : '80';
-  if (parts === null || origin !== origin.toLowerCase() || parts[2] === defaultPort) {
+  const port = parts?.[2];
+  if (
+    parts === null ||
+    origin !== origin.toLowerCase() ||
+    port === defaultPort ||
+    (port !== undefined && String(Number(port)) !== port)
+  ) {
     throw new RangeError(
-      `origin must be a lower-case http(s) origin with no default port, such as https://example.com, got ${origin}`
+      `origin must be a lower-case http(s) origin with no default or zero-padded port, such as https://example.com, got ${origin}`
     );
   }
   return origin.endsWith('/') ? origin.slice(0, -1) : origin;
