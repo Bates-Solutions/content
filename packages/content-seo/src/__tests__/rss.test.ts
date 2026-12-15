@@ -17,6 +17,21 @@ interface Item {
   'content:encoded'?: string;
 }
 
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+/** The five XML entities and numeric references, decoded once. */
+function decodeReferences(value: string): string {
+  return value.replace(
+    /&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi,
+    (ref, hex, dec, name) =>
+      hex !== undefined
+        ? String.fromCodePoint(parseInt(hex as string, 16))
+        : dec !== undefined
+          ? String.fromCodePoint(Number(dec))
+          : (NAMED[name as string] ?? ref)
+  );
+}
+
 /** Parses a feed, failing the test unless it is well-formed XML. */
 function parse(xml: string): {
   rss: Record<string, string>;
@@ -28,11 +43,9 @@ function parse(xml: string): {
     ignoreAttributes: false,
     isArray: (name) => name === 'item',
     parseTagValue: false,
-    // The parser decodes named entities; decode the hex references titles use too.
-    tagValueProcessor: (_name: string, value: string) =>
-      value.replace(/&#x([0-9a-f]+);/gi, (_ref, hex: string) =>
-        String.fromCodePoint(parseInt(hex, 16))
-      ),
+    // Decode every reference in one pass, so text is never unescaped twice.
+    processEntities: false,
+    tagValueProcessor: (_name: string, value: string) => decodeReferences(value),
   }).parse(xml) as { rss: Record<string, string> & { channel: Record<string, unknown> } };
   const channel = doc.rss.channel;
   return { rss: doc.rss, channel, items: (channel.item as Item[] | undefined) ?? [] };
@@ -88,6 +101,10 @@ describe('renderRss', () => {
       })
     );
     expect(described.channel.description).toBe('Feed');
+    const literal = parse(
+      renderRss({ site: site(), feed: { ...feed, description: 'Use &#x3C; for <' }, articles: [] })
+    );
+    expect(literal.channel.description).toBe('Use &#x3C; for <');
     expect(parse(renderRss({ site: site(), feed, articles: [] })).channel.description).toBe(
       'Example'
     );
