@@ -1,7 +1,7 @@
 # @bates-solutions/content-seo
 
-SEO output for the Bates Solutions content libraries: sitemaps, robots.txt and RSS feeds from
-content items. JSON-LD follows. Plain TypeScript with no Node, DOM or framework dependency, so it
+SEO output for the Bates Solutions content libraries: sitemaps, robots.txt, RSS feeds, head meta
+and JSON-LD from content items. Plain TypeScript with no Node, DOM or framework dependency, so it
 runs in Lambda, edge runtimes and browsers. It reads items you pass in and returns strings; it never
 touches storage or routing.
 
@@ -46,7 +46,7 @@ const site: SiteConfig = {
 `ancestors` are an item's parents, root first, for nested paths such as `/about/team`.
 
 An item is **listed** (in sitemaps and feeds) when it is published and not marked `seo.noindex`. `isListed` applies that rule; `seoTitle`, `seoDescription` and `seoImage` apply the
-fallbacks the generators share: the item's SEO override, then its own field, then the site default.
+fallbacks every generator shares: the item's SEO override, then its own field, then the site default.
 
 ## Sitemaps
 
@@ -133,6 +133,71 @@ Point readers at each feed from the matching HTML page's `<head>`; the library l
   href="https://example.com/feed.xml"
 />
 ```
+
+## Head meta
+
+`headMeta` returns everything a page's `<head>` needs as data, so any framework can render it: the
+title, the canonical URL, the description, `robots: 'noindex'` for an article or page that isn't
+listed (a draft preview, or `seo.noindex`), and the Open Graph and Twitter tags. Fields come from
+the shared fallbacks. An article gets `og:type` article with `article:published_time`,
+`article:modified_time` and one `article:author` per author (the author page URL, or the name when
+the site has none); a page or any other page gets `og:type` website. With an image, the Twitter card
+is `summary_large_image`.
+
+```ts
+import { headMeta } from '@bates-solutions/content-seo';
+
+const head = headMeta({
+  site,
+  kind: 'article',
+  item: article,
+  authors,
+  url: `${origin}/blog/${article.slug}`,
+});
+// <title>{head.title}</title>
+// <link rel="canonical" href={head.canonical} />
+// {head.description && <meta name="description" content={head.description} />}
+// {head.robots && <meta name="robots" content={head.robots} />}
+// {head.meta.map((tag) => <meta {...tag} />)}
+```
+
+For a page pass `kind: 'page'`; for the home page, an archive or anything else, `kind: 'website'`
+with an optional `title` and `description` (the site's otherwise). `url` must pass the same
+canonical check as every builder result.
+
+## JSON-LD
+
+`articleJsonLd` describes an article as `BlogPosting` (or `Article` or `NewsArticle` via `type`):
+headline from the title fallback, cut to 110 characters; description and image from the fallbacks;
+`datePublished` and `dateModified` in UTC; authors as `Person`, with `url` when the site has author
+pages; the site as publisher, with `logo`; and the article's page as `mainEntityOfPage`.
+`webSiteJsonLd` describes the site for the home page. Timestamps need an offset, as for feeds.
+
+`breadcrumbJsonLd` turns a trail into a `BreadcrumbList`. `categoryCrumbs` builds the trail of a
+nested category, root first, and `pageCrumbs` that of a page; both give `undefined` when a parent is
+missing or the chain loops, since the links would be wrong.
+
+```ts
+import {
+  articleJsonLd,
+  breadcrumbJsonLd,
+  categoryCrumbs,
+  jsonLdScript,
+} from '@bates-solutions/content-seo';
+
+const trail = categoryCrumbs(site, category, categories) ?? [];
+const head = jsonLdScript([
+  articleJsonLd({ site, article, authors }),
+  breadcrumbJsonLd(site, [
+    ...trail,
+    { name: article.title, url: `${origin}/blog/${article.slug}` },
+  ]),
+]);
+```
+
+`jsonLdScript` returns the whole `<script type="application/ld+json">` element, and
+`serializeJsonLd` only its text (for a framework that renders the element itself). Both write `<`,
+`>`, `&`, U+2028 and U+2029 as `\u` escapes, so no value can close the element.
 
 ## robots.txt
 

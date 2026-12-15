@@ -1,10 +1,6 @@
-import {
-  type Article,
-  type Author,
-  type Category,
-  toUtcTimestamp,
-} from '@bates-solutions/content-core';
+import type { Article, Author, Category } from '@bates-solutions/content-core';
 import { type SiteConfig, isListed, seoDescription, seoTitle, siteUrl } from './site.js';
+import { requireUtc } from './time.js';
 import { XML_DECLARATION, escapeXml, textElement, xmlText } from './xml.js';
 
 /** The channel a feed describes: the site, or one category, tag or author archive. */
@@ -57,11 +53,7 @@ export function rfc822Date(timestamp: string): string {
  * from host to host, so it throws a `RangeError` like any other bad value.
  */
 function timeOf(timestamp: string): number {
-  const utc = toUtcTimestamp(timestamp);
-  if (utc === undefined) {
-    throw new RangeError(`Not an ISO 8601 timestamp with an offset: ${timestamp}`);
-  }
-  return Date.parse(utc);
+  return Date.parse(requireUtc(timestamp, 'Timestamp'));
 }
 
 /**
