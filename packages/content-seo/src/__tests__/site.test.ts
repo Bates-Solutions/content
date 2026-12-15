@@ -9,8 +9,29 @@ describe('siteUrl', () => {
     expect(siteUrl(site, 'https://example.com/posts/a?x=1')).toBe(
       'https://example.com/posts/a?x=1'
     );
-    expect(siteUrl(site, 'https://example.com')).toBe('https://example.com');
-    expect(siteUrl(site, 'https://example.com?b=2&a=1')).toBe('https://example.com?b=2&a=1');
+    expect(siteUrl(site, 'https://example.com/?b=2&a=1')).toBe('https://example.com/?b=2&a=1');
+    expect(siteUrl({ origin: 'http://localhost:3000' }, 'http://localhost:3000/a')).toBe(
+      'http://localhost:3000/a'
+    );
+  });
+
+  it('checks only the path for dot and empty segments, not the query', () => {
+    expect(siteUrl(site, 'https://example.com/search?u=https://x.org/a//b')).toBe(
+      'https://example.com/search?u=https://x.org/a//b'
+    );
+    expect(siteUrl(site, 'https://example.com/go?to=/a/../b')).toBe(
+      'https://example.com/go?to=/a/../b'
+    );
+  });
+
+  it('keeps dots that are part of a segment', () => {
+    for (const url of [
+      'https://example.com/.well-known/x',
+      'https://example.com/a.b',
+      'https://example.com/...',
+    ]) {
+      expect(siteUrl(site, url)).toBe(url);
+    }
   });
 
   it('keeps trailing slashes, which are the site’s own choice', () => {
@@ -29,6 +50,11 @@ describe('siteUrl', () => {
     ['a trailing . segment', 'https://example.com/about/.'],
     ['a .. segment', 'https://example.com/a/../b'],
     ['an empty segment', 'https://example.com/about//team'],
+    ['an encoded .. segment', 'https://example.com/a/.%2e/b'],
+    ['an encoded . segment', 'https://example.com/a/%2E/b'],
+    ['an encoded trailing .. segment', 'https://example.com/%2e%2e'],
+    ['the bare origin, which is the home page without its /', 'https://example.com'],
+    ['a query right after the origin', 'https://example.com?a=1'],
     ['a relative path', '/posts/a'],
     ['another host', 'https://evil.example/posts/a'],
     ['a subdomain', 'https://www.example.com/posts/a'],
@@ -41,10 +67,14 @@ describe('siteUrl', () => {
     expect(() => siteUrl(site, url)).toThrow(RangeError);
   });
 
-  it('throws for an origin with a path', () => {
-    expect(() => siteUrl({ origin: 'https://example.com/blog' }, 'https://example.com/a')).toThrow(
-      RangeError
-    );
+  it.each([
+    ['with a path', 'https://example.com/blog', 'https://example.com/blog/a'],
+    ['in upper case', 'https://Example.com', 'https://Example.com/a'],
+    ['with an upper-case scheme', 'HTTPS://example.com', 'HTTPS://example.com/a'],
+    ['with the https default port', 'https://example.com:443', 'https://example.com:443/a'],
+    ['with the http default port', 'http://example.com:80', 'http://example.com:80/a'],
+  ])('throws for an origin %s, even with a URL spelled the same', (_, origin, url) => {
+    expect(() => siteUrl({ origin }, url)).toThrow(RangeError);
   });
 });
 

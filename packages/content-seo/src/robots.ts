@@ -9,12 +9,13 @@ export interface RobotsOptions {
 
 /**
  * Characters a robots.txt value can't hold as written: line breaks and other
- * controls would start a new rule, whitespace ends the value early in some
- * parsers, and `#` starts a comment (RFC 9309), which would cut a rule short
- * and make it broader. Percent-encode them (`%20`, `%23`) instead.
+ * controls, C0 and C1 (some parsers split lines on NEL, U+0085), would start
+ * a new rule, whitespace ends the value early in some parsers, and `#` starts
+ * a comment (RFC 9309), which would cut a rule short and make it broader.
+ * Percent-encode them (`%20`, `%23`) instead.
  */
 // eslint-disable-next-line no-control-regex
-const UNSAFE = /[\s\u0000-\u001f\u007f#]/;
+const UNSAFE = /[\s\u0000-\u001f\u007f-\u009f#]/;
 
 /**
  * A robots.txt with one group for every crawler, allowing everything not

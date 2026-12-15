@@ -13,12 +13,14 @@ deno add jsr:@bates-solutions/content-seo  # Deno
 ## Site config
 
 Every generator takes a `SiteConfig`. Your app owns its routes, so you give the URL builders, and
-the library never makes up a path. Each builder returns an absolute URL starting with `origin`
-exactly as configured, in the canonical form you want listed. Anything else (a relative path,
-another host, another scheme, a different host case or an explicit port, a `.`, `..` or empty path
-segment, a fragment) throws a `RangeError`, so a builder bug shows up in a test rather than in a
-search console. Trailing slashes and query order are kept as the builder writes them. Leave a
-builder out when the site has no such pages, and that kind is never listed.
+the library never makes up a path. `origin` is written the way URL parsers write it: lower case,
+no default port. Each builder returns an absolute URL starting with `origin`, then a path starting
+with `/` (the home page is `origin` plus `/`), in the canonical form you want listed. Anything else
+(a relative path, another host, another scheme, a different host case or an explicit port, a `.`,
+`..` or empty path segment, plain or percent-encoded, a fragment) throws a `RangeError`, so a
+builder bug shows up in a test rather than in a search console. Trailing slashes and query order
+are kept as the builder writes them. Leave a builder out when the site has no such pages, and that
+kind is never listed.
 
 ```ts
 import type { SiteConfig } from '@bates-solutions/content-seo';

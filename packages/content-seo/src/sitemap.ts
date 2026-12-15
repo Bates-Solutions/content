@@ -45,8 +45,8 @@ export interface SitemapSources {
  * newest `lastmod`. Add the home page and other routes the content doesn't
  * cover to the result yourself.
  *
- * Throws a RangeError when a URL builder returns a URL off the site (see
- * {@link siteUrl}).
+ * Throws a RangeError when a URL builder returns a URL off the site or not in
+ * canonical form, or the origin isn't canonical (see {@link siteUrl}).
  */
 export function sitemapEntries(site: SiteConfig, sources: SitemapSources): SitemapEntry[] {
   const { urls } = site;
