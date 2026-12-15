@@ -162,8 +162,8 @@ const head = headMeta({
 ```
 
 For a page pass `kind: 'page'`; for the home page, an archive or anything else, `kind: 'website'`
-with an optional `title` and `description` (the site's otherwise). `url` must pass the same
-canonical check as every builder result.
+with an optional `title` and `description` (the site's otherwise), and `noindex: true` for a page
+such as internal search results. `url` must pass the same canonical check as every builder result.
 
 ## JSON-LD
 

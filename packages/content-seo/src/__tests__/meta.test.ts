@@ -144,6 +144,14 @@ describe('headMeta', () => {
     });
     expect(archive.title).toBe('Rust posts');
     expect(archive.description).toBe('Everything tagged Rust');
+    expect(archive).not.toHaveProperty('robots');
+    const search = headMeta({
+      site: s,
+      kind: 'website',
+      url: `${ORIGIN}/search?q=rust`,
+      noindex: true,
+    });
+    expect(search.robots).toBe('noindex');
   });
 
   it('checks the canonical url and refuses dates without an offset', () => {

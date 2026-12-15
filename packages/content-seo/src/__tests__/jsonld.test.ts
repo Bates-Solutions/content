@@ -59,7 +59,8 @@ describe('headline', () => {
   it(`cuts a long one to ${String(MAX_HEADLINE_LENGTH)} characters with an ellipsis`, () => {
     const cut = headline('word '.repeat(40));
     expect(Array.from(cut).length).toBeLessThanOrEqual(MAX_HEADLINE_LENGTH);
-    expect(cut.endsWith('word…') || cut.endsWith('wor…') || cut.endsWith('…')).toBe(true);
+    // 109 characters of "word word ...", then the ellipsis.
+    expect(cut).toBe(`${'word '.repeat(21)}word…`);
     expect(cut).not.toMatch(/\s…$/);
   });
 

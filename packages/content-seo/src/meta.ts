@@ -47,6 +47,8 @@ export interface WebsiteHead extends Common {
   kind: 'website';
   title?: string | undefined;
   description?: string | undefined;
+  /** Keep the page out of search, such as internal search results. */
+  noindex?: boolean | undefined;
 }
 
 export type HeadMetaInput = ArticleHead | PageHead | WebsiteHead;
@@ -67,12 +69,13 @@ export function headMeta(input: HeadMetaInput): HeadMeta {
 
   let title: string;
   let description: string | undefined;
-  let noindex = false;
+  let noindex: boolean;
   let image = site.image;
   const extra: MetaTag[] = [];
   if (input.kind === 'website') {
     title = input.title ?? site.name;
     description = input.description ?? site.description;
+    noindex = input.noindex === true;
   } else {
     const { item } = input;
     title = seoTitle(item);
