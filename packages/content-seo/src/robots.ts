@@ -7,23 +7,28 @@ export interface RobotsOptions {
   allow?: readonly string[] | undefined;
 }
 
-/** Line breaks or other control characters, which would start a new rule. */
+/**
+ * Characters a robots.txt value can't hold as written: line breaks and other
+ * controls would start a new rule, whitespace ends the value early in some
+ * parsers, and `#` starts a comment (RFC 9309), which would cut a rule short
+ * and make it broader. Percent-encode them (`%20`, `%23`) instead.
+ */
 // eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f]/;
+const UNSAFE = /[\s\u0000-\u001f\u007f#]/;
 
 /**
  * A robots.txt with one group for every crawler, allowing everything not
  * disallowed, and a `Sitemap:` line per sitemap. Throws a RangeError for a
- * path that doesn't start with `/`, or any value with a line break or other
- * control character in it.
+ * path that doesn't start with `/`, or any value with whitespace, a control
+ * character or `#` in it.
  */
 export function renderRobots(options: RobotsOptions = {}): string {
   const lines = ['User-agent: *'];
   const rules = (name: string, paths: readonly string[] | undefined): void => {
     for (const path of paths ?? []) {
-      if (!path.startsWith('/') || CONTROL.test(path)) {
+      if (!path.startsWith('/') || UNSAFE.test(path)) {
         throw new RangeError(
-          `robots.txt paths start with / and have no control characters, got ${JSON.stringify(path)}`
+          `robots.txt paths start with / and have no whitespace, control characters or #, got ${JSON.stringify(path)}`
         );
       }
       lines.push(`${name}: ${path}`);
@@ -35,7 +40,7 @@ export function renderRobots(options: RobotsOptions = {}): string {
   const sitemaps = options.sitemaps ?? [];
   if (sitemaps.length > 0) lines.push('');
   for (const url of sitemaps) {
-    if (!/^https?:\/\//i.test(url) || CONTROL.test(url)) {
+    if (!/^https?:\/\//i.test(url) || UNSAFE.test(url)) {
       throw new RangeError(`Sitemap URLs are absolute http(s) URLs, got ${JSON.stringify(url)}`);
     }
     lines.push(`Sitemap: ${url}`);

@@ -13,10 +13,12 @@ deno add jsr:@bates-solutions/content-seo  # Deno
 ## Site config
 
 Every generator takes a `SiteConfig`. Your app owns its routes, so you give the URL builders, and
-the library never makes up a path. Each builder returns an absolute URL on `origin`; anything else
-(a relative path, another host, another scheme, a fragment) throws a `RangeError`, so a builder bug
-shows up in a test rather than in a search console. Leave a builder out when the site has no such
-pages, and that kind is never listed.
+the library never makes up a path. Each builder returns an absolute URL starting with `origin`
+exactly as configured, in the canonical form you want listed. Anything else (a relative path,
+another host, another scheme, a different host case or an explicit port, a `.`, `..` or empty path
+segment, a fragment) throws a `RangeError`, so a builder bug shows up in a test rather than in a
+search console. Trailing slashes and query order are kept as the builder writes them. Leave a
+builder out when the site has no such pages, and that kind is never listed.
 
 ```ts
 import type { SiteConfig } from '@bates-solutions/content-seo';
@@ -88,7 +90,8 @@ renderRobots({ disallow: ['/admin'], sitemaps: [`${origin}/sitemap.xml`] });
 // Sitemap: https://example.com/sitemap.xml
 ```
 
-With no rules it allows everything. A path must start with `/`, and a line break in any value
-throws, so input can't add rules of its own.
+With no rules it allows everything. A path must start with `/`. Whitespace, control characters and
+`#` (which starts a comment in robots.txt, and would cut a rule short) throw in any value, so input
+can't add rules of its own or widen one: percent-encode them (`%20`, `%23`) instead.
 
 Made by [Bates Solutions](https://bates-solutions.com/?utm_source=jsr&utm_medium=readme&utm_campaign=content-seo).

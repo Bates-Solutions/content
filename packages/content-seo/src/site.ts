@@ -45,21 +45,32 @@ export interface SiteConfig {
   urls: SiteUrls;
 }
 
+/** A `.` or `..` path segment, or an empty one (`//`), none of which a canonical URL has. */
+const NON_CANONICAL_PATH = /(?:^|\/)\.{1,2}(?:\/|$)|\/\//;
+
 /**
  * Checks a URL a builder returned: it must be an absolute http(s) URL on the
- * site's origin, with the origin's scheme and no fragment. Anything else is a
- * bug in the host's builder, so it throws a RangeError naming the URL rather
- * than publishing a broken or off-site link. Returns the URL unchanged.
+ * site, in its canonical spelling. That is, it starts with `origin` exactly as
+ * configured (same scheme, host case and port), then a path or query, with
+ * no `.`, `..` or empty path segments and no fragment. Anything else is a bug
+ * in the host's builder, so it throws a RangeError naming the URL rather than
+ * publishing a broken, off-site or duplicate link. Returns the URL unchanged:
+ * trailing slashes and query order are the site's own choice.
  */
 export function siteUrl(site: Pick<SiteConfig, 'origin'>, url: string): string {
-  const scheme = (value: string): string => value.slice(0, value.indexOf(':')).toLowerCase();
+  const origin = site.origin.endsWith('/') ? site.origin.slice(0, -1) : site.origin;
+  const rest = url.slice(origin.length);
+  const query = rest.indexOf('?');
+  const path = query === -1 ? rest : rest.slice(0, query);
   if (
     sitePath(url, site.origin) === undefined ||
-    scheme(url) !== scheme(site.origin) ||
+    !url.startsWith(origin) ||
+    !(rest === '' || rest.startsWith('/') || rest.startsWith('?')) ||
+    NON_CANONICAL_PATH.test(path) ||
     url.includes('#')
   ) {
     throw new RangeError(
-      `URL must be an absolute URL on ${site.origin} with no fragment, got ${url}`
+      `URL must be an absolute URL on ${site.origin} in canonical form with no fragment, got ${url}`
     );
   }
   return url;

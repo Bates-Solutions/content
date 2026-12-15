@@ -61,18 +61,19 @@ describe('sitemapEntries', () => {
   });
 
   it('lists the archives of terms published articles reference, dated by the newest', () => {
+    // Newest first, so taking the last article seen would give the wrong date.
     const entries = sitemapEntries(site(), {
       articles: [
-        article('old', {
-          categoryIds: ['news'],
-          tagIds: ['t1'],
-          updatedAt: '2026-12-01T00:00:00.000Z',
-        }),
         article('new', {
           categoryIds: ['news'],
           authorIds: ['a2'],
           updatedAt: '2026-12-05T00:00:00.000Z',
           seo: { noindex: true },
+        }),
+        article('old', {
+          categoryIds: ['news'],
+          tagIds: ['t1'],
+          updatedAt: '2026-12-01T00:00:00.000Z',
         }),
         article('draft', {
           status: 'draft',
@@ -96,9 +97,11 @@ describe('sitemapEntries', () => {
 
   it('compares lastmod as instants, not strings', () => {
     const entries = sitemapEntries(site(), {
+      // b is the later instant but the smaller string, and comes first: taking
+      // the last seen or the larger string would both pick a.
       articles: [
-        article('a', { tagIds: ['t'], updatedAt: '2026-12-01T12:00:00+05:00' }),
         article('b', { tagIds: ['t'], updatedAt: '2026-12-01T08:00:00Z' }),
+        article('a', { tagIds: ['t'], updatedAt: '2026-12-01T12:00:00+05:00' }),
       ],
       tags: [tag('t')],
     });
@@ -199,6 +202,15 @@ describe('renderSitemap', () => {
     expect(() => renderSitemap(entries)).toThrow(RangeError);
     expect(() => renderSitemap(entries.slice(1))).not.toThrow();
   });
+
+  it('refuses a sitemap over 50 MiB, which chunkSitemap splits', () => {
+    const big = [0, 1].map((i) => ({
+      loc: `${ORIGIN}/${String(i)}${'a'.repeat(26 * 1024 * 1024)}`,
+    }));
+    expect(() => renderSitemap(big)).toThrow(RangeError);
+    expect(() => renderSitemap(big.slice(1))).not.toThrow();
+    expect(chunkSitemap(big)).toHaveLength(2);
+  });
 });
 
 describe('chunkSitemap', () => {
@@ -274,5 +286,6 @@ describe('renderSitemapIndex', () => {
   it('refuses more files than an index may list', () => {
     const files = Array.from({ length: MAX_SITEMAP_URLS + 1 }, (_, i) => `${ORIGIN}/${String(i)}`);
     expect(() => renderSitemapIndex(files)).toThrow(RangeError);
+    expect(() => renderSitemapIndex(files.slice(1))).not.toThrow();
   });
 });

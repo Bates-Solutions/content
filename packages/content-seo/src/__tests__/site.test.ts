@@ -9,11 +9,26 @@ describe('siteUrl', () => {
     expect(siteUrl(site, 'https://example.com/posts/a?x=1')).toBe(
       'https://example.com/posts/a?x=1'
     );
-    expect(siteUrl(site, 'https://EXAMPLE.com:443/')).toBe('https://EXAMPLE.com:443/');
     expect(siteUrl(site, 'https://example.com')).toBe('https://example.com');
+    expect(siteUrl(site, 'https://example.com?b=2&a=1')).toBe('https://example.com?b=2&a=1');
+  });
+
+  it('keeps trailing slashes, which are the site’s own choice', () => {
+    expect(siteUrl(site, 'https://example.com/')).toBe('https://example.com/');
+    expect(siteUrl(site, 'https://example.com/posts/a/')).toBe('https://example.com/posts/a/');
+    expect(siteUrl({ origin: 'https://example.com/' }, 'https://example.com/a')).toBe(
+      'https://example.com/a'
+    );
   });
 
   it.each([
+    ['another host case', 'https://EXAMPLE.com/posts/a'],
+    ['an explicit default port', 'https://example.com:443/posts/a'],
+    ['a host that extends the origin', 'https://example.com.evil.example/a'],
+    ['a . segment', 'https://example.com/about/./team'],
+    ['a trailing . segment', 'https://example.com/about/.'],
+    ['a .. segment', 'https://example.com/a/../b'],
+    ['an empty segment', 'https://example.com/about//team'],
     ['a relative path', '/posts/a'],
     ['another host', 'https://evil.example/posts/a'],
     ['a subdomain', 'https://www.example.com/posts/a'],
