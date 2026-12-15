@@ -13,6 +13,9 @@ export default defineProject({
       '@bates-solutions/content-core': fileURLToPath(
         new URL('./packages/content-core/src/index.ts', import.meta.url)
       ),
+      '@bates-solutions/content-indexnow': fileURLToPath(
+        new URL('./packages/content-indexnow/src/index.ts', import.meta.url)
+      ),
     },
   },
   test: {

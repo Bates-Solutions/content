@@ -40,7 +40,7 @@ const packageDirResolver = {
 };
 
 const nodeBuiltinMessage =
-  'content-core runs in Lambda, edge runtimes and browsers: use web APIs, not Node built-ins.';
+  'content-core and content-seo run in Lambda, edge runtimes and browsers: use web APIs, not Node built-ins.';
 
 export default defineConfig(
   {
@@ -88,11 +88,11 @@ export default defineConfig(
       '@typescript-eslint/prefer-optional-chain': 'error',
     },
   },
-  // content-core is pure logic shared by every runtime: no node:* or bare
-  // built-in imports, and no Buffer or process globals. Its tsconfig also loads
-  // no @types/node, so a slip fails the type check too.
+  // content-core and content-seo are pure logic shared by every runtime: no
+  // node:* or bare built-in imports, and no Buffer or process globals. Their
+  // tsconfigs also load no @types/node, so a slip fails the type check too.
   {
-    files: ['packages/content-core/src/**/*.ts'],
+    files: ['packages/content-core/src/**/*.ts', 'packages/content-seo/src/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
