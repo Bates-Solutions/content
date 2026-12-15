@@ -1,0 +1,12 @@
+{
+  // Tests read content-indexnow source, which uses fetch and AbortSignal, so
+  // they type-check with Node types. The package source is checked by the
+  // parent tsconfig.json, which loads none.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "noEmit": true
+  },
+  "include": ["./**/*"],
+  "exclude": []
+}

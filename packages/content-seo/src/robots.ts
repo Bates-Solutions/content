@@ -1,0 +1,44 @@
+export interface RobotsOptions {
+  /** Absolute URLs of the sitemap or sitemap index files. */
+  sitemaps?: readonly string[] | undefined;
+  /** Paths crawlers should stay out of, such as `/admin`. */
+  disallow?: readonly string[] | undefined;
+  /** Paths to allow inside a disallowed one. */
+  allow?: readonly string[] | undefined;
+}
+
+/** Line breaks or other control characters, which would start a new rule. */
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+/**
+ * A robots.txt with one group for every crawler, allowing everything not
+ * disallowed, and a `Sitemap:` line per sitemap. Throws a RangeError for a
+ * path that doesn't start with `/`, or any value with a line break or other
+ * control character in it.
+ */
+export function renderRobots(options: RobotsOptions = {}): string {
+  const lines = ['User-agent: *'];
+  const rules = (name: string, paths: readonly string[] | undefined): void => {
+    for (const path of paths ?? []) {
+      if (!path.startsWith('/') || CONTROL.test(path)) {
+        throw new RangeError(
+          `robots.txt paths start with / and have no control characters, got ${JSON.stringify(path)}`
+        );
+      }
+      lines.push(`${name}: ${path}`);
+    }
+  };
+  rules('Allow', options.allow);
+  rules('Disallow', options.disallow);
+  if (lines.length === 1) lines.push('Allow: /');
+  const sitemaps = options.sitemaps ?? [];
+  if (sitemaps.length > 0) lines.push('');
+  for (const url of sitemaps) {
+    if (!/^https?:\/\//i.test(url) || CONTROL.test(url)) {
+      throw new RangeError(`Sitemap URLs are absolute http(s) URLs, got ${JSON.stringify(url)}`);
+    }
+    lines.push(`Sitemap: ${url}`);
+  }
+  return `${lines.join('\n')}\n`;
+}
