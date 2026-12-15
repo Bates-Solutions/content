@@ -137,12 +137,19 @@ export function webSiteJsonLd(site: SiteConfig): JsonLd {
   });
 }
 
+/** Fewest items a `BreadcrumbList` needs for Google to show it. */
+export const MIN_BREADCRUMB_ITEMS = 2;
+
 /**
- * A `BreadcrumbList` from a trail, root first. Every URL must pass
- * {@link siteUrl}. Use {@link categoryCrumbs} or {@link pageCrumbs} to build
- * the trail, and add the current item at the end.
+ * A `BreadcrumbList` from a trail, root first, ending with the current page.
+ * Every URL must pass {@link siteUrl}. {@link categoryCrumbs} and
+ * {@link pageCrumbs} already end with the category or page itself; for an
+ * article, append the article to its category's trail. Undefined for a trail
+ * shorter than {@link MIN_BREADCRUMB_ITEMS}, which Google rejects: leave the
+ * breadcrumbs out of the page then.
  */
-export function breadcrumbJsonLd(site: SiteConfig, trail: readonly Crumb[]): JsonLd {
+export function breadcrumbJsonLd(site: SiteConfig, trail: readonly Crumb[]): JsonLd | undefined {
+  if (trail.length < MIN_BREADCRUMB_ITEMS) return undefined;
   return {
     '@context': CONTEXT,
     '@type': 'BreadcrumbList',

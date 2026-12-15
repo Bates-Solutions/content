@@ -34,6 +34,7 @@ export {
   type Crumb,
   type JsonLd,
   MAX_HEADLINE_LENGTH,
+  MIN_BREADCRUMB_ITEMS,
   articleJsonLd,
   breadcrumbJsonLd,
   categoryCrumbs,

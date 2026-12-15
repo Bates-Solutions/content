@@ -173,9 +173,11 @@ headline from the title fallback, cut to 110 characters; description and image f
 pages; the site as publisher, with `logo`; and the article's page as `mainEntityOfPage`.
 `webSiteJsonLd` describes the site for the home page. Timestamps need an offset, as for feeds.
 
-`breadcrumbJsonLd` turns a trail into a `BreadcrumbList`. `categoryCrumbs` builds the trail of a
-nested category, root first, and `pageCrumbs` that of a page; both give `undefined` when a parent is
-missing or the chain loops, since the links would be wrong.
+`breadcrumbJsonLd` turns a trail, root first and ending with the current page, into a
+`BreadcrumbList`. `categoryCrumbs` builds the trail of a nested category and `pageCrumbs` that of a
+page, each ending with the item itself; both give `undefined` when a parent is missing or the chain
+loops, since the links would be wrong. For an article, append it to its category's trail. A trail
+of fewer than two crumbs gives `undefined` too, since Google rejects one that short.
 
 ```ts
 import {
@@ -185,13 +187,16 @@ import {
   jsonLdScript,
 } from '@bates-solutions/content-seo';
 
-const trail = categoryCrumbs(site, category, categories) ?? [];
-const head = jsonLdScript([
-  articleJsonLd({ site, article, authors }),
+const trail = categoryCrumbs(site, category, categories);
+const breadcrumbs =
+  trail &&
   breadcrumbJsonLd(site, [
     ...trail,
     { name: article.title, url: `${origin}/blog/${article.slug}` },
-  ]),
+  ]);
+const head = jsonLdScript([
+  articleJsonLd({ site, article, authors }),
+  ...(breadcrumbs ? [breadcrumbs] : []),
 ]);
 ```
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_HEADLINE_LENGTH,
+  MIN_BREADCRUMB_ITEMS,
   articleJsonLd,
   breadcrumbJsonLd,
   categoryCrumbs,
@@ -285,6 +286,26 @@ describe('breadcrumbs', () => {
   });
 
   it('checks every crumb url', () => {
-    expect(() => breadcrumbJsonLd(site(), [{ name: 'x', url: '/relative' }])).toThrow(RangeError);
+    expect(() =>
+      breadcrumbJsonLd(site(), [
+        { name: 'Home', url: `${ORIGIN}/` },
+        { name: 'x', url: '/relative' },
+      ])
+    ).toThrow(RangeError);
+  });
+
+  it(`gives no list for a trail shorter than ${String(MIN_BREADCRUMB_ITEMS)}`, () => {
+    expect(breadcrumbJsonLd(site(), [])).toBeUndefined();
+    const top = categoryCrumbs(site(), root, [root]) ?? [];
+    expect(top).toHaveLength(1);
+    expect(breadcrumbJsonLd(site(), top)).toBeUndefined();
+    expect(breadcrumbJsonLd(site(), pageCrumbs(site(), page('about'), []) ?? [])).toBeUndefined();
+  });
+
+  it('builds an article trail from its category trail without repeating the category', () => {
+    const trail = categoryCrumbs(site(), mid, [root, mid]) ?? [];
+    const list = breadcrumbJsonLd(site(), [...trail, { name: 'Post', url: `${ORIGIN}/posts/x` }]);
+    const names = (list?.itemListElement as { name: string }[]).map((item) => item.name);
+    expect(names).toEqual(['Category news', 'Category local', 'Post']);
   });
 });
