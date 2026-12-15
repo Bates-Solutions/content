@@ -1,4 +1,9 @@
-import type { Article, Author, Category } from '@bates-solutions/content-core';
+import {
+  type Article,
+  type Author,
+  type Category,
+  toUtcTimestamp,
+} from '@bates-solutions/content-core';
 import { type SiteConfig, isListed, seoDescription, seoTitle, siteUrl } from './site.js';
 import { XML_DECLARATION, escapeXml, textElement, xmlText } from './xml.js';
 
@@ -43,9 +48,29 @@ const NAMESPACES = [
  * Throws a `RangeError` for a timestamp that doesn't parse.
  */
 export function rfc822Date(timestamp: string): string {
-  const ms = Date.parse(timestamp);
-  if (Number.isNaN(ms)) throw new RangeError(`Not a timestamp: ${timestamp}`);
-  return new Date(ms).toUTCString();
+  return new Date(timeOf(timestamp)).toUTCString();
+}
+
+/**
+ * Milliseconds for an ISO 8601 timestamp with a `Z` or `±hh:mm` offset. A time
+ * without one would be read in the server's timezone and change the output
+ * from host to host, so it throws a `RangeError` like any other bad value.
+ */
+function timeOf(timestamp: string): number {
+  const utc = toUtcTimestamp(timestamp);
+  if (utc === undefined) {
+    throw new RangeError(`Not an ISO 8601 timestamp with an offset: ${timestamp}`);
+  }
+  return Date.parse(utc);
+}
+
+/**
+ * A plain-text element, with `&` and `<` as hexadecimal references: the RSS
+ * Best Practices Profile asks for them, since some readers treat titles and
+ * names as HTML.
+ */
+function plainElement(name: string, text: string): string {
+  return textElement(name, text).replaceAll('&amp;', '&#x26;').replaceAll('&lt;', '&#x3C;');
 }
 
 /** The date an item is dated by: when it was published, else when it last changed. */
@@ -87,17 +112,14 @@ export function renderRss(options: RssOptions): string {
 
   const dated = options.articles
     .filter(isListed)
-    .map((article) => ({ article, ms: Date.parse(itemDate(article)) }));
-  for (const { article, ms } of dated) {
-    if (Number.isNaN(ms)) throw new RangeError(`Not a timestamp: ${itemDate(article)}`);
-  }
+    .map((article) => ({ article, ms: timeOf(itemDate(article)) }));
   const items = dated
     .sort((a, b) => b.ms - a.ms || (a.article.id < b.article.id ? -1 : 1))
     .slice(0, limit)
     .map(({ article }) => article);
 
   const channel = [
-    textElement('title', feed.title),
+    plainElement('title', feed.title),
     textElement('link', link),
     textElement('description', feed.description ?? site.description ?? feed.title),
     `<atom:link href="${escapeXml(selfUrl)}" rel="self" type="application/rss+xml"/>`,
@@ -110,18 +132,18 @@ export function renderRss(options: RssOptions): string {
   const body = items.map((article) => {
     const url = siteUrl(site, articleUrl(article));
     const lines = [
-      textElement('title', seoTitle(article)),
+      plainElement('title', seoTitle(article)),
       textElement('link', url),
       `<guid isPermaLink="true">${escapeXml(url)}</guid>`,
       textElement('pubDate', rfc822Date(itemDate(article))),
     ];
     for (const id of article.authorIds) {
       const name = authorNames.get(id);
-      if (name !== undefined) lines.push(textElement('dc:creator', name));
+      if (name !== undefined) lines.push(plainElement('dc:creator', name));
     }
     for (const id of article.categoryIds) {
       const name = categoryNames.get(id);
-      if (name !== undefined) lines.push(textElement('category', name));
+      if (name !== undefined) lines.push(plainElement('category', name));
     }
     const description = seoDescription(article, site);
     if (description !== undefined) {

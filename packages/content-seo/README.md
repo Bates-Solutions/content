@@ -84,7 +84,7 @@ IndexNow sitemap diff works on it as is.
 `renderRss` writes an RSS 2.0 feed of the newest listed articles, 20 by default (`limit`). Each item
 has its title, link, a permalink `guid`, `pubDate` from `publishedAt` (`updatedAt` when unset), one
 `dc:creator` per author and one `category` per category you pass, and a `description` from the same
-fallback as `seoDescription`. Author and category ids with no match are skipped. The channel's
+fallback as `seoDescription`. Author and category ids with no match are skipped. Timestamps need a `Z` or `±hh:mm` offset, as content-core stores them; one without throws a `RangeError` rather than being read in the server's timezone. Titles and names write `&` and `<` as `&#x26;` and `&#x3C;`, as the RSS Best Practices Profile asks. The channel's
 `lastBuildDate` is its newest item's date, not the clock, so the same content renders the same
 bytes and caches well. `feed.link` and `feed.selfUrl` must be canonical URLs on the site's origin,
 like every builder result.

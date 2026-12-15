@@ -28,6 +28,11 @@ function parse(xml: string): {
     ignoreAttributes: false,
     isArray: (name) => name === 'item',
     parseTagValue: false,
+    // The parser decodes named entities; decode the hex references titles use too.
+    tagValueProcessor: (_name: string, value: string) =>
+      value.replace(/&#x([0-9a-f]+);/gi, (_ref, hex: string) =>
+        String.fromCodePoint(parseInt(hex, 16))
+      ),
   }).parse(xml) as { rss: Record<string, string> & { channel: Record<string, unknown> } };
   const channel = doc.rss.channel;
   return { rss: doc.rss, channel, items: (channel.item as Item[] | undefined) ?? [] };
@@ -44,9 +49,12 @@ describe('rfc822Date', () => {
     expect(rfc822Date(input)).toBe(expected);
   });
 
-  it('throws on a value that is not a timestamp', () => {
-    expect(() => rfc822Date('yesterday')).toThrow(RangeError);
-  });
+  it.each(['yesterday', 'Dec 1 2026', '2026-12-01T10:00:00', '2026-12-01'])(
+    'throws on %s, which has no offset or is not ISO 8601',
+    (value) => {
+      expect(() => rfc822Date(value)).toThrow(RangeError);
+    }
+  );
 });
 
 describe('renderRss', () => {
@@ -241,14 +249,14 @@ describe('renderRss', () => {
     });
     const { channel, items } = parse(xml);
     expect(channel.title).toBe('Tom & "Jerry" <news>');
-    expect(xml).toContain('<title>A &lt; B &amp; C</title>');
+    expect(xml).toContain('<title>A &#x3C; B &#x26; C</title>');
     // Descriptions are HTML to readers, so the text is escaped as HTML, then as XML.
     expect(xml).toContain(
       '<description>It&apos;s &amp;lt;b&amp;gt;bold&amp;lt;/b&amp;gt;</description>'
     );
     expect(items[0]?.description).toBe("It's &lt;b&gt;bold&lt;/b&gt;");
-    expect(xml).toContain('<dc:creator>O&apos;Brien &amp; &lt;Co&gt;</dc:creator>');
-    expect(xml).toContain('<category>R&amp;D &lt;lab&gt;</category>');
+    expect(xml).toContain('<dc:creator>O&apos;Brien &#x26; &#x3C;Co&gt;</dc:creator>');
+    expect(xml).toContain('<category>R&#x26;D &#x3C;lab&gt;</category>');
     expect(items).toHaveLength(1);
   });
 
@@ -294,6 +302,13 @@ describe('renderRss', () => {
   it('throws on an item date that does not parse', () => {
     expect(() =>
       renderRss({ site: site(), feed, articles: [article('x', { publishedAt: 'soon' })] })
+    ).toThrow(RangeError);
+    expect(() =>
+      renderRss({
+        site: site(),
+        feed,
+        articles: [article('x', { publishedAt: '2026-12-01T10:00:00' })],
+      })
     ).toThrow(RangeError);
   });
 
