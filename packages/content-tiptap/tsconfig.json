@@ -1,0 +1,18 @@
+{
+  // Type-checks the source; src/__tests__/tsconfig.json checks the tests. The
+  // build uses tsconfig.build.json. The renderer is runtime-neutral like
+  // content-core: no ambient @types/* and no DOM lib, so a Node or DOM global
+  // fails the type check. Workspace packages resolve to their source here, so a
+  // type check needs no build first.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "../..",
+    "types": [],
+    "paths": {
+      "@bates-solutions/content-core": ["../content-core/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist", "src/**/__tests__/**"]
+}

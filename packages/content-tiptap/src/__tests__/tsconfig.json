@@ -1,0 +1,9 @@
+{
+  // The tests need no runtime types either.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["./**/*"],
+  "exclude": []
+}

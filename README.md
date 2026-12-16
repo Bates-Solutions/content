@@ -36,7 +36,7 @@ deno add jsr:@bates-solutions/content-core      # Deno
 | [`@bates-solutions/content-seo`](packages/content-seo)           | Sitemaps, robots.txt, RSS feeds, head meta and JSON-LD           | Started |
 | [`@bates-solutions/content-dynamodb`](packages/content-dynamodb) | DynamoDB repository, keyed by table name and prefix              | Started |
 | `@bates-solutions/content-lambda`                                | Handler factories: admin write API, scheduled publish, redirects | Planned |
-| `@bates-solutions/content-tiptap`                                | TipTap extensions and schema, blocks-to-HTML renderer            | Planned |
+| [`@bates-solutions/content-tiptap`](packages/content-tiptap)     | TipTap extensions and schema, blocks-to-HTML renderer            | Started |
 
 ## Development
 

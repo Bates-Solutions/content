@@ -21,6 +21,7 @@ on:
           - content-dynamodb
           - content-indexnow
           - content-seo
+          - content-tiptap
 
 permissions: {}
 

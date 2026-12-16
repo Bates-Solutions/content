@@ -1,0 +1,99 @@
+import type { BodyNode } from '@bates-solutions/content-core';
+import { dimension, escapeHtml, htmlAttributes, imageSrc } from './html.js';
+import type { HeadingRange, RenderOptions } from './types.js';
+
+/** What a built-in node renderer gets besides the node. */
+export interface NodeContext {
+  /** The node's content rendered, marks included. */
+  children: () => string;
+  headings: HeadingRange;
+  imageLoading: NonNullable<RenderOptions['imageLoading']>;
+}
+
+type BuiltInNode = (node: BodyNode, context: NodeContext) => string;
+
+/** The node's text children joined, escaped, without marks: for code blocks. */
+function plainText(node: BodyNode): string {
+  let text = '';
+  for (const child of node.content ?? []) if (child.type === 'text') text += child.text ?? '';
+  return escapeHtml(text);
+}
+
+function element(tag: string): BuiltInNode {
+  return (_node, { children }) => `<${tag}>${children()}</${tag}>`;
+}
+
+function headingLevel(value: unknown, { min, max }: HeadingRange): number {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+/** Code block languages: lower case letters, digits and `+ # -`, as in `c++` or `c#`. */
+const LANGUAGE = /^[a-z0-9+#-]{1,32}$/;
+
+/** List markers HTML's `type` attribute on `<ol>` accepts. */
+const LIST_TYPES = new Set(['1', 'a', 'A', 'i', 'I']);
+
+/**
+ * The built-in node types, named as TipTap's StarterKit and Image extension
+ * name them, with markup to match TipTap's own HTML output.
+ */
+export const BUILT_IN_NODES: ReadonlyMap<string, BuiltInNode> = new Map<string, BuiltInNode>([
+  ['text', (node) => escapeHtml(node.text ?? '')],
+  ['paragraph', element('p')],
+  ['blockquote', element('blockquote')],
+  ['bulletList', element('ul')],
+  ['listItem', element('li')],
+  [
+    'orderedList',
+    (node, { children }) => {
+      const start = node.attrs?.['start'];
+      const type = node.attrs?.['type'];
+      const attributes = htmlAttributes({
+        start: Number.isSafeInteger(start) && start !== 1 ? (start as number) : undefined,
+        type: typeof type === 'string' && LIST_TYPES.has(type) ? type : undefined,
+      });
+      return `<ol${attributes}>${children()}</ol>`;
+    },
+  ],
+  [
+    'heading',
+    (node, { children, headings }) => {
+      const tag = `h${String(headingLevel(node.attrs?.['level'], headings))}`;
+      return `<${tag}>${children()}</${tag}>`;
+    },
+  ],
+  [
+    'codeBlock',
+    (node) => {
+      const language = node.attrs?.['language'];
+      const attributes = htmlAttributes({
+        class:
+          typeof language === 'string' && LANGUAGE.test(language)
+            ? `language-${language}`
+            : undefined,
+      });
+      return `<pre><code${attributes}>${plainText(node)}</code></pre>`;
+    },
+  ],
+  ['horizontalRule', () => '<hr>'],
+  ['hardBreak', () => '<br>'],
+  [
+    'image',
+    (node, { imageLoading }) => {
+      const src = imageSrc(node.attrs?.['src']);
+      if (src === undefined) return '';
+      const alt = node.attrs?.['alt'];
+      const title = node.attrs?.['title'];
+      const attributes = htmlAttributes({
+        src,
+        alt: typeof alt === 'string' ? alt : undefined,
+        title: typeof title === 'string' ? title : undefined,
+        width: dimension(node.attrs?.['width']),
+        height: dimension(node.attrs?.['height']),
+        loading: imageLoading === 'auto' ? undefined : imageLoading,
+      });
+      return `<img${attributes}>`;
+    },
+  ],
+]);

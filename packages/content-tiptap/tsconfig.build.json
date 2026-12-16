@@ -1,0 +1,10 @@
+{
+  // Builds against content-core's dist (workspaces build it first), so the
+  // emitted declarations import the package, not a path outside rootDir.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "paths": {}
+  },
+  "exclude": ["node_modules", "dist", "src/**/__tests__/**"]
+}
