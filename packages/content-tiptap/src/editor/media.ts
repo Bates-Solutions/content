@@ -1,0 +1,176 @@
+import type { Node } from '@tiptap/core';
+import {
+  embedAttributes,
+  embedElement,
+  embedProviders,
+  matchEmbed,
+  type EmbedProvider,
+} from '../render/blocks/embed.js';
+import { figureAttributes, figureElement } from '../render/blocks/figure.js';
+import { videoAttributes, videoElement } from '../render/blocks/video.js';
+import { blockNode } from './block.js';
+
+/** What `setFigure` takes. Only `src` is required. */
+export interface FigureInput {
+  src: string;
+  alt?: string | null | undefined;
+  width?: number | null | undefined;
+  height?: number | null | undefined;
+  caption?: string | null | undefined;
+}
+
+/** What `setVideo` takes. Only `src` is required; `autoplay` needs `muted`. */
+export interface VideoInput {
+  src: string;
+  poster?: string | null | undefined;
+  width?: number | null | undefined;
+  height?: number | null | undefined;
+  muted?: boolean | undefined;
+  loop?: boolean | undefined;
+  playsinline?: boolean | undefined;
+  autoplay?: boolean | undefined;
+}
+
+/** What `setEmbed` takes: a provider and id, as `embedFromUrl` returns them. */
+export interface EmbedInput {
+  provider: string;
+  id: string;
+  title?: string | null | undefined;
+  width?: number | null | undefined;
+  height?: number | null | undefined;
+}
+
+/**
+ * The media blocks' insert commands. JSR packages can't add to TipTap's
+ * command types themselves, so add them in your app to type
+ * `editor.commands.setFigure` and the rest:
+ *
+ * ```ts
+ * import type { MediaCommands } from '@bates-solutions/content-tiptap';
+ *
+ * declare module '@tiptap/core' {
+ *   interface Commands<ReturnType> {
+ *     contentMedia: MediaCommands<ReturnType>;
+ *   }
+ * }
+ * ```
+ */
+export interface MediaCommands<ReturnType> {
+  /** Inserts a figure. Does nothing when `src` is not an absolute http or https URL. */
+  setFigure: (attributes: FigureInput) => ReturnType;
+  /** Inserts a video. Does nothing when `src` is not an absolute https URL. */
+  setVideo: (attributes: VideoInput) => ReturnType;
+  /** Inserts an embed. Does nothing for an unknown provider or an id it refuses. */
+  setEmbed: (attributes: EmbedInput) => ReturnType;
+  /** Inserts an embed for a pasted video URL. Does nothing when no provider takes it. */
+  setEmbedFromUrl: (url: string, attributes?: Omit<EmbedInput, 'provider' | 'id'>) => ReturnType;
+}
+
+/** The attribute, or null when the element doesn't have it. */
+function attribute(element: Element | null | undefined, name: string): string | null {
+  return element?.getAttribute(name) ?? null;
+}
+
+/** An image with an optional caption: `<figure><img><figcaption>`. */
+export const Figure: Node = blockNode({
+  name: 'figure',
+  tag: 'figure',
+  defaults: { src: null, alt: null, width: null, height: null, caption: null },
+  read: (element) => {
+    const img = element.querySelector('img');
+    return {
+      src: attribute(img, 'src'),
+      alt: attribute(img, 'alt'),
+      width: attribute(img, 'width'),
+      height: attribute(img, 'height'),
+      caption: element.querySelector('figcaption')?.textContent ?? null,
+    };
+  },
+  clean: figureAttributes,
+  render: (attrs) => figureElement(attrs, 'auto'),
+}).extend({
+  addCommands() {
+    return {
+      setFigure:
+        (attributes) =>
+        ({ commands }) => {
+          const attrs = figureAttributes(attributes);
+          return attrs !== undefined && commands.insertContent({ type: this.name, attrs });
+        },
+    };
+  },
+});
+
+/** A self-hosted video file, played with the browser's own controls. */
+export const Video: Node = blockNode({
+  name: 'video',
+  tag: 'video',
+  defaults: {
+    src: null,
+    poster: null,
+    width: null,
+    height: null,
+    muted: false,
+    loop: false,
+    playsinline: false,
+    autoplay: false,
+  },
+  read: (element) => ({
+    src: attribute(element, 'src') ?? attribute(element.querySelector('source[src]'), 'src'),
+    poster: attribute(element, 'poster'),
+    width: attribute(element, 'width'),
+    height: attribute(element, 'height'),
+    muted: element.hasAttribute('muted'),
+    loop: element.hasAttribute('loop'),
+    playsinline: element.hasAttribute('playsinline'),
+    autoplay: element.hasAttribute('autoplay'),
+  }),
+  clean: videoAttributes,
+  render: videoElement,
+}).extend({
+  addCommands() {
+    return {
+      setVideo:
+        (attributes) =>
+        ({ commands }) => {
+          const attrs = videoAttributes(attributes);
+          return attrs !== undefined && commands.insertContent({ type: this.name, attrs });
+        },
+    };
+  },
+});
+
+/** A video player from an allowed provider, in an iframe whose URL the provider builds. */
+export function embedNode(extra: readonly EmbedProvider[] = []): Node {
+  const providers = embedProviders(extra);
+  return blockNode({
+    name: 'embed',
+    tag: 'iframe[src]',
+    defaults: { provider: null, id: null, title: null, width: null, height: null },
+    read: (element) => ({
+      ...matchEmbed(attribute(element, 'src'), providers),
+      title: attribute(element, 'title'),
+      width: attribute(element, 'width'),
+      height: attribute(element, 'height'),
+    }),
+    clean: (value) => embedAttributes(value, providers),
+    render: (attrs) => embedElement(attrs, providers),
+  }).extend({
+    addCommands() {
+      return {
+        setEmbed:
+          (attributes) =>
+          ({ commands }) => {
+            const attrs = embedAttributes(attributes, providers);
+            return attrs !== undefined && commands.insertContent({ type: this.name, attrs });
+          },
+        setEmbedFromUrl:
+          (url, attributes = {}) =>
+          ({ commands }) => {
+            const ref = matchEmbed(url, providers);
+            return ref !== undefined && commands.setEmbed({ ...attributes, ...ref });
+          },
+      };
+    },
+  });
+}

@@ -1,4 +1,5 @@
 import { bodySchema, type Body, type BodyNode } from '@bates-solutions/content-core';
+import { embedProviders } from './blocks/embed.js';
 import { BUILT_IN_MARKS, MARK_RANK } from './marks.js';
 import { BUILT_IN_NODES, type NodeContext } from './nodes.js';
 import type { BodyMark, HeadingRange, MarkRenderer, NodeRenderer, RenderOptions } from './types.js';
@@ -94,6 +95,7 @@ class Renderer {
     this.#context = {
       headings: checkHeadings(options.headings ?? DEFAULT_HEADINGS),
       imageLoading: checkLoading(options.imageLoading ?? 'lazy'),
+      embeds: embedProviders(options.embeds),
     };
   }
 
@@ -167,12 +169,14 @@ class Renderer {
 
 /**
  * Renders a stored body to HTML. Only the built-in node and mark types (TipTap's
- * StarterKit set plus images, without tables) and the ones you pass renderers
- * for are written; anything else is left out. Every text and attribute value is
- * escaped, and link and image URLs are checked (see `linkHref` and `imageSrc`).
+ * StarterKit set plus images and the media blocks, without tables) and the ones
+ * you pass renderers for are written; anything else is left out. Every text and
+ * attribute value is escaped, and link and image URLs are checked (see
+ * `linkHref` and `imageSrc`). An embed's iframe URL is built by its provider,
+ * never taken from the body.
  *
  * Throws a `TypeError` when `body` does not match content-core's body schema,
- * and a `RangeError` for a bad `headings` range.
+ * and a `RangeError` for a bad `headings` range or embed provider name.
  */
 export function renderBody(body: Body, options: RenderOptions = {}): string {
   const doc = parseBody(body);

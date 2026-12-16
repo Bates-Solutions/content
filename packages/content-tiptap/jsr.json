@@ -19,6 +19,7 @@
   },
   "exclude": [
     "**/__tests__",
+    "src/editor/commands.d.ts",
     "dist",
     "coverage",
     "node_modules",

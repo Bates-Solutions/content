@@ -7,10 +7,12 @@ import { Link } from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extensions';
 import { Plugin } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
+import type { EmbedProvider } from '../render/blocks/embed.js';
 import { imageSrc, linkHref } from '../render/html.js';
 import { LANGUAGE, headingLevel } from '../render/nodes.js';
 import { DEFAULT_HEADINGS, checkHeadings } from '../render/render.js';
 import type { HeadingRange } from '../render/types.js';
+import { Figure, Video, embedNode } from './media.js';
 
 export interface ContentExtensionsOptions {
   /**
@@ -20,6 +22,15 @@ export interface ContentExtensionsOptions {
   headings?: HeadingRange | undefined;
   /** Text shown in an empty editor. */
   placeholder?: string | undefined;
+  /** The `figure` block, an image with a caption. Default on; `false` leaves it out. */
+  figure?: boolean | undefined;
+  /** The `video` block, a self-hosted video file. Default on; `false` leaves it out. */
+  video?: boolean | undefined;
+  /**
+   * The `embed` block's providers besides YouTube and Vimeo, the same list you
+   * pass `renderBody`. Default none added; `false` leaves the block out.
+   */
+  embeds?: readonly EmbedProvider[] | false | undefined;
   /**
    * Your own extensions, added after the built-in ones. Give `renderBody` a
    * renderer for each node or mark they add, or it leaves them out.
@@ -216,7 +227,9 @@ const CheckedImage = Image.extend({
  * The TipTap extensions for a content body: the node and mark types
  * `renderBody` writes and nothing else. StarterKit (paragraphs, headings,
  * lists, quotes, code blocks, rules, line breaks, bold, italic, strike,
- * underline, code and links, plus undo and the editing helpers) and Image.
+ * underline, code and links, plus undo and the editing helpers), Image, and
+ * the media blocks: `figure`, `video` and `embed`, each with an insert command
+ * (`setFigure`, `setVideo`, `setEmbed`, `setEmbedFromUrl`).
  *
  * Links follow the renderer's URL rule (`linkHref`): the editor refuses one
  * `renderBody` would drop. They don't open on click while editing, typed URLs
@@ -246,6 +259,9 @@ export function contentExtensions(options: ContentExtensionsOptions = {}): Exten
     CheckedCodeBlock,
     CheckedImage.configure({ inline: false, allowBase64: false }),
   ];
+  if (options.figure !== false) extensions.push(Figure);
+  if (options.video !== false) extensions.push(Video);
+  if (options.embeds !== false) extensions.push(embedNode(options.embeds));
   if (options.placeholder !== undefined) {
     extensions.push(Placeholder.configure({ placeholder: options.placeholder }));
   }

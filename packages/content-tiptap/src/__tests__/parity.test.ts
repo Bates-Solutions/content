@@ -8,11 +8,13 @@ import { doc, image, link, node, p, text } from './fixtures.js';
  * Makes two HTML strings comparable: attributes sorted in each tag, `rel`
  * dropped (the renderer adds `noopener noreferrer` to external links, the
  * editor stores none), `"` unescaped in text and `'` everywhere (the renderer
- * escapes them, TipTap doesn't; both read the same). Everything else must match
- * exactly.
+ * escapes them, TipTap doesn't; both read the same), and boolean attributes
+ * written bare (the renderer writes `muted`, TipTap `muted=""`). Everything
+ * else must match exactly.
  */
 function normalise(html: string): string {
   return html
+    .replace(/ (controls|muted|loop|playsinline|autoplay|allowfullscreen)=""/g, ' $1')
     .replace(/&#39;/g, "'")
     .replace(
       /<([a-z0-9]+)((?:\s+[a-z-]+(?:="[^"]*")?)*)\s*>/g,
@@ -98,6 +100,54 @@ const CORPUS: [string, Body][] = [
     ),
   ],
   ['text needing escapes', doc(p(text(`<script>alert("x")</script> & 'y'`)))],
+  ['figure', doc(node('figure', { src: 'https://cdn.test/a.png' }))],
+  [
+    'figure with every attribute',
+    doc(
+      node('figure', {
+        src: 'https://cdn.test/a.png?x=1&y=2',
+        alt: 'A "b"',
+        width: 640,
+        height: 480,
+        caption: `<b>Cap</b> & 'c'`,
+      })
+    ),
+  ],
+  ['video', doc(node('video', { src: 'https://cdn.test/v.mp4' }))],
+  [
+    'video with every attribute',
+    doc(
+      node('video', {
+        src: 'https://cdn.test/v.mp4',
+        poster: 'https://cdn.test/p.jpg',
+        width: 1280,
+        height: 720,
+        muted: true,
+        loop: true,
+        playsinline: true,
+        autoplay: true,
+      })
+    ),
+  ],
+  [
+    'video autoplaying with sound',
+    doc(node('video', { src: 'https://cdn.test/v.mp4', autoplay: true })),
+  ],
+  ['YouTube embed', doc(node('embed', { provider: 'youtube', id: 'dQw4w9WgXcQ' }))],
+  [
+    'Vimeo embed with every attribute',
+    doc(
+      node('embed', { provider: 'vimeo', id: '76979871', title: 'T "q"', width: 640, height: 360 })
+    ),
+  ],
+  [
+    'media between paragraphs',
+    doc(
+      p(text('a')),
+      node('figure', { src: 'https://cdn.test/a.png', caption: 'c' }),
+      p(text('b'))
+    ),
+  ],
 ];
 
 describe('renderBody matches TipTap', () => {
@@ -121,6 +171,16 @@ describe('deliberate differences', () => {
     const body = doc(image({ src: '/a.png' }));
     expect(ours(body)).toBe('');
     expect(tiptap(body)).toBe('<img src="/a.png">');
+  });
+
+  it.each([
+    ['figure', { src: '/a.png' }],
+    ['video', { src: 'http://cdn.test/v.mp4' }],
+    ['embed', { provider: 'evil', id: 'x' }],
+  ])('drops a %s the renderer refuses; TipTap shows an empty placeholder', (type, attrs) => {
+    const body = doc(node(type, attrs));
+    expect(ours(body)).toBe('');
+    expect(tiptap(body)).toBe(`<div data-dropped="${type}"></div>`);
   });
 
   it('adds rel to external links, which the normaliser hides', () => {

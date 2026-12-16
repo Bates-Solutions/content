@@ -40,7 +40,7 @@ const URL_CONTROLS = /[\u0000-\u001f\u007f]/;
 /* eslint-enable no-control-regex */
 
 /** The URL with its ends trimmed, or undefined when it still holds a control character. */
-function cleanUrl(value: unknown): string | undefined {
+export function cleanUrl(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const url = value.replace(URL_EDGES, '');
   return url === '' || URL_CONTROLS.test(url) ? undefined : url;
@@ -72,6 +72,12 @@ export function isExternal(href: string): boolean {
 export function imageSrc(value: unknown): string | undefined {
   const url = cleanUrl(value);
   return url !== undefined && /^https?:\/\/[^\s/\\]/i.test(url) ? url : undefined;
+}
+
+/** An absolute https URL, or undefined: for video files and embeds, which must not load over http. */
+export function httpsUrl(value: unknown): string | undefined {
+  const url = cleanUrl(value);
+  return url !== undefined && /^https:\/\/[^\s/\\]/i.test(url) ? url : undefined;
 }
 
 /** Largest width or height accepted, in pixels. */
