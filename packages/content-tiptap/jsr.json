@@ -7,7 +7,15 @@
     "./render": "./src/render/index.ts"
   },
   "imports": {
-    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.0"
+    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.0",
+    "@tiptap/core": "npm:@tiptap/core@^3.35.2",
+    "@tiptap/extension-code-block": "npm:@tiptap/extension-code-block@^3.35.2",
+    "@tiptap/extension-heading": "npm:@tiptap/extension-heading@^3.35.2",
+    "@tiptap/extension-image": "npm:@tiptap/extension-image@^3.35.2",
+    "@tiptap/extension-link": "npm:@tiptap/extension-link@^3.35.2",
+    "@tiptap/extensions": "npm:@tiptap/extensions@^3.35.2",
+    "@tiptap/pm": "npm:@tiptap/pm@^3.35.2",
+    "@tiptap/starter-kit": "npm:@tiptap/starter-kit@^3.35.2"
   },
   "exclude": [
     "**/__tests__",

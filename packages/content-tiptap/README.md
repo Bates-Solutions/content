@@ -1,17 +1,99 @@
 # @bates-solutions/content-tiptap
 
 TipTap bindings for the Bates Solutions content libraries. Content items store their body as
-TipTap's JSON document format (see `bodySchema` in content-core); this package turns that body into
-HTML and plain text. The editor extensions come in a later release.
+TipTap's JSON document format (see `bodySchema` in content-core). This package gives you the TipTap
+extensions to edit that body, and a renderer that turns it into HTML and plain text. The two agree:
+the editor offers only what the renderer writes, and refuses links and images the renderer would
+drop.
 
-The renderer is plain TypeScript with no Node, DOM, framework or TipTap dependency, so it runs in
-Lambda, edge runtimes and browsers, and server code never loads the editor. Import it from the
-`/render` entry to keep it that way once the editor extensions join the main entry.
+It comes in two entries:
+
+- `@bates-solutions/content-tiptap/render`: the renderer, `parseBody` and the URL helpers. Plain
+  TypeScript with no Node, DOM, framework or TipTap dependency, so it runs in Lambda, edge runtimes
+  and browsers. Server code imports this entry and never loads the editor.
+- `@bates-solutions/content-tiptap`: everything above, plus the editor extensions. Needs TipTap 3.
 
 ```bash
 npx jsr add @bates-solutions/content-tiptap   # Node
 deno add jsr:@bates-solutions/content-tiptap  # Deno
+
+# For the editor, TipTap 3 itself (npm peer dependencies):
+npm install @tiptap/core @tiptap/pm @tiptap/starter-kit @tiptap/extension-heading \
+  @tiptap/extension-image @tiptap/extension-link @tiptap/extension-code-block @tiptap/extensions
 ```
+
+## The editor
+
+`contentExtensions()` returns the TipTap extensions for a content body. They are framework-neutral:
+pass them to `new Editor()`, `useEditor()` from `@tiptap/react`, or your Angular wrapper.
+
+```ts
+import { Editor } from '@tiptap/core';
+import {
+  EMPTY_BODY,
+  contentExtensions,
+  editorContent,
+  parseBody,
+} from '@bates-solutions/content-tiptap';
+
+const editor = new Editor({
+  element: document.querySelector('#body')!,
+  extensions: contentExtensions({ placeholder: 'Write something…' }),
+  content: editorContent(article?.body ?? EMPTY_BODY),
+});
+
+// On save: check the body before it leaves the page.
+const body = parseBody(editor.getJSON());
+```
+
+What they include:
+
+- StarterKit: paragraphs, headings, bullet and ordered lists, blockquotes, code blocks, horizontal
+  rules, line breaks, bold, italic, strike, underline, code and links, with undo and the usual
+  editing helpers.
+- Images, by absolute http or https URL. Uploading is your app's job: upload the file, then call
+  `editor.commands.setImage({ src, alt })` with its URL.
+- No tables, task lists or other types the renderer doesn't write.
+
+How they behave:
+
+- **Headings** are h2 to h4 by default, as in `renderBody`. A pasted `<h1>` becomes an h2 and an
+  `<h5>` an h4, rather than a paragraph. Pass the same `headings` range to both if your pages
+  differ: `contentExtensions({ headings: { min: 1, max: 6 } })`.
+- **Links** follow the renderer's URL rule. `setLink` with a `javascript:`, `data:`,
+  protocol-relative or relative URL does nothing, and pasted links like that keep their text only.
+  Typed and pasted URLs become links: `example.com` as `https://example.com`, an email address
+  as a `mailto:` link. A pasted link keeps only its `href`, `target` and `rel`. Links don't open on click
+  while editing. A new link stores no `target` or `rel`, so it opens in the same tab; the renderer
+  adds `rel="noopener noreferrer"` to external links.
+- **Code blocks** pasted with a language class keep it in lower case, as the renderer writes it.
+- **Images** pasted with a relative or `data:` URL are left out, and `setImage` with one does
+  nothing.
+
+Options:
+
+| Option        | Default  | What it does                                                |
+| ------------- | -------- | ----------------------------------------------------------- |
+| `headings`    | h2 to h4 | Heading levels offered; pasted headings move into the range |
+| `placeholder` | none     | Text shown in an empty editor                               |
+| `extra`       | none     | Your own extensions, added after the built-in ones          |
+
+An extension in `extra` that adds a node or mark needs a renderer in `renderBody`'s `nodes` or
+`marks` too (see [Your own blocks](#your-own-blocks)), or the renderer leaves it out.
+
+`editorContent(body)` hands a stored body to TipTap. It returns the same object: TipTap's
+`JSONContent` type is only stricter about optional properties than content-core's `Body`.
+
+## Checking a body
+
+`parseBody(value)` checks any value against content-core's `bodySchema` and returns it typed as a
+`Body`, or throws a `TypeError` that names where it fails, including a body nested deeper than
+`MAX_BODY_DEPTH`. Run the editor's output through it before saving, and run every body that
+reaches your API through it too. It is in the `/render` entry, so a Lambda can use it without
+TipTap.
+
+`EMPTY_BODY` is the body of a new item: one empty paragraph, as TipTap starts. It is frozen, so
+copy it before changing it.
 
 ## Rendering a body
 
@@ -21,7 +103,7 @@ import { renderBody } from '@bates-solutions/content-tiptap/render';
 const html = renderBody(article.body);
 ```
 
-`renderBody` checks the body against content-core's `bodySchema` first and throws a `TypeError`
+`renderBody` checks the body with `parseBody` first and throws a `TypeError`
 for one that doesn't match, including one nested deeper than `MAX_BODY_DEPTH`. It never changes the
 body it is given.
 

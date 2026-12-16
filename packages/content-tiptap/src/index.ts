@@ -1,3 +1,4 @@
-// The renderer, also published on its own as `@bates-solutions/content-tiptap/render`
-// for code that must not load the editor. The editor extensions join this entry later.
+// Everything: the renderer and the editor extensions. Code that must not load
+// TipTap (a Lambda, a server render) imports `@bates-solutions/content-tiptap/render`.
 export * from './render/index.js';
+export * from './editor/index.js';
