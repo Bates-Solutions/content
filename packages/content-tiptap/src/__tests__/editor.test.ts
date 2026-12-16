@@ -175,6 +175,19 @@ describe('contentExtensions in an editor', () => {
     expect(body.content[0]?.attrs?.['language'] ?? null).toBe(language);
   });
 
+  it('judges toggleLink with no href by the selection the chain moved to', () => {
+    const linked = doc(p(text('word', link('https://x.test')), text(' plain')));
+    const inLink = open(linked);
+    inLink.commands.setTextSelection(2);
+    const before = json(inLink);
+    expect(inLink.chain().setTextSelection({ from: 6, to: 11 }).toggleLink().run()).toBe(false);
+    expect(json(inLink)).toEqual(before);
+    const inPlain = open(linked);
+    inPlain.commands.setTextSelection(9);
+    expect(inPlain.chain().setTextSelection({ from: 1, to: 5 }).toggleLink().run()).toBe(true);
+    expect(json(inPlain)).toEqual(doc(p(text('word plain'))));
+  });
+
   it('removes a link with toggleLink and no href', () => {
     const e = open(doc(p(text('word', link('https://x.test')))));
     expect(e.chain().selectAll().toggleLink().run()).toBe(true);

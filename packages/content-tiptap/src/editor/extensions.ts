@@ -1,5 +1,5 @@
 import type { Body } from '@bates-solutions/content-core';
-import { mergeAttributes, type Extensions, type JSONContent } from '@tiptap/core';
+import { isMarkActive, mergeAttributes, type Extensions, type JSONContent } from '@tiptap/core';
 import { CodeBlock } from '@tiptap/extension-code-block';
 import { Heading, type Level } from '@tiptap/extension-heading';
 import { Image } from '@tiptap/extension-image';
@@ -115,7 +115,7 @@ const CheckedLink = Link.extend({
         linkHref(attributes.href) !== undefined && (parent?.setLink?.(attributes)(props) ?? false),
       toggleLink: (attributes) => (props) =>
         (attributes?.href === undefined
-          ? props.editor.isActive(this.name)
+          ? isMarkActive(props.state, this.type)
           : linkHref(attributes.href) !== undefined) &&
         (parent?.toggleLink?.(attributes)(props) ?? false),
     };
