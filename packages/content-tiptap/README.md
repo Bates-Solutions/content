@@ -53,6 +53,8 @@ What they include:
   editing helpers.
 - Images, by absolute http or https URL. Uploading is your app's job: upload the file, then call
   `editor.commands.setImage({ src, alt })` with its URL.
+- Media blocks: `figure` (an image with a caption), `video` (a self-hosted video file) and `embed`
+  (a YouTube or Vimeo player). See [Media blocks](#media-blocks).
 - No tables, task lists or other types the renderer doesn't write.
 
 How they behave:
@@ -69,14 +71,30 @@ How they behave:
 - **Code blocks** pasted with a language class keep it in lower case, as the renderer writes it.
 - **Images** pasted with a relative or `data:` URL are left out, and `setImage` with one does
   nothing.
+- **Media blocks** are held to the renderer's rules however they get in. Pasted HTML is read into
+  the stored form, the insert commands refuse what the renderer would drop, and after any other
+  change (`updateAttributes`, raw JSON through `insertContent`) a block is corrected in the same
+  undo step. A stored block the renderer would drop is kept and shows as an empty
+  `<div data-dropped>`, so an embed from a provider the editor doesn't know survives edits. It is
+  kept in `getJSON` only: the placeholder carries no data, so `getHTML`, or cutting and pasting
+  the block, drops it. Save the JSON.
 
 Options:
 
-| Option        | Default  | What it does                                                |
-| ------------- | -------- | ----------------------------------------------------------- |
-| `headings`    | h2 to h4 | Heading levels offered; pasted headings move into the range |
-| `placeholder` | none     | Text shown in an empty editor                               |
-| `extra`       | none     | Your own extensions, added after the built-in ones          |
+| Option        | Default  | What it does                                                                 |
+| ------------- | -------- | ---------------------------------------------------------------------------- |
+| `headings`    | h2 to h4 | Heading levels offered; pasted headings move into the range                  |
+| `placeholder` | none     | Text shown in an empty editor                                                |
+| `figure`      | `true`   | `false` turns the figure block off (see below)                               |
+| `video`       | `true`   | `false` turns the video block off (see below)                                |
+| `embeds`      | none     | Embed providers besides YouTube and Vimeo; `false` turns the embed block off |
+| `extra`       | none     | Your own extensions, added after the built-in ones                           |
+
+A block turned off can't be pasted or inserted, and its insert commands are gone. It stays in the
+schema, so a stored body that holds one still opens and keeps it in `getJSON`: TipTap would
+otherwise throw the whole document away. It shows as usual, except that with `embeds: false` an
+embed from one of your own providers shows as the empty placeholder. Cutting and pasting it doesn't
+bring it back: a figure comes back as an image and a paragraph, a video or embed not at all.
 
 An extension in `extra` that adds a node or mark needs a renderer in `renderBody`'s `nodes` or
 `marks` too (see [Your own blocks](#your-own-blocks)), or the renderer leaves it out.
@@ -122,6 +140,9 @@ writes:
 | `horizontalRule` | `<hr>`                                                                   |
 | `hardBreak`      | `<br>`                                                                   |
 | `image`          | `<img>` with `src`, `alt`, `title`, `width`, `height`, `loading="lazy"`  |
+| `figure`         | `<figure><img><figcaption>` (see [Media blocks](#media-blocks))          |
+| `video`          | `<video controls>`                                                       |
+| `embed`          | `<iframe>` from an allowed provider                                      |
 
 | Mark        | HTML       |
 | ----------- | ---------- |
@@ -151,6 +172,131 @@ renderBody(body, { headings: { min: 1, max: 6 } }); // render levels as stored
 `loading="lazy"` by default. Pass `imageLoading: 'eager'` for a body whose first image is above the
 fold, or `'auto'` to leave the attribute out.
 
+## Media blocks
+
+Three block types beyond StarterKit. The editor and the renderer share one validator for each, so
+the editor stores only what the renderer writes.
+
+Their insert commands are `setFigure`, `setVideo`, `setEmbed` and `setEmbedFromUrl`. A JSR package
+can't add commands to TipTap's types itself, so add them once in your app for TypeScript to know
+them:
+
+```ts
+import type { MediaCommands } from '@bates-solutions/content-tiptap';
+
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    contentMedia: MediaCommands<ReturnType>;
+  }
+}
+```
+
+### Figure
+
+An image with an optional plain-text caption.
+
+```ts
+editor.commands.setFigure({ src: url, alt: 'Jars on a shelf', caption: 'The first batch' });
+```
+
+| Attribute | Stored as                                                                  |
+| --------- | -------------------------------------------------------------------------- |
+| `src`     | Absolute http or https URL. Anything else drops the block                  |
+| `alt`     | Text; an empty string marks a decorative image                             |
+| `width`   | Whole pixels, or null                                                      |
+| `height`  | Whole pixels, or null                                                      |
+| `caption` | Plain text, or null. Whitespace is collapsed; blank text is stored as null |
+
+It renders as `<figure><img …><figcaption>…</figcaption></figure>`, the caption only when there is
+one. The image takes `imageLoading` like any other.
+
+### Video
+
+A self-hosted video file, played with the browser's own controls.
+
+```ts
+editor.commands.setVideo({ src: 'https://cdn.example.com/tour.mp4', poster: posterUrl });
+```
+
+| Attribute     | Stored as                                                   |
+| ------------- | ----------------------------------------------------------- |
+| `src`         | Absolute **https** URL. Anything else drops the block       |
+| `poster`      | Absolute https URL, or null                                 |
+| `width`       | Whole pixels, or null                                       |
+| `height`      | Whole pixels, or null                                       |
+| `muted`       | `true` or `false`                                           |
+| `loop`        | `true` or `false`                                           |
+| `playsinline` | `true` or `false`: plays in place on phones                 |
+| `autoplay`    | `true` only when `muted` is too: never autoplays with sound |
+
+`controls` is always on. A video that should play on its own, like a short loop, needs `muted`,
+`autoplay` and `playsinline`.
+
+### Embed
+
+A video player in an iframe, from an allowed provider only. The block stores the provider's name
+and the video's id, never a URL: the renderer builds the iframe URL from them, so nothing in a
+stored body can point an iframe anywhere else.
+
+```ts
+import { embedFromUrl } from '@bates-solutions/content-tiptap';
+
+embedFromUrl('https://youtu.be/dQw4w9WgXcQ'); // { provider: 'youtube', id: 'dQw4w9WgXcQ' }
+editor.commands.setEmbedFromUrl(pastedUrl, { title: 'Our first market' });
+editor.commands.setEmbed({ provider: 'vimeo', id: '76979871' });
+```
+
+Built-in providers:
+
+| Provider  | Takes                                                                      | Plays from                                    |
+| --------- | -------------------------------------------------------------------------- | --------------------------------------------- |
+| `youtube` | `youtube.com/watch?v=`, `youtu.be/`, `/shorts/`, `/live/`, `/embed/` links | `https://www.youtube-nocookie.com/embed/<id>` |
+| `vimeo`   | `vimeo.com/<id>`, channel and group links, `player.vimeo.com/video/<id>`   | `https://player.vimeo.com/video/<id>`         |
+
+YouTube plays from youtube-nocookie.com, which sets no cookies until the video plays. Only single
+videos are taken: YouTube playlist and live-channel links, and unlisted Vimeo links (a hash after
+the id, or `h=`), are refused rather than stored as a player that can't play, so `setEmbedFromUrl`
+returns false for them. Lookalike hosts (`youtube.com.evil.test`) and anything that isn't a link
+to a video are refused too.
+
+| Attribute  | Stored as                                                            |
+| ---------- | -------------------------------------------------------------------- |
+| `provider` | A provider's name. An unknown one drops the block                    |
+| `id`       | Letters, digits, `_` and `-`, up to 64, and one the provider accepts |
+| `title`    | Text read out by screen readers, or null for the provider's title    |
+| `width`    | Whole pixels, or null                                                |
+| `height`   | Whole pixels, or null                                                |
+
+It renders as an `<iframe>` with `loading="lazy"`,
+`referrerpolicy="strict-origin-when-cross-origin"`, a fixed `allow` list (no camera, microphone
+or location), `allowfullscreen`, and always a `title`. No `style` is written, so pages under a
+strict `style-src` policy need no exception; size players in your stylesheet, for example
+`iframe { width: 100%; height: auto; aspect-ratio: 16 / 9; }`. Your Content-Security-Policy needs
+`frame-src https://www.youtube-nocookie.com https://player.vimeo.com`.
+
+#### Your own providers
+
+Pass a provider to both the editor and the renderer:
+
+```ts
+import type { EmbedProvider } from '@bates-solutions/content-tiptap/render';
+
+const clips: EmbedProvider = {
+  name: 'clips',
+  title: 'Clip',
+  match: (url) => /^https:\/\/clips\.example\.com\/(?:embed\/)?(\w+)$/.exec(url)?.[1],
+  src: (id) => `https://clips.example.com/embed/${id}`,
+};
+
+contentExtensions({ embeds: [clips] });
+renderBody(body, { embeds: [clips] });
+```
+
+`match` returns the id in a pasted URL, or undefined, and must also accept the URLs `src` builds,
+so pasted HTML reads back. `src` returns an absolute https URL, or undefined to refuse an id; the
+renderer drops the block for anything else. Names are lower case letters, digits and hyphens. A
+provider with a built-in's name replaces it.
+
 ## Safety
 
 The output is built from an allowlist. Nothing in a stored body can add markup the renderer
@@ -170,9 +316,13 @@ doesn't write itself:
   `noreferrer`, `sponsored` and `ugc` only. Links to an http or https URL, and links that open a new
   tab, always get `rel="noopener noreferrer"`.
 - **Code languages** are kept only as lower case letters, digits and `+ # -`.
+- **Video URLs** must be absolute https, and a video never autoplays with sound.
+- **Iframes** are written only for an embed from an allowed provider, with a URL the provider
+  builds from a checked id. A stored URL is never used.
 
 `linkHref(value)` and `imageSrc(value)` apply the same URL checks and return the cleaned URL or
-`undefined`, for your own templates.
+`undefined`, for your own templates. `embedFromUrl(url, providers?)` finds an embeddable video in a
+URL the same way the editor does.
 
 ## Your own blocks
 
@@ -210,7 +360,7 @@ bodyText(article.body); // 'Title\n\nFirst paragraph\n\nItem one\nItem two'
 
 Blocks are separated by a blank line, list items and line breaks by a newline. Text is returned as
 written, not escaped, for excerpts, reading time and search. Text in your own node types is kept;
-images and other nodes without text add nothing.
+images, media blocks and other nodes without text add nothing.
 
 ## Full text in RSS
 

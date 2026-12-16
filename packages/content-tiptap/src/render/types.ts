@@ -1,4 +1,5 @@
 import type { BodyNode } from '@bates-solutions/content-core';
+import type { EmbedProvider } from './blocks/embed.js';
 
 /** A mark on a stored node: bold, a link and so on. */
 export type BodyMark = NonNullable<BodyNode['marks']>[number];
@@ -42,4 +43,9 @@ export interface RenderOptions {
   headings?: HeadingRange | undefined;
   /** The `loading` attribute on images. Default `lazy`; `auto` leaves it out. */
   imageLoading?: 'lazy' | 'eager' | 'auto' | undefined;
+  /**
+   * Your own embed providers, added to the built-in YouTube and Vimeo. One with
+   * a built-in's name replaces it. Pass the editor the same list.
+   */
+  embeds?: readonly EmbedProvider[] | undefined;
 }

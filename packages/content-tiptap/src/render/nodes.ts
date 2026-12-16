@@ -1,4 +1,8 @@
 import type { BodyNode } from '@bates-solutions/content-core';
+import { elementHtml } from './blocks/element.js';
+import { embedAttributes, embedElement, type EmbedProviders } from './blocks/embed.js';
+import { figureAttributes, figureElement } from './blocks/figure.js';
+import { videoAttributes, videoElement } from './blocks/video.js';
 import { dimension, escapeHtml, htmlAttributes, imageSrc } from './html.js';
 import type { HeadingRange, RenderOptions } from './types.js';
 
@@ -8,6 +12,7 @@ export interface NodeContext {
   children: () => string;
   headings: HeadingRange;
   imageLoading: NonNullable<RenderOptions['imageLoading']>;
+  embeds: EmbedProviders;
 }
 
 type BuiltInNode = (node: BodyNode, context: NodeContext) => string;
@@ -36,7 +41,8 @@ const LIST_TYPES = new Set(['1', 'a', 'A', 'i', 'I']);
 
 /**
  * The built-in node types, named as TipTap's StarterKit and Image extension
- * name them, with markup to match TipTap's own HTML output.
+ * name them, with markup to match TipTap's own HTML output, plus the media
+ * blocks (`figure`, `video`, `embed`) this package's editor adds.
  */
 export const BUILT_IN_NODES: ReadonlyMap<string, BuiltInNode> = new Map<string, BuiltInNode>([
   ['text', (node) => escapeHtml(node.text ?? '')],
@@ -94,6 +100,27 @@ export const BUILT_IN_NODES: ReadonlyMap<string, BuiltInNode> = new Map<string, 
         loading: imageLoading === 'auto' ? undefined : imageLoading,
       });
       return `<img${attributes}>`;
+    },
+  ],
+  [
+    'figure',
+    (node, { imageLoading }) => {
+      const attrs = figureAttributes(node.attrs);
+      return attrs === undefined ? '' : elementHtml(figureElement(attrs, imageLoading));
+    },
+  ],
+  [
+    'video',
+    (node) => {
+      const attrs = videoAttributes(node.attrs);
+      return attrs === undefined ? '' : elementHtml(videoElement(attrs));
+    },
+  ],
+  [
+    'embed',
+    (node, { embeds }) => {
+      const attrs = embedAttributes(node.attrs, embeds);
+      return attrs === undefined ? '' : elementHtml(embedElement(attrs, embeds));
     },
   ],
 ]);

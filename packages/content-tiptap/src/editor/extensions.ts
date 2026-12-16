@@ -1,5 +1,11 @@
 import type { Body } from '@bates-solutions/content-core';
-import { isMarkActive, mergeAttributes, type Extensions, type JSONContent } from '@tiptap/core';
+import {
+  isMarkActive,
+  mergeAttributes,
+  type Extensions,
+  type JSONContent,
+  type Node,
+} from '@tiptap/core';
 import { CodeBlock } from '@tiptap/extension-code-block';
 import { Heading, type Level } from '@tiptap/extension-heading';
 import { Image } from '@tiptap/extension-image';
@@ -7,10 +13,12 @@ import { Link } from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extensions';
 import { Plugin } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
+import type { EmbedProvider } from '../render/blocks/embed.js';
 import { imageSrc, linkHref } from '../render/html.js';
 import { LANGUAGE, headingLevel } from '../render/nodes.js';
 import { DEFAULT_HEADINGS, checkHeadings } from '../render/render.js';
 import type { HeadingRange } from '../render/types.js';
+import { Figure, Video, embedNode } from './media.js';
 
 export interface ContentExtensionsOptions {
   /**
@@ -20,6 +28,18 @@ export interface ContentExtensionsOptions {
   headings?: HeadingRange | undefined;
   /** Text shown in an empty editor. */
   placeholder?: string | undefined;
+  /**
+   * The `figure` block, an image with a caption. Default on. `false` turns it
+   * off: nothing can add one, and a stored one is still shown and kept.
+   */
+  figure?: boolean | undefined;
+  /** The `video` block, a self-hosted video file. Default on; `false` as for `figure`. */
+  video?: boolean | undefined;
+  /**
+   * The `embed` block's providers besides YouTube and Vimeo, the same list you
+   * pass `renderBody`. Default none added; `false` as for `figure`.
+   */
+  embeds?: readonly EmbedProvider[] | false | undefined;
   /**
    * Your own extensions, added after the built-in ones. Give `renderBody` a
    * renderer for each node or mark they add, or it leaves them out.
@@ -52,6 +72,15 @@ function clampedHeading(range: HeadingRange) {
       ];
     },
   }).configure({ levels });
+}
+
+/**
+ * A media block that nothing can add: no paste rule and no insert commands.
+ * It stays in the schema, because TipTap throws away a whole document holding
+ * a node it doesn't know, so a stored block of it is still shown and saved.
+ */
+function switchedOff(block: Node): Node {
+  return block.extend({ parseHTML: () => [], addCommands: () => ({}) });
 }
 
 /** A URL scheme, as in `https:` or `javascript:`. */
@@ -216,7 +245,9 @@ const CheckedImage = Image.extend({
  * The TipTap extensions for a content body: the node and mark types
  * `renderBody` writes and nothing else. StarterKit (paragraphs, headings,
  * lists, quotes, code blocks, rules, line breaks, bold, italic, strike,
- * underline, code and links, plus undo and the editing helpers) and Image.
+ * underline, code and links, plus undo and the editing helpers), Image, and
+ * the media blocks: `figure`, `video` and `embed`, each with an insert command
+ * (`setFigure`, `setVideo`, `setEmbed`, `setEmbedFromUrl`).
  *
  * Links follow the renderer's URL rule (`linkHref`): the editor refuses one
  * `renderBody` would drop. They don't open on click while editing, typed URLs
@@ -246,6 +277,11 @@ export function contentExtensions(options: ContentExtensionsOptions = {}): Exten
     CheckedCodeBlock,
     CheckedImage.configure({ inline: false, allowBase64: false }),
   ];
+  extensions.push(
+    options.figure === false ? switchedOff(Figure) : Figure,
+    options.video === false ? switchedOff(Video) : Video,
+    options.embeds === false ? switchedOff(embedNode()) : embedNode(options.embeds)
+  );
   if (options.placeholder !== undefined) {
     extensions.push(Placeholder.configure({ placeholder: options.placeholder }));
   }
