@@ -95,6 +95,13 @@ describe('createAdminApi: auth and routing', () => {
       store: fakeStore().store,
       actor: () => ({ authorId: 'x', role: 'owner' }) as unknown as Actor,
     });
+    const nameless = createAdminApi({
+      store: fakeStore().store,
+      actor: () => ({ authorId: '', role: 'editor' }),
+    });
+    expect(
+      (await nameless.handle({ method: 'GET', path: '/articles/x', query: {}, headers: {} })).status
+    ).toBe(401);
     const response = await api.handle({
       method: 'GET',
       path: '/articles/x',
@@ -324,6 +331,20 @@ describe('createAdminApi: update', () => {
     );
     expect(viaHeader.status).toBe(200);
     expect((await call('au', 'PATCH', '/articles/a1', { title: 'x' })).status).toBe(428);
+    for (const header of ['"3', '3"', 'W/', '""']) {
+      expect(
+        (
+          await call(
+            'au',
+            'PATCH',
+            '/articles/a1',
+            { title: 'x' },
+            { headers: { 'if-match': header } }
+          )
+        ).status
+      ).toBe(400);
+    }
+    expect(viaHeader.response.headers['cache-control']).toBe('no-store');
     expect((await call('au', 'PATCH', '/articles/a1', { rev: 'two', title: 'x' })).status).toBe(
       400
     );
@@ -388,6 +409,20 @@ describe('createAdminApi: update', () => {
     await call('au', 'PATCH', '/articles/a2', { rev: draft, title: 'Draft change' });
     expect(published).not.toHaveBeenCalled();
   });
+
+  it.each(['draft', 'in_review', 'scheduled', 'archived'])(
+    'fires nothing for an edit to an item that is %s',
+    async (status) => {
+      const urlFor = ({ item }: ContentItem) => `/${item.slug}`;
+      const { call, seed, published, unpublished, urlChanged } = setup({ urlFor });
+      const rev = await seed('a1', 'ed', status);
+      const edited = await call('ed', 'PATCH', '/articles/a1', { rev, slug: 'moved' });
+      expect(edited.status).toBe(200);
+      expect([published, unpublished, urlChanged].map((fn) => fn.mock.calls.length)).toEqual([
+        0, 0, 0,
+      ]);
+    }
+  );
 
   it('fires urlChanged with the old URL when a live slug or page parent changes', async () => {
     const urlFor = ({ kind, item }: ContentItem) => `https://example.com/${kind}/${item.slug}`;
@@ -603,8 +638,34 @@ describe('createAdminApi: remove', () => {
   });
 });
 
+/** The plan's error mapping, written out so the test doesn't read the table it checks. */
+const EXPECTED_STATUS: Record<string, number> = {
+  not_found: 404,
+  conflict: 409,
+  exists: 409,
+  slug_taken: 409,
+  in_use: 409,
+  has_children: 409,
+  forbidden: 403,
+  invalid_transition: 422,
+  invalid_schedule: 422,
+  parent_missing: 422,
+  parent_cycle: 422,
+  too_deep: 422,
+  self: 422,
+  loop: 422,
+  too_long: 422,
+  too_many: 422,
+  invalid: 422,
+  term_missing: 422,
+};
+
 describe('ERROR_STATUS', () => {
-  it.each(Object.entries(ERROR_STATUS))('answers %s with %i', async (error, status) => {
+  it("is the plan's mapping, entry for entry", () => {
+    expect(ERROR_STATUS).toEqual(EXPECTED_STATUS);
+  });
+
+  it.each(Object.entries(EXPECTED_STATUS))('answers %s with %i', async (error, status) => {
     const failure =
       error === 'invalid'
         ? { ok: false, error, issues: [] }
@@ -685,8 +746,21 @@ describe('handler (payload format 2.0)', () => {
     const { api } = setup();
     expect((await api.handler(event({ body: '***', isBase64Encoded: true }))).statusCode).toBe(400);
     expect(
-      (await api.handler(event({ body: btoa('\xff\xfe'), isBase64Encoded: true }))).statusCode
+      (await api.handler(event({ body: btoa('{"title":"\xff"}'), isBase64Encoded: true })))
+        .statusCode
     ).toBe(400);
+  });
+
+  it('answers a non-2.0 event with a logged 500 that leaks nothing', async () => {
+    const log = vi.fn();
+    const api = createAdminApi({ store: fakeStore().store, actor: () => editor, log });
+    const result = await api.handler({
+      path: '/articles',
+      httpMethod: 'GET',
+    } as unknown as HttpApiEvent);
+    expect(result.statusCode).toBe(500);
+    expect(result.body).toBe('{"error":"internal","message":"something went wrong"}');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('could not read the event'));
   });
 
   it('returns an empty body for 204', async () => {

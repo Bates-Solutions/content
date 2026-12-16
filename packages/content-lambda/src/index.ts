@@ -15,6 +15,7 @@ export {
   type AdminRequest,
   type AdminResponse,
   type Authorizer,
+  BodyDecodeError,
   type HttpApiEvent,
   type HttpApiResult,
   toAdminRequest,

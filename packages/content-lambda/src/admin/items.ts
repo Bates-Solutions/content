@@ -328,9 +328,9 @@ function revisionOf(request: AdminRequest, given: unknown): number | AdminRespon
   if (header === undefined) {
     return problem(428, 'rev_required', 'send the rev you read, as rev or If-Match');
   }
-  const match = /^(?:W\/)?"?(\d+)"?$/.exec(header.trim());
+  const match = /^(?:W\/)?(?:"(\d+)"|(\d+))$/.exec(header.trim());
   if (match === null) return problem(400, 'bad_request', 'If-Match must hold a rev');
-  return Number(match[1]);
+  return Number(match[1] ?? match[2]);
 }
 
 function actionOf(value: unknown): WorkflowAction | undefined {

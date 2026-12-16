@@ -5,6 +5,7 @@ import { type ContentItem, type Log, type PublishEvents, describeError } from '.
 import {
   type AdminRequest,
   type AdminResponse,
+  BodyDecodeError,
   type HttpApiEvent,
   type HttpApiResult,
   problem,
@@ -94,7 +95,12 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
       try {
         request = toAdminRequest(event);
       } catch (error) {
-        return toHttpResult(problem(400, 'bad_request', describeError(error)));
+        if (error instanceof BodyDecodeError) {
+          return toHttpResult(problem(400, 'bad_request', error.message));
+        }
+        // Not a payload 2.0 event, most likely: the host's wiring, not the caller's request.
+        log(`content-lambda: could not read the event: ${describeError(error)}`);
+        return toHttpResult(problem(500, 'internal', 'something went wrong'));
       }
       return toHttpResult(await handle(request));
     },

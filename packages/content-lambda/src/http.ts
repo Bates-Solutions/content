@@ -55,7 +55,8 @@ export interface HttpApiResult {
 
 /**
  * Turns a payload 2.0 event into an {@link AdminRequest}. A base64 body is
- * decoded as UTF-8; a body that isn't valid base64 or UTF-8 throws a TypeError.
+ * decoded as UTF-8; a body that isn't valid base64 or UTF-8 throws a
+ * {@link BodyDecodeError}.
  */
 export function toAdminRequest(event: HttpApiEvent): AdminRequest {
   const headers: Record<string, string> = {};
@@ -81,18 +82,26 @@ export function toAdminRequest(event: HttpApiEvent): AdminRequest {
   return request;
 }
 
+/** The event's body could not be decoded: the request is bad, not the handler. */
+export class BodyDecodeError extends TypeError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BodyDecodeError';
+  }
+}
+
 function decodeBase64(value: string): string {
   let binary: string;
   try {
     binary = atob(value);
   } catch {
-    throw new TypeError('the body is not valid base64');
+    throw new BodyDecodeError('the body is not valid base64');
   }
   const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    throw new TypeError('the body is not valid UTF-8');
+    throw new BodyDecodeError('the body is not valid UTF-8');
   }
 }
 
