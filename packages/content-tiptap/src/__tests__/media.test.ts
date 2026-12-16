@@ -42,7 +42,7 @@ describe('figure', () => {
   });
 
   it('leaves out an empty or blank caption, keeps an empty alt', () => {
-    for (const caption of [undefined, null, '', '  ', 3]) {
+    for (const caption of [undefined, null, '', '  ', '\u00a0', ' \u00a0\n', 3]) {
       expect(render(figure({ src: 'https://cdn.test/a.png', alt: '', caption }))).toBe(
         '<figure><img src="https://cdn.test/a.png" alt="" loading="lazy"></figure>'
       );
@@ -230,11 +230,14 @@ describe('embed', () => {
     ).toContain('title="A talk"');
   });
 
-  it.each([42, '', '  ', null])('uses the provider title for a stored title of %j', (title) => {
-    expect(render(embed({ provider: 'youtube', id: 'dQw4w9WgXcQ', title }))).toContain(
-      'title="YouTube video"'
-    );
-  });
+  it.each([42, '', '  ', '\u00a0', null])(
+    'uses the provider title for a stored title of %j',
+    (title) => {
+      expect(render(embed({ provider: 'youtube', id: 'dQw4w9WgXcQ', title }))).toContain(
+        'title="YouTube video"'
+      );
+    }
+  );
 
   it('defaults the title to the provider name', () => {
     expect(

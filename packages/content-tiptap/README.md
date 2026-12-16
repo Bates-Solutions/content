@@ -91,8 +91,10 @@ Options:
 | `extra`       | none     | Your own extensions, added after the built-in ones                           |
 
 A block turned off can't be pasted or inserted, and its insert commands are gone. It stays in the
-schema, so a stored body that holds one still opens, shows it and saves it: TipTap would otherwise
-throw the whole document away.
+schema, so a stored body that holds one still opens and keeps it in `getJSON`: TipTap would
+otherwise throw the whole document away. It shows as usual, except that with `embeds: false` an
+embed from one of your own providers shows as the empty placeholder. Cutting and pasting it doesn't
+bring it back: a figure comes back as an image and a paragraph, a video or embed not at all.
 
 An extension in `extra` that adds a node or mark needs a renderer in `renderBody`'s `nodes` or
 `marks` too (see [Your own blocks](#your-own-blocks)), or the renderer leaves it out.
