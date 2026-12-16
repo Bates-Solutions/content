@@ -1,5 +1,5 @@
 import type { Body, BodyNode } from '@bates-solutions/content-core';
-import { validBody } from './render.js';
+import { parseBody } from './render.js';
 
 /** Nodes whose children are lines, not paragraphs: list items, and the blocks inside one. */
 const LINE_PARENTS = new Set(['bulletList', 'orderedList', 'listItem']);
@@ -42,5 +42,5 @@ function textOf(node: BodyNode): string {
  * without text add nothing. Throws a `TypeError` for an invalid body.
  */
 export function bodyText(body: Body): string {
-  return textOf(validBody(body));
+  return textOf(parseBody(body));
 }

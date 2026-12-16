@@ -1,0 +1,12 @@
+{
+  // The renderer alone, without the DOM lib: it runs in Lambda and edge
+  // runtimes, so a DOM global there fails this check. ESLint keeps TipTap and
+  // Node built-ins out of it.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "noEmit": true
+  },
+  "include": ["src/render/**/*"],
+  "exclude": ["node_modules", "dist", "src/**/__tests__/**"]
+}

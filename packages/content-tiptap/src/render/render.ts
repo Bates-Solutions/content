@@ -3,11 +3,21 @@ import { BUILT_IN_MARKS, MARK_RANK } from './marks.js';
 import { BUILT_IN_NODES, type NodeContext } from './nodes.js';
 import type { BodyMark, HeadingRange, MarkRenderer, NodeRenderer, RenderOptions } from './types.js';
 
+/** The body of a new item: one empty paragraph, as TipTap starts. Frozen: copy it to change it. */
+export const EMPTY_BODY: Body = Object.freeze({
+  type: 'doc',
+  content: Object.freeze([Object.freeze({ type: 'paragraph' })]) as Body['content'],
+});
+
 /** Default heading levels: h2 to h4, since the page title is the h1. */
 export const DEFAULT_HEADINGS: Readonly<HeadingRange> = Object.freeze({ min: 2, max: 4 });
 
-/** The body checked against content-core's schema, or a `TypeError`. */
-export function validBody(body: unknown): Body {
+/**
+ * A body checked against content-core's `bodySchema`, typed, or a `TypeError`
+ * naming where it fails. Run the editor's `getJSON()` output through it before
+ * you save, and any body that arrives at your API.
+ */
+export function parseBody(body: unknown): Body {
   const result = bodySchema.safeParse(body);
   if (!result.success) {
     const issue = result.error.issues[0];
@@ -17,7 +27,8 @@ export function validBody(body: unknown): Body {
   return result.data;
 }
 
-function checkHeadings(range: HeadingRange): HeadingRange {
+/** The range, or a `RangeError` when it is not levels 1 to 6 with min <= max. */
+export function checkHeadings(range: HeadingRange): HeadingRange {
   const { min, max } = range;
   const level = (n: number): boolean => Number.isInteger(n) && n >= 1 && n <= 6;
   if (!level(min) || !level(max) || min > max) {
@@ -164,6 +175,6 @@ class Renderer {
  * and a `RangeError` for a bad `headings` range.
  */
 export function renderBody(body: Body, options: RenderOptions = {}): string {
-  const doc = validBody(body);
+  const doc = parseBody(body);
   return new Renderer(options).children(doc);
 }

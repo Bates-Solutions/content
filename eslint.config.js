@@ -108,6 +108,7 @@ export default defineConfig(
           patterns: [
             { regex: '^node:', message: nodeBuiltinMessage },
             { regex: '^@tiptap/', message: tiptapMessage },
+            { regex: '/editor(/|$)', message: tiptapMessage },
           ],
         },
       ],

@@ -1,4 +1,4 @@
-export { renderBody, DEFAULT_HEADINGS } from './render.js';
+export { renderBody, parseBody, DEFAULT_HEADINGS, EMPTY_BODY } from './render.js';
 export { bodyText } from './text.js';
 export {
   escapeHtml,
