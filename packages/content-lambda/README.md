@@ -36,16 +36,33 @@ export const handler = createPublishRunner({ store, log: console.warn });
 A run:
 
 - calls the store's `publishDue` for articles, then pages, with one timestamp for the whole run;
-- calls again while a call publishes a full page (`limit`, default 100), up to `maxRounds` calls
-  per kind (default 10), and stops as soon as a call publishes nothing;
-- reads each published item back and fires the `published` event for it;
+- calls again while a call returns a full page (`limit` items published or failed, default 100)
+  and published at least one of them, up to `maxRounds` calls per kind (default 10);
+- reads each published item back and fires the `published` event for it, ten at a time;
 - returns `{ now, published: { articles, pages }, failed }`.
 
 A scheduled item that a racing edit changed is skipped and comes round on a later run. A write that
-throws lands in `failed`, is logged, and stays due. The run throws a `PublishRunError` only when
-every write it tried failed and nothing was published, so Lambda's retries and error alarms see an
-outage, not one bad item. Index reads are eventually consistent, so an item can take a run or two
-to show up.
+throws lands in `failed` (once per item, with its last error), is logged, and stays due. The run
+throws a `PublishRunError` when every write it tried failed and nothing was published, so Lambda's
+retries and error alarms see an outage, not one bad item. It also throws one when a store call
+itself throws: the other kind still drains, and everything published is announced before the
+throw. The error's `result` says what the run did. Index reads are eventually consistent, so an
+item can take a run or two to show up.
+
+Schedule it with EventBridge Scheduler, for example in Terraform:
+
+```hcl
+resource "aws_scheduler_schedule" "publish" {
+  name                = "content-publish"
+  schedule_expression = "rate(1 minute)"
+  flexible_time_window { mode = "OFF" }
+  target {
+    arn      = aws_lambda_function.publish.arn
+    role_arn = aws_iam_role.scheduler.arn # allowed lambda:InvokeFunction on the function
+    retry_policy { maximum_retry_attempts = 0 } # the next run picks up anything missed
+  }
+}
+```
 
 | Option      | Default      | What it does                                           |
 | ----------- | ------------ | ------------------------------------------------------ |
@@ -56,10 +73,11 @@ to show up.
 | `maxRounds` | `10`         | Store calls per kind in one run, 1 to 1000             |
 | `log`       | none         | Takes a line for each failure the run recovers from    |
 
-The function needs `dynamodb:Query` on the table's `gsi1` index (or your `keyNames.gsi1`), and
-`dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem` and `dynamodb:DeleteItem` on the
-table: publishing an article that references terms also updates its term memberships, in a
-transaction that DynamoDB authorises per item action.
+The function needs `dynamodb:Query` on the table's `gsi1` index (or your `keyNames.gsi1`) and
+`dynamodb:PutItem` on the table. Publishing an article that references terms rewrites its term
+memberships in a transaction, which DynamoDB authorises as `PutItem` per item; publishing never
+changes which terms an article has, so it needs no `UpdateItem` or `DeleteItem`. Add
+`dynamodb:GetItem` when you pass a `published` handler: the runner reads each item back for it.
 
 ## Publish events
 

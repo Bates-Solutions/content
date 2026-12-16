@@ -26,10 +26,38 @@ export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** At most this many reads or handler calls run at once, so a big run doesn't flood a downstream service. */
+export const CONCURRENCY = 10;
+
 /**
- * Runs one event handler for each item, all at once, and waits for them all.
- * A handler that throws or rejects is logged and never fails the caller: the
- * write that raised the event has already happened.
+ * Calls `fn` for each item, at most `concurrency` at a time, and settles them
+ * all. A call that throws before returning a promise is caught too.
+ */
+export async function settle<T, R>(
+  items: readonly T[],
+  fn: (item: T) => Promise<R>,
+  concurrency: number = CONCURRENCY
+): Promise<PromiseSettledResult<R>[]> {
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = { status: 'fulfilled', value: await fn(items[index] as T) };
+      } catch (reason) {
+        results[index] = { status: 'rejected', reason };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
+  return results;
+}
+
+/**
+ * Runs one event handler for each item, {@link CONCURRENCY} at a time, and
+ * waits for them all. A handler that throws or rejects is logged and never
+ * fails the caller: the write that raised the event has already happened.
  */
 export async function fireEvent<T, A extends unknown[]>(
   name: string,
@@ -38,10 +66,7 @@ export async function fireEvent<T, A extends unknown[]>(
   log: Log
 ): Promise<void> {
   if (handler === undefined) return;
-  const results = await Promise.allSettled(
-    // An async wrapper, so a handler that throws before returning a promise is caught too.
-    calls.map(async ([item, ...args]) => handler(item, ...args))
-  );
+  const results = await settle(calls, ([item, ...args]) => handler(item, ...args));
   for (const result of results) {
     if (result.status === 'rejected') {
       log(`content-lambda: the ${name} event handler failed: ${describeError(result.reason)}`);

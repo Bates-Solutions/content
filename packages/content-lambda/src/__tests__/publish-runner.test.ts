@@ -42,14 +42,15 @@ function page(id: string): Page {
   };
 }
 
-/** A repository whose `publishDue` returns the given results in turn, then nothing. */
+/** A repository whose `publishDue` returns (or rejects with) the given results in turn, then nothing. */
 function repo<T = Article | Page>(
-  rounds: PublishDueResult[],
+  rounds: (PublishDueResult | Error)[],
   items: Record<string, T | Error> = {}
 ) {
-  const publishDue = vi.fn((_now: string, _options?: { limit?: number | undefined }) =>
-    Promise.resolve(rounds.shift() ?? { published: [], failed: [] })
-  );
+  const publishDue = vi.fn((_now: string, _options?: { limit?: number | undefined }) => {
+    const next = rounds.shift() ?? { published: [], failed: [] };
+    return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+  });
   const get = vi.fn((id: string): Promise<Stored<T> | undefined> => {
     const item = items[id];
     if (item instanceof Error) return Promise.reject(item);
@@ -134,7 +135,73 @@ describe('createPublishRunner', () => {
     const result = await createPublishRunner({ store: storeOf(articles), limit: 3, clock })();
     expect(articles.publishDue).toHaveBeenCalledTimes(2);
     expect(result.published.articles).toEqual(['a']);
-    expect(result.failed).toHaveLength(5);
+    expect(result.failed.map((f) => f.id)).toEqual(['x0', 'x1', 'x2']);
+  });
+
+  it('reports an item that fails in several rounds once, with its last error', async () => {
+    const first = new Error('first');
+    const last = new Error('last');
+    const articles = repo([
+      { published: ['a'], failed: [{ id: 'stuck', error: first }] },
+      { published: ['b'], failed: [{ id: 'stuck', error: last }] },
+      { published: [], failed: [] },
+    ]);
+    const result = await createPublishRunner({ store: storeOf(articles), limit: 2, clock })();
+    expect(articles.publishDue).toHaveBeenCalledTimes(3);
+    expect(result.failed).toEqual([{ kind: 'article', id: 'stuck', error: last }]);
+  });
+
+  it('announces what it published before a store call threw, drains pages, then throws', async () => {
+    const boom = new Error('query failed');
+    const articles = repo([{ published: ['a1', 'a2'], failed: [] }, boom], {
+      a1: article('a1'),
+      a2: article('a2'),
+    });
+    const pages = repo<Page>([{ published: ['p1'], failed: [] }], { p1: page('p1') });
+    const published = vi.fn((_item: ContentItem) => Promise.resolve());
+    const log = vi.fn();
+    const thrown = await createPublishRunner({
+      store: storeOf(articles, pages),
+      events: { published },
+      limit: 2,
+      clock,
+      log,
+    })().then(
+      () => undefined,
+      (reason: unknown) => reason
+    );
+    expect(thrown).toBeInstanceOf(PublishRunError);
+    const runError = thrown as PublishRunError;
+    expect(runError.errors).toEqual([boom]);
+    expect(runError.message).toContain('stopped early: query failed');
+    expect(runError.result.published).toEqual({ articles: ['a1', 'a2'], pages: ['p1'] });
+    expect(published.mock.calls.map(([event]) => event.item.id)).toEqual(['a1', 'a2', 'p1']);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('articles stopped early'));
+  });
+
+  it('throws when a store call throws even though nothing else failed', async () => {
+    const boom = new Error('query failed');
+    const run = createPublishRunner({ store: storeOf(repo([]), repo([boom])), clock });
+    await expect(run()).rejects.toThrow(PublishRunError);
+  });
+
+  it('reads back and announces at most ten items at a time', async () => {
+    const many = ids('a', 25);
+    const articles = repo(
+      [{ published: many, failed: [] }],
+      Object.fromEntries(many.map((id) => [id, article(id)]))
+    );
+    let inFlight = 0;
+    let peak = 0;
+    const published = vi.fn(async (_item: ContentItem) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight--;
+    });
+    await createPublishRunner({ store: storeOf(articles), events: { published }, clock })();
+    expect(published).toHaveBeenCalledTimes(25);
+    expect(peak).toBe(10);
   });
 
   it('stops at maxRounds per kind', async () => {
