@@ -1,5 +1,11 @@
 import type { Body } from '@bates-solutions/content-core';
-import { isMarkActive, mergeAttributes, type Extensions, type JSONContent } from '@tiptap/core';
+import {
+  isMarkActive,
+  mergeAttributes,
+  type Extensions,
+  type JSONContent,
+  type Node,
+} from '@tiptap/core';
 import { CodeBlock } from '@tiptap/extension-code-block';
 import { Heading, type Level } from '@tiptap/extension-heading';
 import { Image } from '@tiptap/extension-image';
@@ -22,13 +28,16 @@ export interface ContentExtensionsOptions {
   headings?: HeadingRange | undefined;
   /** Text shown in an empty editor. */
   placeholder?: string | undefined;
-  /** The `figure` block, an image with a caption. Default on; `false` leaves it out. */
+  /**
+   * The `figure` block, an image with a caption. Default on. `false` turns it
+   * off: nothing can add one, and a stored one is still shown and kept.
+   */
   figure?: boolean | undefined;
-  /** The `video` block, a self-hosted video file. Default on; `false` leaves it out. */
+  /** The `video` block, a self-hosted video file. Default on; `false` as for `figure`. */
   video?: boolean | undefined;
   /**
    * The `embed` block's providers besides YouTube and Vimeo, the same list you
-   * pass `renderBody`. Default none added; `false` leaves the block out.
+   * pass `renderBody`. Default none added; `false` as for `figure`.
    */
   embeds?: readonly EmbedProvider[] | false | undefined;
   /**
@@ -63,6 +72,15 @@ function clampedHeading(range: HeadingRange) {
       ];
     },
   }).configure({ levels });
+}
+
+/**
+ * A media block that nothing can add: no paste rule and no insert commands.
+ * It stays in the schema, because TipTap throws away a whole document holding
+ * a node it doesn't know, so a stored block of it is still shown and saved.
+ */
+function switchedOff(block: Node): Node {
+  return block.extend({ parseHTML: () => [], addCommands: () => ({}) });
 }
 
 /** A URL scheme, as in `https:` or `javascript:`. */
@@ -259,9 +277,11 @@ export function contentExtensions(options: ContentExtensionsOptions = {}): Exten
     CheckedCodeBlock,
     CheckedImage.configure({ inline: false, allowBase64: false }),
   ];
-  if (options.figure !== false) extensions.push(Figure);
-  if (options.video !== false) extensions.push(Video);
-  if (options.embeds !== false) extensions.push(embedNode(options.embeds));
+  extensions.push(
+    options.figure === false ? switchedOff(Figure) : Figure,
+    options.video === false ? switchedOff(Video) : Video,
+    options.embeds === false ? switchedOff(embedNode()) : embedNode(options.embeds)
+  );
   if (options.placeholder !== undefined) {
     extensions.push(Placeholder.configure({ placeholder: options.placeholder }));
   }

@@ -81,14 +81,18 @@ How they behave:
 
 Options:
 
-| Option        | Default  | What it does                                                                  |
-| ------------- | -------- | ----------------------------------------------------------------------------- |
-| `headings`    | h2 to h4 | Heading levels offered; pasted headings move into the range                   |
-| `placeholder` | none     | Text shown in an empty editor                                                 |
-| `figure`      | `true`   | `false` leaves the figure block out                                           |
-| `video`       | `true`   | `false` leaves the video block out                                            |
-| `embeds`      | none     | Embed providers besides YouTube and Vimeo; `false` leaves the embed block out |
-| `extra`       | none     | Your own extensions, added after the built-in ones                            |
+| Option        | Default  | What it does                                                                 |
+| ------------- | -------- | ---------------------------------------------------------------------------- |
+| `headings`    | h2 to h4 | Heading levels offered; pasted headings move into the range                  |
+| `placeholder` | none     | Text shown in an empty editor                                                |
+| `figure`      | `true`   | `false` turns the figure block off (see below)                               |
+| `video`       | `true`   | `false` turns the video block off (see below)                                |
+| `embeds`      | none     | Embed providers besides YouTube and Vimeo; `false` turns the embed block off |
+| `extra`       | none     | Your own extensions, added after the built-in ones                           |
+
+A block turned off can't be pasted or inserted, and its insert commands are gone. It stays in the
+schema, so a stored body that holds one still opens, shows it and saves it: TipTap would otherwise
+throw the whole document away.
 
 An extension in `extra` that adds a node or mark needs a renderer in `renderBody`'s `nodes` or
 `marks` too (see [Your own blocks](#your-own-blocks)), or the renderer leaves it out.

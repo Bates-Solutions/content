@@ -55,6 +55,13 @@ describe('figure', () => {
     );
   });
 
+  it('keeps a non-breaking space in a caption', () => {
+    const caption = '\u00a0Prix\u00a0: 10\u00a0kg\u00a0';
+    expect(render(figure({ src: 'https://cdn.test/a.png', caption: ` ${caption}\n` }))).toContain(
+      `<figcaption>${caption}</figcaption>`
+    );
+  });
+
   it('escapes the caption and alt', () => {
     expect(
       render(figure({ src: 'https://cdn.test/a.png', alt: '"><b>', caption: '<script>&</script>' }))

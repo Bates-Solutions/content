@@ -371,11 +371,20 @@ describe('contentExtensions media options', () => {
     expect(names({})).toEqual(expect.arrayContaining(['figure', 'video', 'embed']));
   });
 
-  it('leaves each out when switched off', () => {
-    const off = names({ figure: false, video: false, embeds: false });
-    for (const name of ['figure', 'video', 'embed']) expect(off).not.toContain(name);
-    expect(names({ figure: false })).toEqual(expect.arrayContaining(['video', 'embed']));
-  });
+  it.each([
+    ['figure', { figure: false }, 'setFigure', FIGURE],
+    ['video', { video: false }, 'setVideo', VIDEO],
+    ['embed', { embeds: false }, 'setEmbed', EMBED],
+  ] as const)(
+    'keeps a stored %s when switched off, with no insert command',
+    (type, options, command, attrs) => {
+      const body = doc(p(text('keep me')), node(type, attrs), p(text('and me')));
+      const e = open(body, options);
+      e.commands.insertContentAt(e.state.doc.content.size, { type: 'paragraph' });
+      expect(blocks(e).slice(0, 3)).toEqual(body.content);
+      expect(command in e.commands).toBe(false);
+    }
+  );
 
   it('drops pasted media when the block is off', () => {
     const e = open('<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe><p>x</p>', {
