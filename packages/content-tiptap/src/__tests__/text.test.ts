@@ -64,6 +64,24 @@ describe('bodyText', () => {
     );
   });
 
+  it('keeps a paragraph of inline nodes with content on one line', () => {
+    const mention = (name: string) => node('mention', undefined, text(name));
+    expect(
+      bodyText(doc(p(mention('@a'), text(' '), mention('@b')), p(mention('@c'), mention('@d'))))
+    ).toBe('@a @b\n\n@c@d');
+  });
+
+  it('separates inline runs from blocks in a mixed node', () => {
+    expect(bodyText(doc(node('callout', undefined, text('Summary'), p(text('Body')))))).toBe(
+      'Summary\n\nBody'
+    );
+    expect(
+      bodyText(
+        doc(node('listItem', undefined, text('lead '), text('in'), p(text('para')), text('tail')))
+      )
+    ).toBe('lead in\npara\ntail');
+  });
+
   it('keeps the text of your own node types', () => {
     expect(bodyText(doc(node('callout', undefined, p(text('Note'))), p(text('x'))))).toBe(
       'Note\n\nx'

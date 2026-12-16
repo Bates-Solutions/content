@@ -28,6 +28,15 @@ function checkHeadings(range: HeadingRange): HeadingRange {
   return range;
 }
 
+const LOADING = new Set(['lazy', 'eager', 'auto']);
+
+function checkLoading(value: string): NonNullable<RenderOptions['imageLoading']> {
+  if (!LOADING.has(value)) {
+    throw new RangeError(`imageLoading must be lazy, eager or auto, got ${value}`);
+  }
+  return value as NonNullable<RenderOptions['imageLoading']>;
+}
+
 /** An own property of a host's renderer map: never one inherited from Object.prototype. */
 function own<T>(map: Readonly<Record<string, T>> | undefined, type: string): T | undefined {
   return map !== undefined && Object.hasOwn(map, type) ? map[type] : undefined;
@@ -73,7 +82,7 @@ class Renderer {
     this.#options = options;
     this.#context = {
       headings: checkHeadings(options.headings ?? DEFAULT_HEADINGS),
-      imageLoading: options.imageLoading ?? 'lazy',
+      imageLoading: checkLoading(options.imageLoading ?? 'lazy'),
     };
   }
 

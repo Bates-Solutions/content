@@ -4,33 +4,35 @@ import { validBody } from './render.js';
 /** Nodes whose children are lines, not paragraphs: list items, and the blocks inside one. */
 const LINE_PARENTS = new Set(['bulletList', 'orderedList', 'listItem']);
 
+/** Nodes that are one line of text, whatever their children: their text is joined as is. */
+const LINE_NODES = new Set(['paragraph', 'heading', 'codeBlock']);
+
 /** A node that sits within a line: text, a line break, or anything with no content. */
 function isInline(node: BodyNode): boolean {
   return node.type === 'text' || node.type === 'hardBreak' || node.content === undefined;
-}
-
-/**
- * True when the children form one line of text: all inline, or with any text
- * among them, so an inline node of your own with content (a mention) stays in
- * its sentence.
- */
-function isLine(children: BodyNode[]): boolean {
-  return (
-    children.every(isInline) ||
-    children.some((child) => child.type === 'text' || child.type === 'hardBreak')
-  );
 }
 
 function textOf(node: BodyNode): string {
   if (node.type === 'text') return node.text ?? '';
   if (node.type === 'hardBreak') return '\n';
   const children = node.content ?? [];
-  if (isLine(children)) return children.map(textOf).join('');
+  if (LINE_NODES.has(node.type) || children.every(isInline)) {
+    return children.map(textOf).join('');
+  }
+  // Blocks mixed with inline content: each run of inline children is one line.
+  const parts: string[] = [];
+  let line = '';
+  for (const child of children) {
+    if (isInline(child)) {
+      line += textOf(child);
+      continue;
+    }
+    parts.push(line, textOf(child));
+    line = '';
+  }
+  parts.push(line);
   const separator = LINE_PARENTS.has(node.type) ? '\n' : '\n\n';
-  return children
-    .map(textOf)
-    .filter((text) => text !== '')
-    .join(separator);
+  return parts.filter((text) => text !== '').join(separator);
 }
 
 /**

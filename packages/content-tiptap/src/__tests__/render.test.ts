@@ -183,6 +183,10 @@ describe('renderBody nodes', () => {
       expect(renderBody(body, { imageLoading: 'auto' })).toBe('<img src="https://cdn.test/a.png">');
     });
 
+    it('refuses an unknown loading value', () => {
+      expect(() => renderBody(doc(), { imageLoading: 'soon' as never })).toThrow(RangeError);
+    });
+
     it('drops an image without a usable src', () => {
       expect(render(image({}), image({ src: '/a.png' }), p(text('x')))).toBe('<p>x</p>');
     });
