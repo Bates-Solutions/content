@@ -107,6 +107,78 @@ describe('contentExtensions in an editor', () => {
     expect(json(open('<p><a href="javascript:alert(1)">x</a></p>'))).toEqual(doc(p(text('x'))));
   });
 
+  it('refuses to toggle a link to a URL the renderer drops', () => {
+    const e = open(doc(p(text('word'))));
+    expect(e.chain().selectAll().toggleLink({ href: 'javascript:alert(1)' }).run()).toBe(false);
+    expect(e.chain().selectAll().toggleLink({ href: 'example.com' }).run()).toBe(false);
+    expect(e.chain().selectAll().toggleLink({ href: 'https://x.test' }).run()).toBe(true);
+  });
+
+  it.each([
+    ['see example.com ', 'example.com', 'https://example.com'],
+    ['see www.example.com/a ', 'www.example.com/a', 'https://www.example.com/a'],
+    ['mail user@example.com ', 'user@example.com', 'mailto:user@example.com'],
+    ['see https://x.test/a ', 'https://x.test/a', 'https://x.test/a'],
+  ])('links typed text %j', (typed, linked, href) => {
+    const e = open('');
+    e.commands.insertContent(typed);
+    const linkedText = json(e).content[0]?.content?.find((n: BodyNode) => n.marks !== undefined);
+    expect(linkedText?.text).toBe(linked);
+    expect(linkedText?.marks?.[0]?.attrs?.['href']).toBe(href);
+  });
+
+  it.each(['see javascript:alert(1) ', 'see ftp://x.test/a '])(
+    'does not link typed text with a scheme the renderer drops: %j',
+    (typed) => {
+      const e = open('');
+      e.commands.insertContent(typed);
+      expect(json(e).content[0]?.content?.every((n: BodyNode) => n.marks === undefined)).toBe(true);
+    }
+  );
+
+  it('links a pasted bare domain with https', () => {
+    const e = open(doc(p()));
+    e.view.pasteText('example.com');
+    expect(json(e).content[0]?.content?.[0]?.marks?.[0]?.attrs?.['href']).toBe(
+      'https://example.com'
+    );
+  });
+
+  it('keeps only href, target and rel from a pasted link', () => {
+    const body = json(
+      open(
+        '<p><a href="https://x.test" title="T" class="c" target="_blank" rel="nofollow">x</a></p>'
+      )
+    );
+    expect(body.content[0]?.content?.[0]?.marks?.[0]?.attrs).toEqual({
+      href: 'https://x.test',
+      target: '_blank',
+      rel: 'nofollow',
+    });
+  });
+
+  it('shows a stored link the renderer drops with no href', () => {
+    const html = open(doc(p(text('x', link('javascript:alert(1)'))))).getHTML();
+    expect(html).not.toContain('javascript');
+    expect(open(doc(p(text('x', link('example.com'))))).getHTML()).toContain('href=""');
+  });
+
+  it.each([
+    ['language-TypeScript', 'typescript'],
+    ['hljs language-C++', 'c++'],
+    ['language-x_y', null],
+    ['plain', null],
+  ])('stores a pasted code block class %j as language %j', (className, language) => {
+    const body = json(open(`<pre><code class="${className}">x</code></pre>`));
+    expect(body.content[0]?.attrs?.['language'] ?? null).toBe(language);
+  });
+
+  it('shows a stored heading outside the range at the level the renderer writes', () => {
+    const e = open(doc(node('heading', { level: 6 }, text('H'))));
+    expect(e.getHTML()).toBe('<h4>H</h4>');
+    expect(open(doc(node('heading', { level: 1 }, text('H')))).getHTML()).toBe('<h2>H</h2>');
+  });
+
   it.each([
     ['<h1>H</h1>', 2],
     ['<h2>H</h2>', 2],

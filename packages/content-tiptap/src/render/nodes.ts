@@ -23,13 +23,13 @@ function element(tag: string): BuiltInNode {
   return (_node, { children }) => `<${tag}>${children()}</${tag}>`;
 }
 
-function headingLevel(value: unknown, { min, max }: HeadingRange): number {
+export function headingLevel(value: unknown, { min, max }: HeadingRange): number {
   if (typeof value !== 'number' || !Number.isInteger(value)) return min;
   return Math.min(max, Math.max(min, value));
 }
 
 /** Code block languages: lower case letters, digits and `+ # -`, as in `c++` or `c#`. */
-const LANGUAGE = /^[a-z0-9+#-]{1,32}$/;
+export const LANGUAGE = /^[a-z0-9+#-]{1,32}$/;
 
 /** List markers HTML's `type` attribute on `<ol>` accepts. */
 const LIST_TYPES = new Set(['1', 'a', 'A', 'i', 'I']);

@@ -1,10 +1,13 @@
 import type { Body } from '@bates-solutions/content-core';
-import type { Extensions, JSONContent } from '@tiptap/core';
-import { Image } from '@tiptap/extension-image';
+import { mergeAttributes, type Extensions, type JSONContent } from '@tiptap/core';
+import { CodeBlock } from '@tiptap/extension-code-block';
 import { Heading, type Level } from '@tiptap/extension-heading';
+import { Image } from '@tiptap/extension-image';
+import { Link } from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extensions';
 import { StarterKit } from '@tiptap/starter-kit';
 import { imageSrc, linkHref } from '../render/html.js';
+import { LANGUAGE, headingLevel } from '../render/nodes.js';
 import { DEFAULT_HEADINGS, checkHeadings } from '../render/render.js';
 import type { HeadingRange } from '../render/types.js';
 
@@ -26,21 +29,118 @@ export interface ContentExtensionsOptions {
 const ALL_LEVELS: readonly Level[] = [1, 2, 3, 4, 5, 6];
 
 /**
- * TipTap's Heading, parsing every `<h1>` to `<h6>` and moving a level outside
- * the range to the nearest one, as `renderBody` does. TipTap's own parses only
- * the levels it offers, so a pasted `<h1>` would turn into a paragraph.
+ * TipTap's Heading, showing and parsing every level as `renderBody` writes it:
+ * a level outside the range moves to the nearest one. TipTap's own parses only
+ * the levels it offers, so a pasted `<h1>` would turn into a paragraph, and
+ * shows a stored level outside them as the lowest.
  */
-function clampedHeading({ min, max }: HeadingRange) {
-  const levels = ALL_LEVELS.filter((level) => level >= min && level <= max);
+function clampedHeading(range: HeadingRange) {
+  const levels = ALL_LEVELS.filter((level) => level >= range.min && level <= range.max);
   return Heading.extend({
     parseHTML() {
       return ALL_LEVELS.map((level) => ({
         tag: `h${String(level)}`,
-        attrs: { level: Math.min(max, Math.max(min, level)) },
+        attrs: { level: headingLevel(level, range) },
       }));
+    },
+    renderHTML({ node, HTMLAttributes }) {
+      return [
+        `h${String(headingLevel(node.attrs['level'], range))}`,
+        mergeAttributes(this.options.HTMLAttributes, HTMLAttributes),
+        0,
+      ];
     },
   }).configure({ levels });
 }
+
+/** A URL scheme, as in `https:` or `javascript:`. */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/**
+ * Whether a URL found in typed or pasted text makes a link `renderBody` keeps.
+ * TipTap checks the text as typed (`example.com`, `user@example.com`) but
+ * stores the link with a scheme added (`https://example.com`,
+ * `mailto:user@example.com`), so text with no scheme is checked as an https
+ * URL; the renderer takes both forms. Text that names a scheme is checked as it
+ * is, so `ftp://` text stays text.
+ */
+function foundLink(text: string): boolean {
+  if (linkHref(text) !== undefined) return true;
+  if (SCHEME.test(text) || !/^[a-z0-9]/i.test(text)) return false;
+  return linkHref(`https://${text}`) !== undefined;
+}
+
+/**
+ * TipTap's Link, keeping only what `renderBody` writes. A pasted `<a>`,
+ * `setLink` and `toggleLink` take the renderer's URL rule (`linkHref`) as it
+ * is, and a stored link it would drop shows with no `href`. Only `href`,
+ * `target` and `rel` are stored, so a pasted `title` or `class` is left out.
+ */
+const CheckedLink = Link.extend({
+  addAttributes() {
+    return {
+      href: {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute('href'),
+      },
+      target: { default: null },
+      rel: { default: null },
+    };
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'a[href]',
+        getAttrs: (element: HTMLElement) =>
+          linkHref(element.getAttribute('href')) === undefined ? false : null,
+      },
+    ];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return [
+      'a',
+      mergeAttributes(this.options.HTMLAttributes, {
+        ...HTMLAttributes,
+        href: linkHref(HTMLAttributes['href']) ?? '',
+      }),
+      0,
+    ];
+  },
+  addCommands() {
+    const parent = this.parent?.();
+    return {
+      ...parent,
+      setLink: (attributes) => (props) =>
+        linkHref(attributes.href) !== undefined && (parent?.setLink?.(attributes)(props) ?? false),
+      toggleLink: (attributes) => (props) =>
+        (attributes?.href === undefined || linkHref(attributes.href) !== undefined) &&
+        (parent?.toggleLink?.(attributes)(props) ?? false),
+    };
+  },
+});
+
+/**
+ * TipTap's CodeBlock, storing a pasted block's language only in the form
+ * `renderBody` writes: lower case, as in `language-typescript`.
+ */
+const CheckedCodeBlock = CodeBlock.extend({
+  addAttributes() {
+    return {
+      language: {
+        default: null,
+        parseHTML: (element: HTMLElement) => {
+          const names = (element.firstElementChild?.getAttribute('class') ?? '').split(/\s+/);
+          const language = names
+            .find((name) => name.startsWith('language-'))
+            ?.slice('language-'.length)
+            .toLowerCase();
+          return language !== undefined && LANGUAGE.test(language) ? language : null;
+        },
+        rendered: false,
+      },
+    };
+  },
+});
 
 /**
  * TipTap's Image, taking only URLs `renderBody` keeps (absolute http or https):
@@ -76,31 +176,30 @@ const CheckedImage = Image.extend({
  *
  * Links follow the renderer's URL rule (`linkHref`): the editor refuses one
  * `renderBody` would drop. They don't open on click while editing, typed URLs
- * become links, and a new link stores no `target` or `rel`, so it opens in the
- * same tab; `renderBody` adds `rel="noopener noreferrer"` to external links.
- * Images take absolute URLs only, never pasted base64 data.
+ * become links (`example.com` as `https://example.com`, an email address as a
+ * `mailto:` link), and a new link stores no `target` or `rel`, so it opens in
+ * the same tab; `renderBody` adds `rel="noopener noreferrer"` to external
+ * links. Images take absolute URLs only, never pasted base64 data.
  *
  * Framework-neutral: pass the result to `new Editor()`, `useEditor()` in
  * `@tiptap/react`, or your Angular wrapper.
  */
 export function contentExtensions(options: ContentExtensionsOptions = {}): Extensions {
   const headings = checkHeadings(options.headings ?? DEFAULT_HEADINGS);
-  const allowed = (url: string): boolean => linkHref(url) !== undefined;
   const extensions: Extensions = [
-    StarterKit.configure({
-      heading: false,
-      link: {
-        openOnClick: false,
-        autolink: true,
-        linkOnPaste: true,
-        defaultProtocol: 'https',
-        protocols: ['mailto', 'tel'],
-        isAllowedUri: allowed,
-        shouldAutoLink: allowed,
-        HTMLAttributes: { target: null, rel: null, class: null },
-      },
-    }),
+    StarterKit.configure({ heading: false, link: false, codeBlock: false }),
     clampedHeading(headings),
+    CheckedLink.configure({
+      openOnClick: false,
+      autolink: true,
+      linkOnPaste: true,
+      defaultProtocol: 'https',
+      protocols: ['mailto', 'tel'],
+      isAllowedUri: foundLink,
+      shouldAutoLink: foundLink,
+      HTMLAttributes: { target: null, rel: null, class: null },
+    }),
+    CheckedCodeBlock,
     CheckedImage.configure({ inline: false, allowBase64: false }),
   ];
   if (options.placeholder !== undefined) {

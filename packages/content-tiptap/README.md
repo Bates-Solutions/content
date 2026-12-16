@@ -62,9 +62,11 @@ How they behave:
   differ: `contentExtensions({ headings: { min: 1, max: 6 } })`.
 - **Links** follow the renderer's URL rule. `setLink` with a `javascript:`, `data:`,
   protocol-relative or relative URL does nothing, and pasted links like that keep their text only.
-  Typed and pasted URLs become links (`https` when no scheme is given). Links don't open on click
+  Typed and pasted URLs become links: `example.com` as `https://example.com`, an email address
+  as a `mailto:` link. A pasted link keeps only its `href`, `target` and `rel`. Links don't open on click
   while editing. A new link stores no `target` or `rel`, so it opens in the same tab; the renderer
   adds `rel="noopener noreferrer"` to external links.
+- **Code blocks** pasted with a language class keep it in lower case, as the renderer writes it.
 - **Images** pasted with a relative or `data:` URL are left out, and `setImage` with one does
   nothing.
 

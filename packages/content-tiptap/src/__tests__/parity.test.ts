@@ -39,6 +39,8 @@ const item = (value: string, ...rest: ReturnType<typeof node>[]) =>
 /** Bodies the editor produces. The renderer must write the same HTML as TipTap for each. */
 const CORPUS: [string, Body][] = [
   ['empty paragraph', doc(p())],
+  ['heading below the range', doc(node('heading', { level: 1 }, text('H')))],
+  ['heading above the range', doc(node('heading', { level: 6 }, text('H')))],
   ['paragraphs', doc(p(text('One')), p(text('Two')))],
   ...[2, 3, 4].map((level): [string, Body] => [
     `h${String(level)}`,
@@ -109,12 +111,6 @@ describe('renderBody matches TipTap', () => {
  * would not produce. Each case states both outputs, so a TipTap change shows.
  */
 describe('deliberate differences', () => {
-  it('moves a heading outside the range to the nearest level; TipTap uses the lowest', () => {
-    const body = doc(node('heading', { level: 6 }, text('H')));
-    expect(ours(body)).toBe('<h4>H</h4>');
-    expect(tiptap(body)).toBe('<h2>H</h2>');
-  });
-
   it('drops a link with a refused URL; TipTap writes an empty href', () => {
     const body = doc(p(text('x', link('javascript:alert(1)'))));
     expect(ours(body)).toBe('<p>x</p>');
