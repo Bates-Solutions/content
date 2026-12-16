@@ -10,7 +10,7 @@ import {
   statusSortKey,
 } from './keys.js';
 import type { Key, TermKind } from './keys.js';
-import { batchGet, keyOf as keyFor, limitOf } from './shared.js';
+import { REMOVED, batchGet, isRemoved, keyOf as keyFor, limitOf } from './shared.js';
 import type { Context, Step } from './shared.js';
 import type { ListOptions, ListPage, Stored } from './store.js';
 
@@ -84,8 +84,13 @@ export function membershipSteps(
               TableName: table,
               Key: keyOf(itemKey(prefix, kind, termId)),
               UpdateExpression: 'ADD #refs :one',
-              ConditionExpression: 'attribute_exists(#pk)',
-              ExpressionAttributeNames: { '#refs': REF_VERSION, '#pk': names.pk },
+              // A removed term's tombstone doesn't count.
+              ConditionExpression: 'attribute_exists(#pk) AND attribute_not_exists(#removed)',
+              ExpressionAttributeNames: {
+                '#refs': REF_VERSION,
+                '#pk': names.pk,
+                '#removed': REMOVED,
+              },
               ExpressionAttributeValues: { ':one': 1 },
             },
           },
@@ -159,7 +164,7 @@ export async function listByTerm(
     ctx,
     ids.map((id) => keyFor(names, itemKey(prefix, 'article', id)))
   );
-  for (const rec of recs) found.set(String(rec['id']), rec);
+  for (const rec of recs) if (!isRemoved(rec)) found.set(String(rec['id']), rec);
   const items: Stored<Article>[] = [];
   for (const id of ids) {
     const rec = found.get(id);

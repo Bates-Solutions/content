@@ -54,6 +54,65 @@ export function notExists(names: KeyNames): Record<string, unknown> {
   };
 }
 
+/**
+ * The attribute that marks a tombstone: what a remove leaves at an item's key
+ * in place of the item. It holds the revision after the item's last, so an
+ * item created at the key later carries on from there, and a revision read
+ * from the removed item never matches a later one. Reads treat it as missing.
+ */
+export const REMOVED = 'removed';
+
+export function isRemoved(rec: Record<string, unknown>): boolean {
+  return rec[REMOVED] === true;
+}
+
+/** The record, or undefined when there is none or it is a tombstone. */
+export function live(
+  rec: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  return rec === undefined || isRemoved(rec) ? undefined : rec;
+}
+
+/** The tombstone for an item removed at revision `rev`; `extra` attributes are kept on it. */
+export function tombstone(
+  names: KeyNames,
+  key: Key,
+  kind: string,
+  rev: number,
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return { ...extra, ...keyOf(names, key), kind, rev: rev + 1, [REMOVED]: true };
+}
+
+/**
+ * Where a new item may be written, given what was read at its key (nothing, or
+ * a tombstone): the condition that it is still so, and the new item's revision.
+ */
+export function vacant(
+  names: KeyNames,
+  prior: Record<string, unknown> | undefined
+): { condition: Record<string, unknown>; rev: number } {
+  if (prior === undefined) return { condition: notExists(names), rev: 1 };
+  const rev = Number(prior['rev']);
+  return {
+    condition: {
+      ConditionExpression: '#removed = :true AND #rev = :rev',
+      ExpressionAttributeNames: { '#removed': REMOVED, '#rev': 'rev' },
+      ExpressionAttributeValues: { ':true': true, ':rev': rev },
+    },
+    rev: rev + 1,
+  };
+}
+
+/** Nothing live at the key: no item, or a tombstone. */
+export function absent(names: KeyNames): Record<string, unknown> {
+  return {
+    ConditionExpression: 'attribute_not_exists(#pk) OR #removed = :true',
+    ExpressionAttributeNames: { '#pk': names.pk, '#removed': REMOVED },
+    ExpressionAttributeValues: { ':true': true },
+  };
+}
+
 export function revIs(rev: number): Record<string, unknown> {
   return {
     ConditionExpression: '#rev = :rev',

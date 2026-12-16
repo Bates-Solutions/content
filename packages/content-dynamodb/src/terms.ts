@@ -29,7 +29,7 @@ import {
   isConditionFailure,
   keyOf as keyFor,
   limitOf,
-  notExists,
+  live,
   newToken,
   parseWith,
   readClaim,
@@ -37,7 +37,9 @@ import {
   storedOf,
   TOKEN,
   tokenOf,
+  tombstone,
   transact,
+  vacant,
   withToken,
 } from './shared.js';
 import type { Context, Parser, Step } from './shared.js';
@@ -69,9 +71,10 @@ export interface TermRepository<T, C> {
    */
   update(id: string, rev: number, changes: C): Promise<StoreResult<Stored<T>>>;
   /**
-   * Deletes the term and frees its slug. Refuses a term that articles still
+   * Removes the term and frees its slug. Refuses a term that articles still
    * reference (`in_use`); an article that adds the term while the remove is
-   * under way makes it a `conflict`.
+   * under way makes it a `conflict`. Its id may be used again, and the new
+   * term's revisions carry on from the removed one's.
    */
   remove(id: string, rev: number): Promise<StoreResult<null>>;
   /**
@@ -120,7 +123,7 @@ type Term = Category | Tag | Author;
  */
 interface TreeWrites {
   begin(): Promise<number>;
-  create(item: Category, version: number): Promise<Step[] | StoreError>;
+  create(item: Category, rev: number, version: number): Promise<Step[] | StoreError>;
   update(
     before: Category,
     item: Category,
@@ -164,8 +167,8 @@ function termRepository<T extends Term, C extends object>(
 
   const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
 
-  /** The term's record as stored, store attributes included. */
-  async function fetch(id: string): Promise<Record<string, unknown> | undefined> {
+  /** What is stored at the term's key, store attributes included: the term, its tombstone or nothing. */
+  async function read(id: string): Promise<Record<string, unknown> | undefined> {
     const out = await client.send(
       new GetCommand({
         TableName: table,
@@ -174,6 +177,11 @@ function termRepository<T extends Term, C extends object>(
       })
     );
     return out.Item;
+  }
+
+  /** The term's record as stored, store attributes included; undefined once removed. */
+  async function fetch(id: string): Promise<Record<string, unknown> | undefined> {
+    return live(await read(id));
   }
 
   async function get(id: string): Promise<Stored<T> | undefined> {
@@ -201,12 +209,18 @@ function termRepository<T extends Term, C extends object>(
       const parsed = parseWith(schema, input);
       if (!parsed.ok) return parsed;
       const item = parsed.value;
-      const extra = writes === undefined ? [] : await writes.create(item, await writes.begin());
+      const version = await writes?.begin();
+      // A taken id is reported as such, not as whatever a parent check would say.
+      const prior = await read(item.id);
+      if (live(prior) !== undefined) return fail('exists');
+      // An id used before carries on from the removed term's revisions.
+      const { condition, rev } = vacant(names, prior);
+      const extra = writes === undefined ? [] : await writes.create(item, rev, version ?? 0);
       if (typeof extra === 'string') return fail(extra);
       const token = newToken();
       const result = await transact(client, [
         {
-          write: { Put: { TableName: table, Item: record(item, 1, token), ...notExists(names) } },
+          write: { Put: { TableName: table, Item: record(item, rev, token), ...condition } },
           onFail: 'exists',
         },
         {
@@ -221,7 +235,7 @@ function termRepository<T extends Term, C extends object>(
         },
         ...extra,
       ]);
-      return result.ok ? { ok: true, value: { item, rev: 1 } } : result;
+      return result.ok ? { ok: true, value: { item, rev } } : result;
     },
 
     get,
@@ -320,10 +334,11 @@ function termRepository<T extends Term, C extends object>(
       const refs = rec[REF_VERSION];
       return transact(client, [
         {
+          // A tombstone, not a delete, so the id's revisions are never handed out again.
           write: {
-            Delete: {
+            Put: {
               TableName: table,
-              Key: keyOf(itemKey(prefix, kind, id)),
+              Item: tombstone(names, itemKey(prefix, kind, id), kind, rev),
               ConditionExpression:
                 refs === undefined
                   ? '#rev = :rev AND attribute_not_exists(#refs)'
@@ -387,7 +402,7 @@ function categoryRepository(ctx: Context): CategoryRepository {
         ConsistentRead: true,
       })
     );
-    return out.Item as Category | undefined;
+    return live(out.Item) as Category | undefined;
   }
 
   /** Up to `limit` children's ids, read consistently; every one when no limit. */
@@ -478,11 +493,9 @@ function categoryRepository(ctx: Context): CategoryRepository {
       return Number(out.Item?.['version'] ?? 0);
     },
 
-    async create(item, version) {
-      // A taken id is reported as such, not as whatever its parent check would say.
-      if ((await lookup(item.id)) !== undefined) return 'exists';
+    async create(item, rev, version) {
       const steps: Step[] = [
-        { write: { Put: { TableName: table, Item: childEntry(item, 1) } }, onFail: 'conflict' },
+        { write: { Put: { TableName: table, Item: childEntry(item, rev) } }, onFail: 'conflict' },
       ];
       // A new top-level category changes no one else's place in the tree.
       if (item.parentId === undefined) return steps;

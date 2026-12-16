@@ -176,7 +176,8 @@ partition and sort key that **projects ALL attributes**. The default names are `
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
 names must differ, and none may be an item field (such as `id`, or a redirect's `from`, `to` and
-`status`) or `kind`, `rev`, `version`, `articleId`, `refVersion`, `retired` or `incarnation`.
+`status`) or `kind`, `rev`, `version`, `articleId`, `refVersion`, `retired`, `incarnation` or
+`removed`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
@@ -214,12 +215,17 @@ item's `id` and `incarnation`, and `retired: true` once the item has moved to an
 membership is one article's reference to one term. Only a published article's memberships carry
 index keys, so a term's archive partition holds its published articles and nothing else. A term an
 article has referenced carries `refVersion`, which each new reference moves on.
+Removing an article, page, term or redirect leaves a tombstone at its key: `kind`, `rev` (one past
+the removed item's last) and `removed: true`, plus `from` for a redirect, and no index keys. Reads
+treat it as missing. It stays for good, one small item per removed id or path.
 
 ## Behaviour
 
 - **Revisions.** Every read returns `{ item, rev }`. `update`, `act` and `remove` take the `rev`
   that was read and return `conflict` when the item has changed since, so two editors cannot
-  overwrite each other.
+  overwrite each other. A removed item's id may be used again: the new item's revisions carry on
+  from the removed one's (it starts at 3 after an item removed at 1), so a `rev` read before the
+  remove never matches it, and a write with one returns `conflict`.
 - **Slugs.** A slug claim item is written in the same transaction as the item, so a slug cannot be
   taken twice. Article slugs are unique in the site; page slugs among their siblings. Changing
   the slug (or a page's parent) claims the new one and keeps the old claim, retired.
@@ -234,7 +240,7 @@ article has referenced carries `refVersion`, which each new reference moves on.
     take over a retired slug, on create or update, which drops the redirect. A slug another item
     holds as its current one is still `slug_taken`; of a takeover and a take-back racing for one
     slug, one wins and the other gets `slug_taken`.
-  - `remove` deletes the item and its current claim only. Its retired claims stay behind,
+  - `remove` deletes the item's current claim only. Its retired claims stay behind,
     resolve to nothing, and can be taken over. An item created later with the same id has a new
     `incarnation`, so they don't lead to it either.
   - A current slug resolves whenever it is the item's current one. A version before 0.4 drops the
@@ -247,8 +253,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
   origins is stored as its path, so a loop through it is caught; a path holds no `#fragment`, so
   the fragment is dropped. Any other URL is stored as it is. `get(path)` normalizes the path and reads strongly consistent. `remove(from, rev)` is
   conditioned on the revision, like the other repositories, and leaves redirects to the path as
-  they are. As for items, a path removed and given a redirect again starts at revision 1, so a
-  `rev` read before the removal still matches: re-read before removing. `list()` pages through every redirect by the path it comes from.
+  they are. As for items, a path removed and given a redirect again carries on from the removed
+  redirect's revisions. `list()` pages through every redirect by the path it comes from.
   - Chains collapse as content-core's `planRedirect` describes: with B→C stored, adding A→B
     stores A→C, and with A→B stored, adding a permanent B→C rewrites A→B to A→C. A temporary
     redirect is never collapsed through. `put` returns `self` for a redirect to its own path,
@@ -318,14 +324,15 @@ index. A process that writes (an admin API, the scheduled-publish job) also need
 `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem` and `dynamodb:ConditionCheckItem`
 on the table: writes are transactions, and DynamoDB checks each item's own action.
 
-## Upgrading from 0.2 to 0.5
+## Upgrading from 0.2 to 0.6
 
 Each version changes what is stored, so upgrade one step at a time, in this order, and deploy each
 step to every process using the table before the next.
 
 **Before you start.** Each step reserves more attribute names, and `createContentStore` throws a
 `RangeError` when `keyNames` uses one: `articleId` and `refVersion` (0.3), `retired` and
-`incarnation` (0.4), `from` and `to` (0.5). Rename the table's keys first if any clash. 0.3 and
+`incarnation` (0.4), `from` and `to` (0.5), `removed` (0.6). Rename the table's keys first if any
+clash. 0.3 and
 0.5 add `StoreError` values, so an exhaustive `switch` on `error` stops compiling until it handles
 them: that is the list of results the host must now show.
 
@@ -337,7 +344,7 @@ them: that is the list of results the host must now show.
 - 0.3 keeps an index of each article's terms (term memberships), and doesn't build it for articles
   0.2 wrote. Those articles are missing from archives, and their terms can be removed under them.
   A table holding 0.2 articles needs them copied: read every article and term with the 0.2 store
-  and import them into a new prefix with 0.5, as [Importing existing content](#importing-existing-content)
+  and import them into a new prefix with 0.6, as [Importing existing content](#importing-existing-content)
   describes, then point the host at the new prefix. Delete the old prefix's items once the new one
   is live.
 - A table with no 0.2 articles needs nothing.
@@ -364,6 +371,23 @@ them: that is the list of results the host must now show.
 - Look up path redirects before slugs when serving a request, and add an admin screen to manage
   them (see [Managing redirects](#managing-redirects)).
 - To roll back to 0.4, stop serving redirects; the items can stay.
+
+**0.5 to 0.6: revisions never reused.**
+
+- 0.6 leaves a tombstone where it removes an item or redirect, so an id or path used again carries
+  on from the removed one's revisions. 0.5 doesn't know tombstones: it reads one as a live item
+  with no fields. Its creates fail at a tombstoned id (`exists`, or `conflict` for a redirect),
+  it accepts a removed term or category as an article's term or a category's parent, it can
+  remove a tombstone (so that id or path starts again at revision 1), and a 0.5 redirect put that
+  looks up a tombstoned path throws.
+- So **move every reader to 0.6 before any writer**, as for 0.4, and **remove nothing while any
+  0.5 writer is still running**: switch all writers in one deploy, or hold removes until the last
+  0.5 writer is gone. Revisions are never reused from then on.
+- Items removed before 0.6 left no tombstone; an id or path reused after them starts at revision
+  1, as before.
+- To roll back to 0.5: move every writer back first, so no new tombstones appear; then delete the
+  tombstones; then move the readers. Tombstones have no index keys, so find them with a Scan
+  filtered on `removed = true` and a partition key beginning with the site's prefix.
 
 ## Development
 

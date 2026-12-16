@@ -452,6 +452,91 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
       expect(await articles.remove('a1', 1)).toEqual({ ok: false, error: 'not_found' });
     });
 
+    describe.each(['articles', 'pages'] as const)('%s at a removed id', (repo) => {
+      const input = (slug: string) =>
+        repo === 'articles' ? article('x1', slug) : page('x1', slug);
+
+      it('reads as missing everywhere, and refuses writes as not_found', async () => {
+        const s = (await store())[repo] as unknown as ContentStore['articles'];
+        await s.create(input('gone') as NewArticle, T0);
+        await s.update('x1', 1, { slug: 'gone-2' }, T1);
+        expect((await s.remove('x1', 2)).ok).toBe(true);
+        expect(await s.get('x1')).toBeUndefined();
+        expect(await s.getBySlug('gone-2')).toBeUndefined();
+        expect(await s.resolveSlug('gone')).toBeUndefined();
+        expect((await s.list('draft')).items).toEqual([]);
+        expect(await s.update('x1', 3, { title: 'Late' }, T2)).toEqual({
+          ok: false,
+          error: 'not_found',
+        });
+        expect(await s.act('x1', 3, { type: 'publish' }, author, T2)).toEqual({
+          ok: false,
+          error: 'not_found',
+        });
+        expect(await s.remove('x1', 3)).toEqual({ ok: false, error: 'not_found' });
+      });
+
+      it('carries revisions on, so a rev read before the remove never reaches the new item', async () => {
+        const s = (await store())[repo] as unknown as ContentStore['articles'];
+        await s.create(input('first') as NewArticle, T0);
+        expect((await s.remove('x1', 1)).ok).toBe(true);
+        const again = await s.create(input('second') as NewArticle, T1);
+        expect(again.ok && again.value.rev).toBe(3);
+        expect(await s.update('x1', 1, { title: 'Stale' }, T2)).toEqual({
+          ok: false,
+          error: 'conflict',
+        });
+        expect(await s.act('x1', 1, { type: 'publish' }, author, T2)).toEqual({
+          ok: false,
+          error: 'conflict',
+        });
+        expect(await s.remove('x1', 1)).toEqual({ ok: false, error: 'conflict' });
+        expect((await s.get('x1'))?.rev).toBe(3);
+        expect((await s.list('draft')).items.map((x) => x.item.id)).toEqual(['x1']);
+        // Removed again, it carries on once more.
+        expect((await s.remove('x1', 3)).ok).toBe(true);
+        const third = await s.create(input('third') as NewArticle, T3);
+        expect(third.ok && third.value.rev).toBe(5);
+      });
+    });
+
+    it('refuses a create over a tombstone when another create lands first', async () => {
+      const prefix = 'race-recreate';
+      const other = (await store(prefix)).articles;
+      await other.create(article('a1', 'first'), T0);
+      expect((await other.remove('a1', 1)).ok).toBe(true);
+      const { articles } = racing(prefix, TransactWriteCommand, () =>
+        other.create(article('a1', 'theirs'), T1)
+      );
+      expect(await articles.create(article('a1', 'mine'), T1)).toEqual({
+        ok: false,
+        error: 'exists',
+      });
+      expect((await other.get('a1'))?.item.slug).toBe('theirs');
+      expect(await other.getBySlug('mine')).toBeUndefined();
+    });
+
+    it('refuses a create over a tombstone that moved on since it was read', async () => {
+      const prefix = 'race-recreate-removed';
+      const other = (await store(prefix)).articles;
+      await other.create(article('a1', 'first'), T0);
+      expect((await other.remove('a1', 1)).ok).toBe(true);
+      // Between the read (tombstone at 2) and the write, an item comes and goes:
+      // it had rev 3 and leaves a tombstone at 4. Writing at 3 would reuse its rev.
+      const { articles } = racing(prefix, TransactWriteCommand, async () => {
+        const between = await other.create(article('a1', 'between'), T1);
+        expect(between.ok && between.value.rev).toBe(3);
+        expect((await other.remove('a1', 3)).ok).toBe(true);
+      });
+      expect(await articles.create(article('a1', 'mine'), T1)).toEqual({
+        ok: false,
+        error: 'exists',
+      });
+      expect(await other.get('a1')).toBeUndefined();
+      const again = await other.create(article('a1', 'later'), T2);
+      expect(again.ok && again.value.rev).toBe(5);
+    });
+
     it('refuses a delete when an edit lands between its read and write', async () => {
       const prefix = 'race-remove';
       const other = (await store(prefix)).articles;
