@@ -40,7 +40,9 @@ const packageDirResolver = {
 };
 
 const nodeBuiltinMessage =
-  'content-core and content-seo run in Lambda, edge runtimes and browsers: use web APIs, not Node built-ins.';
+  'content-core, content-seo and the content-tiptap renderer run in Lambda, edge runtimes and browsers: use web APIs, not Node built-ins.';
+const tiptapMessage =
+  'The renderer runs where the editor is not loaded: no @tiptap/* imports. Editor code goes outside src/render.';
 
 export default defineConfig(
   {
@@ -88,17 +90,25 @@ export default defineConfig(
       '@typescript-eslint/prefer-optional-chain': 'error',
     },
   },
-  // content-core and content-seo are pure logic shared by every runtime: no
-  // node:* or bare built-in imports, and no Buffer or process globals. Their
-  // tsconfigs also load no @types/node, so a slip fails the type check too.
+  // content-core, content-seo and the content-tiptap renderer are pure logic
+  // shared by every runtime: no node:* or bare built-in imports, no TipTap, and
+  // no Buffer or process globals. Their tsconfigs also load no @types/node, so a
+  // slip fails the type check too.
   {
-    files: ['packages/content-core/src/**/*.ts', 'packages/content-seo/src/**/*.ts'],
+    files: [
+      'packages/content-core/src/**/*.ts',
+      'packages/content-seo/src/**/*.ts',
+      'packages/content-tiptap/src/render/**/*.ts',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',
         {
           paths: builtinModules.map((name) => ({ name, message: nodeBuiltinMessage })),
-          patterns: [{ regex: '^node:', message: nodeBuiltinMessage }],
+          patterns: [
+            { regex: '^node:', message: nodeBuiltinMessage },
+            { regex: '^@tiptap/', message: tiptapMessage },
+          ],
         },
       ],
       'no-restricted-globals': [

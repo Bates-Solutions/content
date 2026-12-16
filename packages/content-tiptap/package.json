@@ -1,0 +1,46 @@
+{
+  "name": "@bates-solutions/content-tiptap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TipTap bindings for the Bates Solutions content libraries: a blocks-to-HTML renderer that runs in any runtime, and later the editor extensions",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./render": {
+      "types": "./dist/render/index.d.ts",
+      "import": "./dist/render/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "lint": "eslint src",
+    "lint:fix": "eslint src --fix",
+    "typecheck": "tsc --noEmit && tsc -p src/__tests__",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
+  },
+  "author": "Bates Solutions",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Bates-Solutions/content.git",
+    "directory": "packages/content-tiptap"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@bates-solutions/content-core": "^0.2.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

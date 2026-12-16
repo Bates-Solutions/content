@@ -1,0 +1,20 @@
+{
+  "name": "@bates-solutions/content-tiptap",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./render": "./src/render/index.ts"
+  },
+  "imports": {
+    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.0"
+  },
+  "exclude": [
+    "**/__tests__",
+    "dist",
+    "coverage",
+    "node_modules",
+    "vitest.config.ts",
+    "tsconfig*.json"
+  ]
+}
