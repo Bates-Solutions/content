@@ -191,6 +191,18 @@ describe('createAdminApi: create', () => {
     ).toBe(201);
   });
 
+  it.each(['status', 'scheduledFor', 'publishedAt', 'createdAt', 'updatedAt'])(
+    'refuses %s on create and update',
+    async (field) => {
+      const { call, seed } = setup();
+      const created = await call('ed', 'POST', '/articles', { ...article('a1'), [field]: NOW });
+      expect(created.body['issues']).toEqual([expect.objectContaining({ path: [field] })]);
+      const rev = await seed('a2', 'ed');
+      const updated = await call('ed', 'PATCH', '/articles/a2', { rev, [field]: NOW });
+      expect(updated.body['issues']).toEqual([expect.objectContaining({ path: [field] })]);
+    }
+  );
+
   it('refuses workflow fields and unknown fields with 422 issues', async () => {
     const { call } = setup();
     const refused = await call('ed', 'POST', '/articles', {
@@ -408,6 +420,46 @@ describe('createAdminApi: update', () => {
     await call('au', 'PATCH', '/articles/a1', { rev, slug: 'moved' });
     expect(urlChanged).not.toHaveBeenCalled();
     expect(published).toHaveBeenCalledTimes(1);
+  });
+
+  it('fires published for a move when there is urlFor but no urlChanged handler', async () => {
+    const fake = fakeStore();
+    const published = vi.fn((_item: ContentItem) => Promise.resolve());
+    const api = createAdminApi({
+      store: fake.store,
+      actor: () => editor,
+      clock: () => NOW,
+      events: { published },
+      urlFor: ({ item }) => `/${item.slug}`,
+    });
+    const send = async (method: string, path: string, payload: unknown) =>
+      JSON.parse(
+        (await api.handle({ method, path, query: {}, headers: {}, body: JSON.stringify(payload) }))
+          .body ?? ''
+      ) as { rev: number };
+    const created = await send('POST', '/articles', article('a1'));
+    const live = await send('POST', '/articles/a1/actions', {
+      rev: created.rev,
+      action: { type: 'publish' },
+    });
+    published.mockClear();
+    await send('PATCH', '/articles/a1', { rev: live.rev, slug: 'moved' });
+    expect(published).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a move when urlFor throws: 200, logged, announced as published', async () => {
+    const urlFor = vi.fn((_item: ContentItem): string => {
+      throw new Error('no route');
+    });
+    const { call, seed, published, urlChanged, log } = setup({ urlFor });
+    const rev = await seed('a1', 'au', 'published');
+    const moved = await call('au', 'PATCH', '/articles/a1', { rev, slug: 'moved' });
+    expect(moved).toMatchObject({ status: 200, body: { rev: rev + 1 } });
+    expect(urlChanged).not.toHaveBeenCalled();
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('urlFor failed for article a1: no route')
+    );
   });
 });
 

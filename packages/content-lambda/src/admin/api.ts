@@ -25,8 +25,9 @@ export interface AdminApiOptions {
   /** Fired after writes that change what the public sees. */
   events?: PublishEvents | undefined;
   /**
-   * An item's public URL. With it, a live item whose slug (or a page's parent)
-   * changes fires `urlChanged` with its old URL; without it, `published`.
+   * An item's public URL. With it and a `urlChanged` handler, a live item
+   * whose slug (or a page's parent) changes fires `urlChanged` with its old
+   * URL; otherwise it fires `published`.
    */
   urlFor?: ((item: ContentItem) => string) | undefined;
   clock?: Clock | undefined;

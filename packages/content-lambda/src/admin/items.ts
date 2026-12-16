@@ -16,7 +16,13 @@ import type {
   Stored,
 } from '@bates-solutions/content-dynamodb';
 import { storeError } from '../errors.js';
-import { type ContentItem, type Log, type PublishEvents, fireEvent } from '../events.js';
+import {
+  type ContentItem,
+  type Log,
+  type PublishEvents,
+  describeError,
+  fireEvent,
+} from '../events.js';
 import {
   type AdminRequest,
   type AdminResponse,
@@ -214,18 +220,31 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     const after = result.value.item;
     // An update never changes status, so this is a change to a live item.
     if (after.status === 'published') {
-      if (urlFor !== undefined && movedFrom(before.item, after)) {
-        await fireEvent(
-          'urlChanged',
-          events?.urlChanged,
-          [[tag(after), urlFor(tag(before.item))]],
-          log
-        );
+      const previousUrl = movedFrom(before.item, after) ? oldUrl(tag(before.item)) : undefined;
+      if (previousUrl !== undefined && events?.urlChanged !== undefined) {
+        await fireEvent('urlChanged', events.urlChanged, [[tag(after), previousUrl]], log);
       } else {
         await fireEvent('published', events?.published, [[tag(after)]], log);
       }
     }
     return json(200, result.value);
+  }
+
+  /**
+   * The item's URL before a move, from the host's `urlFor`. The write has
+   * happened, so a `urlFor` that throws is logged and the move is announced as
+   * a plain `published`.
+   */
+  function oldUrl(item: ContentItem): string | undefined {
+    if (urlFor === undefined) return undefined;
+    try {
+      return urlFor(item);
+    } catch (error) {
+      log(
+        `content-lambda: urlFor failed for ${item.kind} ${item.item.id}: ${describeError(error)}`
+      );
+      return undefined;
+    }
   }
 
   async function act(
