@@ -15,8 +15,8 @@ describe('bodyText', () => {
   });
 
   it('joins inline text and ignores marks', () => {
-    expect(bodyText(doc(p(text('Hot '), text('pickles', 'bold', link('/p')), text('!'))))).toBe(
-      'Hot pickles!'
+    expect(bodyText(doc(p(text('Hot '), text('sauce', 'bold', link('/p')), text('!'))))).toBe(
+      'Hot sauce!'
     );
   });
 
@@ -55,6 +55,13 @@ describe('bodyText', () => {
         )
       )
     ).toBe('a\n\nb');
+  });
+
+  it('keeps your own inline nodes with content in their line', () => {
+    const mention = node('mention', { id: 'u1' }, text('@bob'));
+    expect(bodyText(doc(p(text('Hi '), mention, text(' there')), p(text('Next'))))).toBe(
+      'Hi @bob there\n\nNext'
+    );
   });
 
   it('keeps the text of your own node types', () => {

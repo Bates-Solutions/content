@@ -167,6 +167,27 @@ describe('invalid bodies', () => {
     expect(() => renderBody(doc(deep))).toThrow(/nested deeper/);
   });
 
+  it('compares deeply nested mark attributes without overflowing', () => {
+    const deep = (): Record<string, unknown> => {
+      let value: Record<string, unknown> = {};
+      for (let i = 0; i < 20_000; i += 1) value = { d: value };
+      return value;
+    };
+    // Two separate objects, so the comparison has to walk them.
+    const one = { type: 'link', attrs: { href: '/a', extra: deep() } };
+    const two = { type: 'link', attrs: { href: '/a', extra: deep() } };
+    expect(render(p(text('a', one), text('b', two)))).toBe(
+      '<p><a href="/a">a</a><a href="/a">b</a></p>'
+    );
+  });
+
+  it('still joins marks whose attributes nest a little', () => {
+    const attrs = { href: '/a', data: { a: { b: { c: 1 } } } };
+    const one = { type: 'link', attrs };
+    const two = { type: 'link', attrs: JSON.parse(JSON.stringify(attrs)) as typeof attrs };
+    expect(render(p(text('a', one), text('b', two)))).toBe('<p><a href="/a">ab</a></p>');
+  });
+
   it('names where the problem is', () => {
     expect(() => renderBody({ type: 'doc', content: [{ type: '' }] } as never)).toThrow(
       /Invalid body at content\.0\.type/

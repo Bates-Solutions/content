@@ -33,9 +33,18 @@ function own<T>(map: Readonly<Record<string, T>> | undefined, type: string): T |
   return map !== undefined && Object.hasOwn(map, type) ? map[type] : undefined;
 }
 
+/**
+ * Deepest nesting compared in mark attributes. Real attributes are flat; the
+ * body's depth limit covers `content` only, so this stops a crafted attribute
+ * from overflowing the stack. Values nested deeper count as different, which at
+ * worst writes two elements where one would do.
+ */
+const MAX_ATTRIBUTE_DEPTH = 16;
+
 /** True when two JSON-like values are the same, key order ignored. */
-function sameValue(a: unknown, b: unknown): boolean {
+function sameValue(a: unknown, b: unknown, depth = 0): boolean {
   if (a === b) return true;
+  if (depth >= MAX_ATTRIBUTE_DEPTH) return false;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   const aKeys = Object.keys(a);
@@ -43,7 +52,7 @@ function sameValue(a: unknown, b: unknown): boolean {
   return aKeys.every(
     (key) =>
       Object.hasOwn(b, key) &&
-      sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+      sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], depth + 1)
   );
 }
 

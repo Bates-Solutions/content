@@ -9,11 +9,23 @@ function isInline(node: BodyNode): boolean {
   return node.type === 'text' || node.type === 'hardBreak' || node.content === undefined;
 }
 
+/**
+ * True when the children form one line of text: all inline, or with any text
+ * among them, so an inline node of your own with content (a mention) stays in
+ * its sentence.
+ */
+function isLine(children: BodyNode[]): boolean {
+  return (
+    children.every(isInline) ||
+    children.some((child) => child.type === 'text' || child.type === 'hardBreak')
+  );
+}
+
 function textOf(node: BodyNode): string {
   if (node.type === 'text') return node.text ?? '';
   if (node.type === 'hardBreak') return '\n';
   const children = node.content ?? [];
-  if (children.every(isInline)) return children.map(textOf).join('');
+  if (isLine(children)) return children.map(textOf).join('');
   const separator = LINE_PARENTS.has(node.type) ? '\n' : '\n\n';
   return children
     .map(textOf)
