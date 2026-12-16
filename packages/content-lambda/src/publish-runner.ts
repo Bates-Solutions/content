@@ -19,7 +19,18 @@ export interface PublishRunnerOptions {
   limit?: number | undefined;
   /** Store calls per kind in one run, so a backlog drains without a run going on forever. Default 10. */
   maxRounds?: number | undefined;
+  /**
+   * Milliseconds of the invocation to keep for announcing: no new store call
+   * starts once Lambda's remaining time is below this, except each kind's
+   * first. Default 10000.
+   */
+  reserveMs?: number | undefined;
   log?: Log | undefined;
+}
+
+/** The part of Lambda's context object the runner reads. */
+export interface InvocationContext {
+  getRemainingTimeInMillis?: (() => number) | undefined;
 }
 
 export interface PublishFailure {
@@ -92,17 +103,24 @@ interface Drained {
  */
 export function createPublishRunner(
   options: PublishRunnerOptions
-): (event?: unknown) => Promise<PublishRunResult> {
+): (event?: unknown, context?: InvocationContext) => Promise<PublishRunResult> {
   const limit = count('limit', options.limit, MAX_LIMIT, MAX_LIMIT);
   const maxRounds = count('maxRounds', options.maxRounds, 10, 1000);
+  const reserveMs = options.reserveMs ?? 10_000;
+  if (!Number.isFinite(reserveMs) || reserveMs < 0) {
+    throw new RangeError('content-lambda: reserveMs must be a number from 0 up');
+  }
   const clock = options.clock ?? systemClock;
   const log = options.log ?? (() => undefined);
   const { store, events } = options;
 
-  async function drain(repo: Repo, now: string): Promise<Drained> {
+  async function drain(repo: Repo, now: string, outOfTime: () => boolean): Promise<Drained> {
     const drained: Drained = { published: [], failed: new Map() };
     try {
       for (let round = 0; round < maxRounds; round++) {
+        // Stop in time to announce what was published: a timeout after the writes would lose
+        // those events for good, since the next run won't see the items as due.
+        if (round > 0 && outOfTime()) break;
         const result = await repo.publishDue(now, { limit });
         drained.published.push(...result.published);
         for (const { id, error } of result.failed) drained.failed.set(id, error);
@@ -140,14 +158,16 @@ export function createPublishRunner(
     await fireEvent('published', events.published, calls, log);
   }
 
-  return async () => {
+  return async (_event, context) => {
     const now = clock();
+    const remaining = context?.getRemainingTimeInMillis;
+    const outOfTime = (): boolean => remaining !== undefined && remaining() < reserveMs;
     const kinds = [
       ['article', store.articles],
       ['page', store.pages],
     ] as const;
     const drained: Drained[] = [];
-    for (const [, repo] of kinds) drained.push(await drain(repo, now));
+    for (const [, repo] of kinds) drained.push(await drain(repo, now, outOfTime));
     await Promise.all(
       kinds.map(([kind, repo], i) => announce(kind, repo, drained[i]?.published ?? []))
     );

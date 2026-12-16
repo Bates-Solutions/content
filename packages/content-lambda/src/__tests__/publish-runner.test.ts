@@ -202,6 +202,52 @@ describe('createPublishRunner', () => {
     await createPublishRunner({ store: storeOf(articles), events: { published }, clock })();
     expect(published).toHaveBeenCalledTimes(25);
     expect(peak).toBe(10);
+
+    let reading = 0;
+    let readPeak = 0;
+    const slow = repo([{ published: many, failed: [] }]);
+    slow.get.mockImplementation(async (id: string) => {
+      reading++;
+      readPeak = Math.max(readPeak, reading);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      reading--;
+      return { item: article(id), rev: 1 };
+    });
+    await createPublishRunner({ store: storeOf(slow), events: { published }, clock })();
+    expect(slow.get).toHaveBeenCalledTimes(25);
+    expect(readPeak).toBe(10);
+  });
+
+  it('starts no new round once the invocation is short of the reserve', async () => {
+    const full = (p: string) => ({ published: ids(p, 2), failed: [] });
+    const articles = repo([full('a'), full('b'), full('c')]);
+    const pages = repo<Page>([full('p'), full('q')]);
+    let left = 30_000;
+    const context = {
+      getRemainingTimeInMillis: () => {
+        left -= 15_000;
+        return left;
+      },
+    };
+    const result = await createPublishRunner({
+      store: storeOf(articles, pages),
+      limit: 2,
+      reserveMs: 10_000,
+      clock,
+    })(undefined, context);
+    // Articles: round 1 always, round 2 at 15s left, then 0s left stops it. Pages: round 1 only.
+    expect(result.published.articles).toEqual([...ids('a', 2), ...ids('b', 2)]);
+    expect(result.published.pages).toEqual(ids('p', 2));
+  });
+
+  it('ignores the reserve without a Lambda context', async () => {
+    const full = (p: string) => ({ published: ids(p, 2), failed: [] });
+    const articles = repo([full('a'), full('b'), { published: [], failed: [] }]);
+    const result = await createPublishRunner({ store: storeOf(articles), limit: 2, clock })(
+      undefined,
+      {}
+    );
+    expect(result.published.articles).toHaveLength(4);
   });
 
   it('stops at maxRounds per kind', async () => {
@@ -323,6 +369,8 @@ describe('createPublishRunner', () => {
     [{ maxRounds: 0 }],
     [{ maxRounds: 1001 }],
     [{ maxRounds: Number.NaN }],
+    [{ reserveMs: -1 }],
+    [{ reserveMs: Number.NaN }],
   ])('refuses %j', (options) => {
     expect(() => createPublishRunner({ store: storeOf(repo([])), ...options })).toThrow(RangeError);
   });

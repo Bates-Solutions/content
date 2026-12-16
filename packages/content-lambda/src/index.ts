@@ -4,6 +4,7 @@ export {
   type PublishFailure,
   type PublishRunResult,
   type PublishRunnerOptions,
+  type InvocationContext,
   PublishRunError,
   createPublishRunner,
 } from './publish-runner.js';

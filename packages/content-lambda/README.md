@@ -49,6 +49,11 @@ itself throws: the other kind still drains, and everything published is announce
 throw. The error's `result` says what the run did. Index reads are eventually consistent, so an
 item can take a run or two to show up.
 
+A run stops starting store calls once fewer than `reserveMs` (default 10 seconds) of the
+invocation are left, so it has time to announce what it published; the rest waits for the next run.
+Give the function a timeout well above that, such as 60 seconds. Overlapping runs are safe, since
+each publish is a conditional write, but a reserved concurrency of 1 keeps them from racing.
+
 Schedule it with EventBridge Scheduler, for example in Terraform:
 
 ```hcl
@@ -71,6 +76,7 @@ resource "aws_scheduler_schedule" "publish" {
 | `clock`     | system clock | Returns the current time as an ISO timestamp           |
 | `limit`     | `100`        | Items per store call, 1 to 100                         |
 | `maxRounds` | `10`         | Store calls per kind in one run, 1 to 1000             |
+| `reserveMs` | `10000`      | Invocation time kept for announcing, see above         |
 | `log`       | none         | Takes a line for each failure the run recovers from    |
 
 The function needs `dynamodb:Query` on the table's `gsi1` index (or your `keyNames.gsi1`) and
