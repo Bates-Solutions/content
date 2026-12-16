@@ -5,7 +5,8 @@ site needs on a schedule or behind an API, over a
 [`@bates-solutions/content-dynamodb`](https://jsr.io/@bates-solutions/content-dynamodb) store. The
 host keeps its own infrastructure, auth and table: a factory takes a store and returns a handler.
 
-This release has the scheduled-publish runner. The admin write API and the redirect lookup follow.
+This release has the scheduled-publish runner and the admin API for articles and pages. The admin
+API for terms and redirects, and the redirect lookup, follow.
 
 ```bash
 npx jsr add @bates-solutions/content-lambda @bates-solutions/content-dynamodb
@@ -85,12 +86,94 @@ memberships in a transaction, which DynamoDB authorises as `PutItem` per item; p
 changes which terms an article has, so it needs no `UpdateItem` or `DeleteItem`. Add
 `dynamodb:GetItem` when you pass a `published` handler: the runner reads each item back for it.
 
+## Admin API
+
+`createAdminApi` is the write API an admin screen calls: articles and pages, through content-core's
+schemas and workflow. Mount it behind an API Gateway HTTP API or a Lambda function URL (payload
+format 2.0).
+
+```ts
+import { createAdminApi } from '@bates-solutions/content-lambda';
+import type { EditorialRole } from '@bates-solutions/content-core';
+
+const roles: readonly EditorialRole[] = ['contributor', 'author', 'editor'];
+
+const api = createAdminApi({
+  store,
+  // The host authenticates: here a JWT authorizer verified a Cognito token, and the role is a
+  // custom claim. Return undefined for 401.
+  actor: ({ authorizer }) => {
+    const claims = authorizer?.jwt?.claims;
+    const role = claims?.['custom:role'];
+    return typeof claims?.['sub'] === 'string' && roles.includes(role as EditorialRole)
+      ? { authorId: claims['sub'], role: role as EditorialRole }
+      : undefined;
+  },
+  events,
+  urlFor: ({ kind, item }) =>
+    `https://example.com/${kind === 'article' ? 'blog/' : ''}${item.slug}`,
+  basePath: '/admin',
+  log: console.warn,
+});
+
+export const handler = api.handler;
+```
+
+`api.handle(request)` takes and returns plain objects (`AdminRequest`, `AdminResponse`), for tests
+or another server. CORS is left to API Gateway.
+
+| Method and path                      | Does                                 | Success                  |
+| ------------------------------------ | ------------------------------------ | ------------------------ |
+| `GET /{kind}?status=&limit=&cursor=` | One status's items, newest first     | 200 `{ items, cursor? }` |
+| `GET /{kind}/{id}`                   | One item                             | 200 `{ item, rev }`      |
+| `POST /{kind}`                       | Creates a draft                      | 201 `{ item, rev }`      |
+| `PATCH /{kind}/{id}`                 | Changes content fields               | 200 `{ item, rev }`      |
+| `POST /{kind}/{id}/actions`          | A workflow action, `{ rev, action }` | 200 `{ item, rev }`      |
+| `DELETE /{kind}/{id}?rev=`           | Removes an item that isn't live      | 204                      |
+
+`{kind}` is `articles` or `pages`; `action` is `{ type }` for `submit`, `return`, `unschedule`,
+`publish`, `unpublish`, `archive` and `restore`, and `{ type: 'schedule', at }`.
+
+- **Revisions.** Every write sends the `rev` it read, in the body (the query for `DELETE`) or as
+  `If-Match`. A stale one is 409 and never overwrites; a missing one is 428.
+- **Fields.** `POST` takes the item's content fields, and an `id` (a UUID when left out).
+  `ownerId` is the actor, and only an editor may name another owner. `PATCH` takes the fields to
+  change; `null` clears an optional one. `status`, `scheduledFor`, `publishedAt` and the audit
+  times change only through actions, and `id` and `ownerId` never: sending them is 422, as is an
+  unknown field.
+- **Who may do what.** Actions follow content-core's workflow. Editors change any item; authors
+  their own; contributors their own while it is a draft or in review. An item that is published or
+  scheduled must be unpublished or unscheduled before it is removed (409 `live`); then editors
+  remove any item, and authors and contributors only their own drafts.
+- **Events.** `publish` fires `published`; `unpublish`, or `archive` from published, fires
+  `unpublished`. A change to a published item fires `published`, or `urlChanged` with the old URL
+  when its slug (or a page's parent) changed and `urlFor` is given.
+
+Errors are JSON, `{ error }` plus `issues`, `missing` or `message` where they apply:
+
+| Status | `error`                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------- |
+| 400    | `bad_request`: bad JSON, query, path or `rev`                                                        |
+| 401    | `unauthorized`: `actor` returned nothing                                                             |
+| 403    | `forbidden`                                                                                          |
+| 404    | `not_found`                                                                                          |
+| 405    | `method_not_allowed`, with `Allow`                                                                   |
+| 409    | `conflict`, `exists`, `slug_taken`, `live`                                                           |
+| 413    | `payload_too_large`: over `maxBodyBytes` (default 1 MiB)                                             |
+| 422    | `invalid` (with `issues`), `term_missing` (with `missing`), `invalid_transition`, `invalid_schedule` |
+| 428    | `rev_required`                                                                                       |
+| 500    | `internal`: logged, never detailed                                                                   |
+
+The function needs `dynamodb:Query` on the `gsi1` index, and `dynamodb:GetItem`, `PutItem`,
+`UpdateItem` and `DeleteItem` on the table: saving an article that references a new term updates
+the term, and removing an item or a term reference deletes records.
+
 ## Publish events
 
 The handlers take `PublishEvents`, an object with optional `published`, `unpublished` and
 `urlChanged` handlers. Each receives a `ContentItem`, `{ kind: 'article', item }` or
 `{ kind: 'page', item }`, so one handler can build the URL for both. The runner fires `published`;
-the admin API will fire all three.
+the admin API fires all three.
 
 A handler that throws or rejects is logged and never fails the write that raised it. The shape
 matches content-indexnow's hook, so it passes straight in:

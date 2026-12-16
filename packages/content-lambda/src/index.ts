@@ -8,3 +8,15 @@ export {
   PublishRunError,
   createPublishRunner,
 } from './publish-runner.js';
+export { type AdminApi, type AdminApiOptions, createAdminApi } from './admin/api.js';
+export { canEdit, canRemove } from './admin/items.js';
+export { ERROR_STATUS } from './errors.js';
+export {
+  type AdminRequest,
+  type AdminResponse,
+  type Authorizer,
+  type HttpApiEvent,
+  type HttpApiResult,
+  toAdminRequest,
+  toHttpResult,
+} from './http.js';

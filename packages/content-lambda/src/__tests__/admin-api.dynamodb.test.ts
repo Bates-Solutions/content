@@ -1,0 +1,146 @@
+import type { Actor } from '@bates-solutions/content-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type AdminApi, type ContentItem, createAdminApi } from '../index.js';
+import { type LocalStore, createLocalStore, endpoint } from './local-table.js';
+
+const T0 = '2026-12-16T12:00:00.000Z';
+const LATER = '2026-12-17T12:00:00.000Z';
+const body = { type: 'doc', content: [{ type: 'paragraph', content: [] }] };
+const actors: Record<string, Actor> = {
+  co: { authorId: 'au-1', role: 'contributor' },
+  ed: { authorId: 'ed-1', role: 'editor' },
+};
+
+describe.skipIf(endpoint === undefined)('admin API (DynamoDB Local)', () => {
+  let local: LocalStore;
+  let api: AdminApi;
+  const events: string[] = [];
+
+  beforeAll(async () => {
+    local = await createLocalStore();
+    const record =
+      (name: string) =>
+      ({ kind, item }: ContentItem) => {
+        events.push(`${name} ${kind}:${item.id}:${item.status}`);
+        return Promise.resolve();
+      };
+    api = createAdminApi({
+      store: local.store,
+      actor: (request) => actors[request.headers['x-actor'] ?? ''],
+      events: { published: record('published'), unpublished: record('unpublished') },
+      clock: () => T0,
+    });
+  });
+
+  afterAll(async () => {
+    await local.drop();
+  });
+
+  async function call(who: string, method: string, path: string, payload?: unknown, query = {}) {
+    const response = await api.handle({
+      method,
+      path,
+      query,
+      headers: { 'x-actor': who },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+    const parsed = (response.body === undefined ? {} : JSON.parse(response.body)) as {
+      rev: number;
+      item: { status: string };
+      error?: string;
+    };
+    return { status: response.status, ...parsed };
+  }
+
+  it('takes an article from a contributor draft through review, schedule, publish and unpublish', async () => {
+    const created = await call('co', 'POST', '/articles', {
+      id: 'post',
+      slug: 'post',
+      title: 'Post',
+      body,
+      authorIds: ['au-1'],
+      categoryIds: [],
+      tagIds: [],
+    });
+    expect(created).toMatchObject({ status: 201, item: { status: 'draft', ownerId: 'au-1' } });
+
+    const submitted = await call('co', 'POST', '/articles/post/actions', {
+      rev: created.rev,
+      action: { type: 'submit' },
+    });
+    expect(submitted.item.status).toBe('in_review');
+
+    const forbidden = await call('co', 'POST', '/articles/post/actions', {
+      rev: submitted.rev,
+      action: { type: 'publish' },
+    });
+    expect(forbidden).toMatchObject({ status: 403, error: 'forbidden' });
+
+    const scheduled = await call('ed', 'POST', '/articles/post/actions', {
+      rev: submitted.rev,
+      action: { type: 'schedule', at: LATER },
+    });
+    expect(scheduled.item.status).toBe('scheduled');
+
+    const stale = await call('ed', 'POST', '/articles/post/actions', {
+      rev: submitted.rev,
+      action: { type: 'publish' },
+    });
+    expect(stale).toMatchObject({ status: 409, error: 'conflict' });
+
+    const published = await call('ed', 'POST', '/articles/post/actions', {
+      rev: scheduled.rev,
+      action: { type: 'publish' },
+    });
+    expect(published).toMatchObject({
+      status: 200,
+      item: { status: 'published', publishedAt: T0 },
+    });
+
+    const live = await call('ed', 'DELETE', '/articles/post', undefined, {
+      rev: String(published.rev),
+    });
+    expect(live).toMatchObject({ status: 409, error: 'live' });
+
+    const unpublished = await call('ed', 'POST', '/articles/post/actions', {
+      rev: published.rev,
+      action: { type: 'unpublish' },
+    });
+    expect(unpublished.item.status).toBe('draft');
+
+    const removed = await call('ed', 'DELETE', '/articles/post', undefined, {
+      rev: String(unpublished.rev),
+    });
+    expect(removed.status).toBe(204);
+    expect(await local.store.articles.get('post')).toBeUndefined();
+    expect(events).toEqual(['published article:post:published', 'unpublished article:post:draft']);
+  });
+
+  it('refuses a stale rev on update, and a term that does not exist', async () => {
+    const created = await call('ed', 'POST', '/pages', {
+      id: 'about',
+      slug: 'about',
+      title: 'About',
+      body,
+    });
+    const first = await call('ed', 'PATCH', '/pages/about', {
+      rev: created.rev,
+      title: 'About us',
+    });
+    expect(first.status).toBe(200);
+    const second = await call('ed', 'PATCH', '/pages/about', { rev: created.rev, title: 'Lost' });
+    expect(second).toMatchObject({ status: 409, error: 'conflict' });
+    expect((await local.store.pages.get('about'))?.item.title).toBe('About us');
+
+    const missing = await call('ed', 'POST', '/articles', {
+      id: 'tagged',
+      slug: 'tagged',
+      title: 'Tagged',
+      body,
+      authorIds: ['au-1'],
+      categoryIds: [],
+      tagIds: ['nope'],
+    });
+    expect(missing).toMatchObject({ status: 422, error: 'term_missing' });
+  });
+});

@@ -1,20 +1,8 @@
-import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Actor } from '@bates-solutions/content-core';
-import {
-  type ContentStore,
-  DEFAULT_KEY_NAMES,
-  createContentStore,
-} from '@bates-solutions/content-dynamodb';
+import type { ContentStore } from '@bates-solutions/content-dynamodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type ContentItem, createPublishRunner } from '../index.js';
-
-// DynamoDB Local, as in content-dynamodb: set DYNAMODB_ENDPOINT to run these.
-// CI runs the service and must not skip them.
-const endpoint = process.env['DYNAMODB_ENDPOINT'];
-if (endpoint === undefined && process.env['CI'] !== undefined) {
-  throw new Error('DYNAMODB_ENDPOINT is not set: CI must run the DynamoDB integration tests');
-}
+import { type LocalStore, createLocalStore, endpoint } from './local-table.js';
 
 const T0 = '2026-12-16T12:00:00.000Z';
 const SOON = '2026-12-16T12:30:00.000Z';
@@ -24,52 +12,16 @@ const editor: Actor = { authorId: 'au-1', role: 'editor' };
 const body = { type: 'doc' as const, content: [{ type: 'paragraph', content: [] }] };
 
 describe.skipIf(endpoint === undefined)('publish runner (DynamoDB Local)', () => {
-  const names = DEFAULT_KEY_NAMES;
-  const tableName = `content-lambda-test-${crypto.randomUUID()}`;
-  let raw: DynamoDBClient;
+  let local: LocalStore;
   let store: ContentStore;
 
   beforeAll(async () => {
-    raw = new DynamoDBClient({
-      ...(endpoint === undefined ? {} : { endpoint }),
-      region: 'local',
-      credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
-    });
-    await raw.send(
-      new CreateTableCommand({
-        TableName: tableName,
-        BillingMode: 'PAY_PER_REQUEST',
-        AttributeDefinitions: [names.pk, names.sk, names.gsi1pk, names.gsi1sk].map((name) => ({
-          AttributeName: name,
-          AttributeType: 'S',
-        })),
-        KeySchema: [
-          { AttributeName: names.pk, KeyType: 'HASH' },
-          { AttributeName: names.sk, KeyType: 'RANGE' },
-        ],
-        GlobalSecondaryIndexes: [
-          {
-            IndexName: names.gsi1,
-            KeySchema: [
-              { AttributeName: names.gsi1pk, KeyType: 'HASH' },
-              { AttributeName: names.gsi1sk, KeyType: 'RANGE' },
-            ],
-            Projection: { ProjectionType: 'ALL' },
-          },
-        ],
-      })
-    );
-    store = createContentStore({
-      client: DynamoDBDocumentClient.from(raw),
-      tableName,
-      prefix: 'site',
-    });
-    await store.authors.create({ id: 'au-1', slug: 'au-1', name: 'Author' });
+    local = await createLocalStore();
+    store = local.store;
   });
 
   afterAll(async () => {
-    await raw.send(new DeleteTableCommand({ TableName: tableName }));
-    raw.destroy();
+    await local.drop();
   });
 
   async function scheduleArticle(id: string, at: string): Promise<void> {
