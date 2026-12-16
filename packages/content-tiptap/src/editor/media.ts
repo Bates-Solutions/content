@@ -8,6 +8,7 @@ import {
 } from '../render/blocks/embed.js';
 import { figureAttributes, figureElement } from '../render/blocks/figure.js';
 import { videoAttributes, videoElement } from '../render/blocks/video.js';
+import { httpsUrl } from '../render/html.js';
 import { blockNode } from './block.js';
 
 /** What `setFigure` takes. Only `src` is required. */
@@ -89,7 +90,8 @@ const TEXT_NODE = 3;
 /**
  * True for a figure in the shape the renderer writes: one image and at most one
  * caption, nothing else, not even loose text. Any other figure, a gallery or
- * one holding text, is read as its parts, so nothing pasted is lost.
+ * one holding text, is read as its parts, so no image or text is lost. The
+ * caption is plain text: a link or formatting in it keeps only its text.
  */
 function simpleFigure(element: HTMLElement): boolean {
   const looseText = [...element.childNodes].some(
@@ -148,7 +150,7 @@ export const Video: Node = blockNode({
     autoplay: false,
   },
   read: (element) => ({
-    src: attribute(element, 'src') ?? attribute(element.querySelector('source[src]'), 'src'),
+    src: attribute(element, 'src') ?? videoSource(element),
     poster: attribute(element, 'poster'),
     width: attribute(element, 'width'),
     height: attribute(element, 'height'),
@@ -167,6 +169,14 @@ export const Video: Node = blockNode({
   },
 });
 
+/** The first `<source>` with an https URL, or else the first one, which the validator refuses. */
+function videoSource(element: HTMLElement): string | null {
+  const sources = [...element.querySelectorAll('source[src]')].map((source) =>
+    attribute(source, 'src')
+  );
+  return sources.find((src) => httpsUrl(src) !== undefined) ?? sources[0] ?? null;
+}
+
 /** A video player from an allowed provider, in an iframe whose URL the provider builds. */
 export function embedNode(extra: readonly EmbedProvider[] = []): Node {
   const providers = embedProviders(extra);
@@ -174,12 +184,18 @@ export function embedNode(extra: readonly EmbedProvider[] = []): Node {
     name: 'embed',
     tag: 'iframe[src]',
     defaults: { provider: null, id: null, title: null, width: null, height: null },
-    read: (element) => ({
-      ...matchEmbed(attribute(element, 'src'), providers),
-      title: attribute(element, 'title'),
-      width: attribute(element, 'width'),
-      height: attribute(element, 'height'),
-    }),
+    read: (element) => {
+      const ref = matchEmbed(attribute(element, 'src'), providers);
+      const title = attribute(element, 'title');
+      // The renderer writes the provider's title for an embed with none: read it back as none.
+      const fallback = ref && (providers.get(ref.provider)?.title ?? ref.provider);
+      return {
+        ...ref,
+        title: title === fallback ? null : title,
+        width: attribute(element, 'width'),
+        height: attribute(element, 'height'),
+      };
+    },
     clean: (value) => embedAttributes(value, providers),
     render: (attrs) => embedElement(attrs, providers),
   }).extend({

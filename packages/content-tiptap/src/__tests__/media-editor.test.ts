@@ -174,6 +174,20 @@ describe('media blocks in the editor', () => {
     expect(stored).toContain('Body text');
   });
 
+  it('reads the first https source of a pasted video', () => {
+    const e = open(
+      '<video><source src="http://cdn.test/v.mp4"><source src="https://cdn.test/v.webm"></video>'
+    );
+    expect(blocks(e)[0]?.attrs?.['src']).toBe('https://cdn.test/v.webm');
+  });
+
+  it('reads back an untitled embed as untitled', () => {
+    const untitled = doc(node('embed', { ...EMBED, title: null }));
+    const html = renderBody(untitled);
+    expect(html).toContain('title="YouTube video"');
+    expect(json(open(html))).toEqual(untitled);
+  });
+
   it('turns off autoplay on a pasted video with sound', () => {
     const e = open('<video src="https://cdn.test/v.mp4" autoplay></video>');
     expect(blocks(e)[0]?.attrs?.['autoplay']).toBe(false);
@@ -263,10 +277,13 @@ describe('the normaliser', () => {
     e.chain().setNodeSelection(at).updateAttributes(type, attrs).run();
   }
 
-  it('removes a figure given a bad src by updateAttributes', () => {
+  it('keeps a figure given a bad src by updateAttributes, which the renderer leaves out', () => {
     const e = open(MEDIA);
     update(e, 'figure', { src: 'javascript:alert(1)' });
-    expect(blocks(e).map((b) => b.type)).toEqual(['video', 'embed', 'paragraph']);
+    expect(blocks(e).map((b) => b.type)).toEqual(['figure', 'video', 'embed', 'paragraph']);
+    expect(blocks(e)[0]?.attrs?.['src']).toBe('javascript:alert(1)');
+    expect(e.getHTML()).toContain('<div data-dropped="figure"></div>');
+    expect(renderBody(json(e))).not.toContain('javascript');
   });
 
   it('corrects a video set to autoplay with sound', () => {
@@ -275,10 +292,11 @@ describe('the normaliser', () => {
     expect(blocks(e)[1]?.attrs).toMatchObject({ muted: false, autoplay: false });
   });
 
-  it('removes an embed moved to an unknown provider', () => {
+  it('keeps an embed moved to an unknown provider, which the renderer leaves out', () => {
     const e = open(MEDIA);
     update(e, 'embed', { provider: 'evil' });
-    expect(blocks(e).map((b) => b.type)).toEqual(['figure', 'video', 'paragraph']);
+    expect(blocks(e)[2]).toEqual(node('embed', { ...EMBED, provider: 'evil' }));
+    expect(renderBody(json(e))).not.toContain('<iframe');
   });
 
   it('corrects a bad size and a blank caption', () => {
@@ -294,22 +312,26 @@ describe('the normaliser', () => {
       { type: 'embed', attrs: { provider: 'youtube', id: 'nope' } },
     ]);
     const stored = blocks(e);
-    expect(stored.filter((b) => b.type === 'embed')).toEqual([]);
+    expect(stored.find((b) => b.type === 'embed')?.attrs).toMatchObject({ id: 'nope' });
+    expect(renderBody(json(e))).not.toContain('<iframe');
     expect(stored.find((b) => b.type === 'video')?.attrs).toMatchObject({
       src: 'https://cdn.test/v.mp4',
       autoplay: false,
     });
   });
 
-  it('removes the only block and leaves a valid document', () => {
-    const e = open(doc(node('embed', EMBED)));
-    update(e, 'embed', { id: '' });
-    expect(json(e)).toEqual(doc(p()));
+  it('keeps an embed from a provider this editor lacks through later changes', () => {
+    const clip = { provider: 'clips', id: 'abc', title: null, width: null, height: null };
+    const e = open(doc(node('embed', clip), p(text('a'))));
+    e.commands.setContent(editorContent(doc(node('embed', clip), p(text('b')))));
+    e.commands.insertContentAt(e.state.doc.content.size, { type: 'paragraph' });
+    expect(blocks(e)[0]).toEqual(node('embed', clip));
   });
 
   it('undoes a correction with the change that caused it', () => {
     const e = open(MEDIA);
-    update(e, 'figure', { src: 'javascript:alert(1)' });
+    update(e, 'video', { muted: false });
+    expect(blocks(e)[1]?.attrs).toMatchObject({ autoplay: false });
     e.commands.undo();
     expect(json(e)).toEqual(MEDIA);
   });
@@ -322,14 +344,12 @@ describe('the normaliser', () => {
 });
 
 describe('a stored block the renderer drops', () => {
-  it('shows as an empty placeholder until the document changes', () => {
+  it('is kept, shown as an empty placeholder, when the document changes', () => {
     const e = open(doc(node('embed', { provider: 'evil', id: 'x' }), p(text('a'))));
     expect(e.getHTML()).toBe('<div data-dropped="embed"></div><p>a</p>');
-    // Moving the cursor changes nothing, so nothing is corrected.
-    e.commands.setTextSelection(e.state.doc.content.size - 1);
-    expect(blocks(e).map((b) => b.type)).toEqual(['embed', 'paragraph']);
     e.commands.insertContentAt(e.state.doc.content.size, { type: 'paragraph' });
-    expect(blocks(e).map((b) => b.type)).toEqual(['paragraph', 'paragraph']);
+    expect(blocks(e).map((b) => b.type)).toEqual(['embed', 'paragraph', 'paragraph']);
+    expect(e.getHTML()).toContain('<div data-dropped="embed"></div>');
   });
 });
 

@@ -24,29 +24,28 @@ function stored(node: ProseMirrorNode, attrs: object): boolean {
 /**
  * Keeps every block of one type in the form the renderer writes. After any
  * change to the document, in the same undo step, a block whose attributes are
- * not in stored form is corrected, and one the renderer would drop is removed.
- * This catches what parse rules and commands can't: `updateAttributes`,
- * `insertContent` with raw JSON, and other extensions' paste handlers.
+ * not in stored form is corrected. This catches what parse rules and commands
+ * can't: `updateAttributes`, `insertContent` with raw JSON, and other
+ * extensions' paste handlers.
+ *
+ * A block the renderer would drop is left as it is, shown as a placeholder.
+ * The renderer leaves it out of the page anyway, and deleting it would lose
+ * content for good when the editor knows fewer embed providers than the
+ * renderer that publishes it.
  */
 function normaliser(name: string, clean: (attrs: unknown) => object | undefined): Plugin {
   return new Plugin({
     appendTransaction(transactions, _old, state) {
       if (!transactions.some((transaction) => transaction.docChanged)) return null;
-      const changes: { pos: number; node: ProseMirrorNode; attrs: object | undefined }[] = [];
+      const tr = state.tr;
       state.doc.descendants((node, pos) => {
         if (node.type.name !== name) return true;
         const attrs = clean(node.attrs);
-        if (attrs === undefined || !stored(node, attrs)) changes.push({ pos, node, attrs });
+        // An atom's size doesn't depend on its attributes, so positions stay put.
+        if (attrs !== undefined && !stored(node, attrs)) tr.setNodeMarkup(pos, undefined, attrs);
         return false;
       });
-      if (changes.length === 0) return null;
-      const tr = state.tr;
-      // Last first, so a removal doesn't move the positions still to change.
-      for (const { pos, node, attrs } of changes.reverse()) {
-        if (attrs === undefined) tr.delete(pos, pos + node.nodeSize);
-        else tr.setNodeMarkup(pos, undefined, attrs);
-      }
-      return tr;
+      return tr.docChanged ? tr : null;
     },
   });
 }
@@ -69,7 +68,7 @@ export interface BlockNodeConfig<A extends object> {
  * A leaf block node held to the renderer's rules everywhere it can enter the
  * document: pasted HTML goes through `clean`, it shows with the renderer's
  * markup, and the normaliser corrects any other change. A stored block the
- * renderer drops shows as an empty `<div data-dropped="name">`.
+ * renderer drops is kept, and shows as an empty `<div data-dropped="name">`.
  */
 export function blockNode<A extends object>(config: BlockNodeConfig<A>): Node {
   const { name, clean } = config;

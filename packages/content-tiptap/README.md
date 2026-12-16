@@ -74,7 +74,8 @@ How they behave:
 - **Media blocks** are held to the renderer's rules however they get in. Pasted HTML is read into
   the stored form, the insert commands refuse what the renderer would drop, and after any other
   change (`updateAttributes`, raw JSON through `insertContent`) a block is corrected in the same
-  undo step, or removed when the renderer would drop it.
+  undo step. A stored block the renderer would drop is kept and shows as an empty
+  `<div data-dropped>`, so an embed from a provider the editor doesn't know isn't lost.
 
 Options:
 
