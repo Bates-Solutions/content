@@ -111,6 +111,8 @@ describe('contentExtensions in an editor', () => {
     const e = open(doc(p(text('word'))));
     expect(e.chain().selectAll().toggleLink({ href: 'javascript:alert(1)' }).run()).toBe(false);
     expect(e.chain().selectAll().toggleLink({ href: 'example.com' }).run()).toBe(false);
+    expect(e.chain().selectAll().toggleLink().run()).toBe(false);
+    expect(json(e)).toEqual(doc(p(text('word'))));
     expect(e.chain().selectAll().toggleLink({ href: 'https://x.test' }).run()).toBe(true);
   });
 
@@ -171,6 +173,41 @@ describe('contentExtensions in an editor', () => {
   ])('stores a pasted code block class %j as language %j', (className, language) => {
     const body = json(open(`<pre><code class="${className}">x</code></pre>`));
     expect(body.content[0]?.attrs?.['language'] ?? null).toBe(language);
+  });
+
+  it('removes a link with toggleLink and no href', () => {
+    const e = open(doc(p(text('word', link('https://x.test')))));
+    expect(e.chain().selectAll().toggleLink().run()).toBe(true);
+    expect(json(e)).toEqual(doc(p(text('word'))));
+  });
+
+  it('corrects a code block language set by a command', () => {
+    const e = open(doc(p(text('x'))));
+    e.commands.setCodeBlock({ language: 'TypeScript' });
+    expect(json(e).content[0]?.attrs?.['language']).toBe('typescript');
+    e.commands.updateAttributes('codeBlock', { language: '"><img src=x>' });
+    expect(json(e).content[0]?.attrs?.['language']).toBe(null);
+  });
+
+  it('corrects the language of a code block pasted from VS Code', () => {
+    const e = open(doc(p()));
+    const data: Record<string, string> = {
+      'text/plain': 'let a = 1;',
+      'vscode-editor-data': JSON.stringify({ mode: 'TypeScript' }),
+    };
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', {
+      value: { getData: (type: string) => data[type] ?? '', types: Object.keys(data), files: [] },
+    });
+    e.view.dom.dispatchEvent(event);
+    const block = json(e).content.find((n: BodyNode) => n.type === 'codeBlock');
+    expect(block?.attrs?.['language']).toBe('typescript');
+  });
+
+  it('shows a stored code block language the renderer drops with no class', () => {
+    const body = doc(node('codeBlock', { language: 'TypeScript' }, text('x')));
+    expect(open(body).getHTML()).toBe('<pre><code>x</code></pre>');
+    expect(renderBody(body)).toBe('<pre><code>x</code></pre>');
   });
 
   it('shows a stored heading outside the range at the level the renderer writes', () => {

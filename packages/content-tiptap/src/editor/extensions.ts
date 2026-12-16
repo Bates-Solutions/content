@@ -5,6 +5,7 @@ import { Heading, type Level } from '@tiptap/extension-heading';
 import { Image } from '@tiptap/extension-image';
 import { Link } from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extensions';
+import { Plugin } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
 import { imageSrc, linkHref } from '../render/html.js';
 import { LANGUAGE, headingLevel } from '../render/nodes.js';
@@ -113,15 +114,27 @@ const CheckedLink = Link.extend({
       setLink: (attributes) => (props) =>
         linkHref(attributes.href) !== undefined && (parent?.setLink?.(attributes)(props) ?? false),
       toggleLink: (attributes) => (props) =>
-        (attributes?.href === undefined || linkHref(attributes.href) !== undefined) &&
+        (attributes?.href === undefined
+          ? props.editor.isActive(this.name)
+          : linkHref(attributes.href) !== undefined) &&
         (parent?.toggleLink?.(attributes)(props) ?? false),
     };
   },
 });
 
+/** A code block language in the form `renderBody` writes, or null. */
+function codeLanguage(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const language = value.toLowerCase();
+  return LANGUAGE.test(language) ? language : null;
+}
+
 /**
- * TipTap's CodeBlock, storing a pasted block's language only in the form
- * `renderBody` writes: lower case, as in `language-typescript`.
+ * TipTap's CodeBlock, storing a language only in the form `renderBody` writes:
+ * lower case, as in `language-typescript`, and dropped when the renderer would
+ * drop it. Pasted HTML is read that way, and any other change that stores one
+ * (a paste from VS Code, `setCodeBlock`) is corrected in the same transaction.
+ * A stored language the renderer drops shows with no class.
  */
 const CheckedCodeBlock = CodeBlock.extend({
   addAttributes() {
@@ -130,15 +143,46 @@ const CheckedCodeBlock = CodeBlock.extend({
         default: null,
         parseHTML: (element: HTMLElement) => {
           const names = (element.firstElementChild?.getAttribute('class') ?? '').split(/\s+/);
-          const language = names
-            .find((name) => name.startsWith('language-'))
-            ?.slice('language-'.length)
-            .toLowerCase();
-          return language !== undefined && LANGUAGE.test(language) ? language : null;
+          const name = names.find((n) => n.startsWith('language-'));
+          return codeLanguage(name?.slice('language-'.length));
         },
         rendered: false,
       },
     };
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    const language: unknown = node.attrs['language'];
+    return [
+      'pre',
+      mergeAttributes(this.options.HTMLAttributes, HTMLAttributes),
+      [
+        'code',
+        {
+          class:
+            typeof language === 'string' && LANGUAGE.test(language) ? `language-${language}` : null,
+        },
+        0,
+      ],
+    ];
+  },
+  addProseMirrorPlugins() {
+    const name = this.name;
+    const normalise = new Plugin({
+      appendTransaction(transactions, _old, state) {
+        if (!transactions.some((transaction) => transaction.docChanged)) return null;
+        const tr = state.tr;
+        state.doc.descendants((node, pos) => {
+          if (node.type.name !== name) return true;
+          const language = codeLanguage(node.attrs['language']);
+          if (language !== node.attrs['language']) {
+            tr.setNodeMarkup(pos, undefined, { ...node.attrs, language });
+          }
+          return false;
+        });
+        return tr.docChanged ? tr : null;
+      },
+    });
+    return [...(this.parent?.() ?? []), normalise];
   },
 });
 
