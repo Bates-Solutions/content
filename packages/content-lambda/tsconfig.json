@@ -1,0 +1,20 @@
+{
+  // Type-checks source and tests. The build uses tsconfig.build.json, which
+  // leaves tests out of dist. Runs on Node (Lambda, CI), so it loads Node types.
+  // Workspace packages resolve to their source here, so a type check needs no build
+  // first. The build sets rootDir and resolves the built packages instead (see
+  // tsconfig.build.json).
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "../..",
+    "types": ["node"],
+    "paths": {
+      "@bates-solutions/content-core": ["../content-core/src/index.ts"],
+      "@bates-solutions/content-dynamodb": ["../content-dynamodb/src/index.ts"],
+      "@bates-solutions/content-indexnow": ["../content-indexnow/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

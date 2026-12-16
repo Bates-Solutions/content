@@ -20,6 +20,7 @@ on:
           - content-core
           - content-dynamodb
           - content-indexnow
+          - content-lambda
           - content-seo
           - content-tiptap
 
