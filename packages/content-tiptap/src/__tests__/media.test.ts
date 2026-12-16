@@ -77,6 +77,14 @@ describe('figure', () => {
     );
   });
 
+  it('collapses whitespace in the caption', () => {
+    expect(
+      render(figure({ src: 'https://cdn.test/a.png', caption: '\n    The first\n    batch\n  ' }))
+    ).toBe(
+      '<figure><img src="https://cdn.test/a.png" loading="lazy"><figcaption>The first batch</figcaption></figure>'
+    );
+  });
+
   it('drops an alt that is not text', () => {
     expect(render(figure({ src: 'https://cdn.test/a.png', alt: 42 }))).toBe(
       '<figure><img src="https://cdn.test/a.png" loading="lazy"></figure>'
@@ -180,6 +188,8 @@ describe('embed', () => {
     ['an id with a quote', { provider: 'youtube', id: 'dQw4w9WgX"Q' }],
     ['a YouTube id of the wrong length', { provider: 'youtube', id: 'abc' }],
     ['a Vimeo id that is not a number', { provider: 'vimeo', id: 'abc' }],
+    ['a YouTube playlist path as the id', { provider: 'youtube', id: 'videoseries' }],
+    ['a YouTube live-channel path as the id', { provider: 'youtube', id: 'live_stream' }],
     ['an id too long', { provider: 'youtube', id: 'a'.repeat(65) }],
     ['a stored URL instead of an id', { provider: 'youtube', src: 'https://evil.test' }],
   ])('drops an embed with %s', (_label, attrs) => {
@@ -205,6 +215,12 @@ describe('embed', () => {
     expect(render(embed({ provider: 'clips', id: 'abc' }), { embeds: [custom] })).toBe(
       '<iframe src="https://clips.test/embed/abc" title="Clip"' + IFRAME_TAIL
     );
+  });
+
+  it('collapses whitespace in the title', () => {
+    expect(
+      render(embed({ provider: 'youtube', id: 'dQw4w9WgXcQ', title: ' A\n  talk ' }))
+    ).toContain('title="A talk"');
   });
 
   it.each([42, '', '  ', null])('uses the provider title for a stored title of %j', (title) => {
@@ -276,6 +292,8 @@ describe('embedFromUrl', () => {
     ['https://vimeo.com/channels/staffpicks/76979871', vimeo('76979871')],
     ['https://vimeo.com/groups/shortfilms/videos/76979871', vimeo('76979871')],
     ['https://player.vimeo.com/video/76979871', vimeo('76979871')],
+    ['https://vimeo.com/76979871/', vimeo('76979871')],
+    ['https://vimeo.com/76979871?share=copy', vimeo('76979871')],
   ])('finds %s', (url, ref) => {
     expect(embedFromUrl(url)).toEqual(ref);
   });
@@ -291,6 +309,12 @@ describe('embedFromUrl', () => {
     'https://player.vimeo.com.evil.test/video/76979871',
     'https://evil.test/?u=https://player.vimeo.com/video/76979871',
     'https://vimeo.com/76979871abc',
+    'https://www.youtube.com/embed/videoseries?si=abc&list=PL1234567890',
+    'https://www.youtube.com/embed/live_stream?channel=UC1234567890',
+    'https://vimeo.com/76979871/abcdef1234',
+    'https://player.vimeo.com/video/76979871/abcdef1234',
+    'https://player.vimeo.com/video/76979871?h=abcdef1234',
+    'https://player.vimeo.com/video/76979871?autoplay=1&h=abcdef1234',
     'https://player.vimeo.com/video/76979871abc',
     'javascript:alert(1)//youtu.be/dQw4w9WgXcQ',
     'https://www.youtube.com/watch?v=short',

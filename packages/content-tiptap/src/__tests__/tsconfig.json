@@ -4,7 +4,6 @@
   "compilerOptions": {
     "noEmit": true
   },
-  // commands.d.ts adds the media commands to TipTap's types, as an app would.
-  "include": ["./**/*", "../editor/commands.d.ts"],
+  "include": ["./**/*"],
   "exclude": []
 }

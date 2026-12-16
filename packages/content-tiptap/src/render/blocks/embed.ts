@@ -1,5 +1,5 @@
 import { cleanUrl, dimension, httpsUrl } from '../html.js';
-import { attributeRecord, someText, type BlockElement } from './element.js';
+import { attributeRecord, plainText, type BlockElement } from './element.js';
 
 /**
  * A site whose players an `embed` block may show. The stored block holds only
@@ -39,16 +39,28 @@ export interface EmbedAttributes extends EmbedRef {
 const EMBED_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+/**
+ * Embed paths that look like an id but aren't one: a playlist
+ * (`/embed/videoseries?list=`) and a channel's live stream
+ * (`/embed/live_stream?channel=`). Their player needs the query, which is not
+ * kept, so they are refused rather than stored as a broken player.
+ */
+const YOUTUBE_NOT_IDS = new Set(['videoseries', 'live_stream']);
 
 const YOUTUBE_URLS = [
   /^(?:https?:\/\/)?(?:(?:www|m)\.)?youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/|v\/)([A-Za-z0-9_-]{11})(?=[?&#/]|$)/i,
   /^(?:https?:\/\/)?youtu\.be\/([A-Za-z0-9_-]{11})(?=[?#/]|$)/i,
 ];
 
+// The id may be followed by one slash, then only a query or fragment: an
+// unlisted video's `/<hash>` segment fails the match.
 const VIMEO_URLS = [
-  /^(?:https?:\/\/)?(?:www\.)?vimeo\.com\/(?:channels\/[A-Za-z0-9_-]+\/|groups\/[A-Za-z0-9_-]+\/videos\/|album\/\d+\/video\/)?(\d{1,12})(?=[/?#]|$)/i,
-  /^(?:https?:\/\/)?player\.vimeo\.com\/video\/(\d{1,12})(?=[/?#]|$)/i,
+  /^(?:https?:\/\/)?(?:www\.)?vimeo\.com\/(?:channels\/[A-Za-z0-9_-]+\/|groups\/[A-Za-z0-9_-]+\/videos\/|album\/\d+\/video\/)?(\d{1,12})(?=\/?(?:[?#]|$))/i,
+  /^(?:https?:\/\/)?player\.vimeo\.com\/video\/(\d{1,12})(?=\/?(?:[?#]|$))/i,
 ];
+
+/** The `h=` query parameter, which carries an unlisted video's hash. */
+const VIMEO_HASH = /[?&]h=/i;
 
 function firstMatch(patterns: readonly RegExp[], url: string): string | undefined {
   for (const pattern of patterns) {
@@ -58,20 +70,28 @@ function firstMatch(patterns: readonly RegExp[], url: string): string | undefine
   return undefined;
 }
 
-/** YouTube, played from youtube-nocookie.com, which sets no cookies until the video plays. */
+/**
+ * YouTube, played from youtube-nocookie.com, which sets no cookies until the
+ * video plays. Single videos only: playlist and live-channel links are refused.
+ */
 export const YOUTUBE: EmbedProvider = Object.freeze({
   name: 'youtube',
   title: 'YouTube video',
   match: (url: string) => firstMatch(YOUTUBE_URLS, url),
   src: (id: string) =>
-    YOUTUBE_ID.test(id) ? `https://www.youtube-nocookie.com/embed/${id}` : undefined,
+    YOUTUBE_ID.test(id) && !YOUTUBE_NOT_IDS.has(id)
+      ? `https://www.youtube-nocookie.com/embed/${id}`
+      : undefined,
 });
 
-/** Vimeo, played from player.vimeo.com. Public videos only: an unlisted video's hash is not kept. */
+/**
+ * Vimeo, played from player.vimeo.com. Public videos only: an unlisted video's
+ * link carries a hash the player needs, which is not kept, so it is refused.
+ */
 export const VIMEO: EmbedProvider = Object.freeze({
   name: 'vimeo',
   title: 'Vimeo video',
-  match: (url: string) => firstMatch(VIMEO_URLS, url),
+  match: (url: string) => (VIMEO_HASH.test(url) ? undefined : firstMatch(VIMEO_URLS, url)),
   src: (id: string) => (/^\d{1,12}$/.test(id) ? `https://player.vimeo.com/video/${id}` : undefined),
 });
 
@@ -146,7 +166,7 @@ export function embedAttributes(
   return {
     provider: provider as string,
     id: id as string,
-    title: someText(attrs['title']),
+    title: plainText(attrs['title']),
     width: dimension(attrs['width']) ?? null,
     height: dimension(attrs['height']) ?? null,
   };

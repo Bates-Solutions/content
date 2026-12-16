@@ -33,7 +33,13 @@ export function attributeRecord(value: unknown): Readonly<Record<string, unknown
     : {};
 }
 
-/** A string with something other than spaces in it, or null. */
-export function someText(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() !== '' ? value : null;
+/**
+ * Plain text in stored form: runs of whitespace, newlines included, collapsed
+ * to one space and the ends trimmed, as HTML shows it. Null for anything else
+ * or for text that is only spaces.
+ */
+export function plainText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text === '' ? null : text;
 }

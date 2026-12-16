@@ -1,4 +1,4 @@
-import type { Node } from '@tiptap/core';
+import type { CommandProps, Node, RawCommands } from '@tiptap/core';
 import {
   embedAttributes,
   embedElement,
@@ -66,6 +66,35 @@ export interface MediaCommands<ReturnType> {
   setEmbedFromUrl: (url: string, attributes?: Omit<EmbedInput, 'provider' | 'id'>) => ReturnType;
 }
 
+/** One command: what TipTap runs with the editor's state. */
+type Run = (props: CommandProps) => boolean;
+
+/** Inserts a block whose attributes passed its validator, or does nothing. */
+function insert(type: string, attrs: object | undefined): Run {
+  return ({ commands }) =>
+    attrs !== undefined && commands.insertContent({ type, attrs: { ...attrs } });
+}
+
+/**
+ * The commands in the shape `addCommands` returns. Typed here against
+ * MediaCommands, so the package type-checks without the app's augmentation.
+ */
+function mediaCommands(commands: Partial<MediaCommands<Run>>): Partial<RawCommands> {
+  return commands as unknown as Partial<RawCommands>;
+}
+
+/**
+ * True for a figure in the shape the renderer writes: one image and at most one
+ * caption, nothing else. Any other figure, a gallery or one holding text, is
+ * read as its parts, so nothing pasted is lost.
+ */
+function simpleFigure(element: HTMLElement): boolean {
+  const tags = [...element.children].map((child) => child.tagName.toLowerCase());
+  const images = tags.filter((tag) => tag === 'img').length;
+  const captions = tags.filter((tag) => tag === 'figcaption').length;
+  return images === 1 && captions <= 1 && images + captions === tags.length;
+}
+
 /** The attribute, or null when the element doesn't have it. */
 function attribute(element: Element | null | undefined, name: string): string | null {
   return element?.getAttribute(name) ?? null;
@@ -77,6 +106,7 @@ export const Figure: Node = blockNode({
   tag: 'figure',
   defaults: { src: null, alt: null, width: null, height: null, caption: null },
   read: (element) => {
+    if (!simpleFigure(element)) return {};
     const img = element.querySelector('img');
     return {
       src: attribute(img, 'src'),
@@ -90,14 +120,9 @@ export const Figure: Node = blockNode({
   render: (attrs) => figureElement(attrs, 'auto'),
 }).extend({
   addCommands() {
-    return {
-      setFigure:
-        (attributes) =>
-        ({ commands }) => {
-          const attrs = figureAttributes(attributes);
-          return attrs !== undefined && commands.insertContent({ type: this.name, attrs });
-        },
-    };
+    return mediaCommands({
+      setFigure: (attributes: FigureInput) => insert(this.name, figureAttributes(attributes)),
+    });
   },
 });
 
@@ -129,14 +154,9 @@ export const Video: Node = blockNode({
   render: videoElement,
 }).extend({
   addCommands() {
-    return {
-      setVideo:
-        (attributes) =>
-        ({ commands }) => {
-          const attrs = videoAttributes(attributes);
-          return attrs !== undefined && commands.insertContent({ type: this.name, attrs });
-        },
-    };
+    return mediaCommands({
+      setVideo: (attributes: VideoInput) => insert(this.name, videoAttributes(attributes)),
+    });
   },
 });
 
@@ -157,20 +177,17 @@ export function embedNode(extra: readonly EmbedProvider[] = []): Node {
     render: (attrs) => embedElement(attrs, providers),
   }).extend({
     addCommands() {
-      return {
-        setEmbed:
-          (attributes) =>
-          ({ commands }) => {
-            const attrs = embedAttributes(attributes, providers);
-            return attrs !== undefined && commands.insertContent({ type: this.name, attrs });
-          },
-        setEmbedFromUrl:
-          (url, attributes = {}) =>
-          ({ commands }) => {
-            const ref = matchEmbed(url, providers);
-            return ref !== undefined && commands.setEmbed({ ...attributes, ...ref });
-          },
-      };
+      return mediaCommands({
+        setEmbed: (attributes: EmbedInput) =>
+          insert(this.name, embedAttributes(attributes, providers)),
+        setEmbedFromUrl: (url: string, attributes: Omit<EmbedInput, 'provider' | 'id'> = {}) => {
+          const ref = matchEmbed(url, providers);
+          return insert(
+            this.name,
+            ref === undefined ? undefined : embedAttributes({ ...attributes, ...ref }, providers)
+          );
+        },
+      });
     },
   });
 }

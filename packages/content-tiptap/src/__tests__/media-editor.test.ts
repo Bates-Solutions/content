@@ -139,6 +139,37 @@ describe('media blocks in the editor', () => {
     );
   });
 
+  it('stores a pasted caption with its whitespace collapsed', () => {
+    const e = open(
+      '<figure>\n  <img src="https://cdn.test/a.png">\n  <figcaption>\n    The first\n    batch\n  </figcaption>\n</figure>'
+    );
+    expect(blocks(e)[0]?.attrs?.['caption']).toBe('The first batch');
+  });
+
+  it.each([
+    [
+      'a gallery of two figures',
+      '<figure><figure><img src="https://cdn.test/1.png"></figure><figure><img src="https://cdn.test/2.png"></figure><figcaption>Both</figcaption></figure>',
+    ],
+    [
+      'two images',
+      '<figure><img src="https://cdn.test/1.png"><img src="https://cdn.test/2.png"><figcaption>Both</figcaption></figure>',
+    ],
+  ])('keeps every image in %s', (_label, html) => {
+    const stored = JSON.stringify(json(open(html)));
+    expect(stored).toContain('https://cdn.test/1.png');
+    expect(stored).toContain('https://cdn.test/2.png');
+    expect(stored).toContain('Both');
+  });
+
+  it('keeps the text in a figure that holds a paragraph', () => {
+    const stored = JSON.stringify(
+      json(open('<figure><img src="https://cdn.test/a.png"><p>Body text</p></figure>'))
+    );
+    expect(stored).toContain('https://cdn.test/a.png');
+    expect(stored).toContain('Body text');
+  });
+
   it('turns off autoplay on a pasted video with sound', () => {
     const e = open('<video src="https://cdn.test/v.mp4" autoplay></video>');
     expect(blocks(e)[0]?.attrs?.['autoplay']).toBe(false);
@@ -195,6 +226,15 @@ describe('insert commands', () => {
     [
       'setEmbed with a bad id',
       (e: Editor) => e.commands.setEmbed({ provider: 'youtube', id: '../x' }),
+    ],
+    [
+      'setEmbedFromUrl with an unlisted Vimeo link',
+      (e: Editor) => e.commands.setEmbedFromUrl('https://vimeo.com/76979871/abcdef1234'),
+    ],
+    [
+      'setEmbedFromUrl with a playlist',
+      (e: Editor) =>
+        e.commands.setEmbedFromUrl('https://www.youtube.com/embed/videoseries?list=PL1234567890'),
     ],
     [
       'setEmbedFromUrl with a lookalike',

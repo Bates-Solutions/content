@@ -1,5 +1,5 @@
 import { dimension, imageSrc } from '../html.js';
-import { attributeRecord, someText, type BlockElement } from './element.js';
+import { attributeRecord, plainText, type BlockElement } from './element.js';
 
 /** A `figure` node's attributes, in the form the editor stores them. */
 export interface FigureAttributes {
@@ -9,14 +9,15 @@ export interface FigureAttributes {
   alt: string | null;
   width: number | null;
   height: number | null;
-  /** Plain text shown under the image. */
+  /** Plain text shown under the image, its whitespace collapsed. */
   caption: string | null;
 }
 
 /**
  * The attributes in stored form, or undefined when the figure can't be shown:
  * its `src` is not an absolute http or https URL. Values that are wrong but
- * optional are dropped: a bad width becomes null, a blank caption null.
+ * optional are dropped: a bad width becomes null, a blank caption null. A
+ * caption's whitespace is collapsed, so a pasted one stores as it shows.
  */
 export function figureAttributes(value: unknown): FigureAttributes | undefined {
   const attrs = attributeRecord(value);
@@ -28,7 +29,7 @@ export function figureAttributes(value: unknown): FigureAttributes | undefined {
     alt: typeof alt === 'string' ? alt : null,
     width: dimension(attrs['width']) ?? null,
     height: dimension(attrs['height']) ?? null,
-    caption: someText(attrs['caption']),
+    caption: plainText(attrs['caption']),
   };
 }
 
