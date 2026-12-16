@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import type { Body, BodyNode } from '@bates-solutions/content-core';
-import { Editor } from '@tiptap/core';
+import { Editor, Extension } from '@tiptap/core';
 import nodeConsole from 'node:console';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -326,6 +326,16 @@ describe('the normaliser', () => {
     e.commands.setContent(editorContent(doc(node('embed', clip), p(text('b')))));
     e.commands.insertContentAt(e.state.doc.content.size, { type: 'paragraph' });
     expect(blocks(e)[0]).toEqual(node('embed', clip));
+  });
+
+  it("keeps other extensions' attributes when it corrects a block", () => {
+    const BlockIds = Extension.create({
+      name: 'blockIds',
+      addGlobalAttributes: () => [{ types: ['video'], attributes: { blockId: { default: null } } }],
+    });
+    const e = open(doc(node('video', { ...VIDEO, blockId: 'v1' })), { extra: [BlockIds] });
+    update(e, 'video', { muted: false });
+    expect(e.getJSON().content[0]?.attrs).toMatchObject({ blockId: 'v1', autoplay: false });
   });
 
   it('undoes a correction with the change that caused it', () => {

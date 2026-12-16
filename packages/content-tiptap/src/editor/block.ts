@@ -31,7 +31,8 @@ function stored(node: ProseMirrorNode, attrs: object): boolean {
  * A block the renderer would drop is left as it is, shown as a placeholder.
  * The renderer leaves it out of the page anyway, and deleting it would lose
  * content for good when the editor knows fewer embed providers than the
- * renderer that publishes it.
+ * renderer that publishes it. It survives in the JSON only: the placeholder
+ * carries no data, so `getHTML`, or a cut and paste, drops it.
  */
 function normaliser(name: string, clean: (attrs: unknown) => object | undefined): Plugin {
   return new Plugin({
@@ -41,8 +42,11 @@ function normaliser(name: string, clean: (attrs: unknown) => object | undefined)
       state.doc.descendants((node, pos) => {
         if (node.type.name !== name) return true;
         const attrs = clean(node.attrs);
-        // An atom's size doesn't depend on its attributes, so positions stay put.
-        if (attrs !== undefined && !stored(node, attrs)) tr.setNodeMarkup(pos, undefined, attrs);
+        // An atom's size doesn't depend on its attributes, so positions stay put. Other
+        // extensions' attributes (a block id from addGlobalAttributes) are kept.
+        if (attrs !== undefined && !stored(node, attrs)) {
+          tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attrs });
+        }
         return false;
       });
       return tr.docChanged ? tr : null;

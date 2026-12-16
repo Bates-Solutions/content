@@ -75,7 +75,9 @@ How they behave:
   the stored form, the insert commands refuse what the renderer would drop, and after any other
   change (`updateAttributes`, raw JSON through `insertContent`) a block is corrected in the same
   undo step. A stored block the renderer would drop is kept and shows as an empty
-  `<div data-dropped>`, so an embed from a provider the editor doesn't know isn't lost.
+  `<div data-dropped>`, so an embed from a provider the editor doesn't know survives edits. It is
+  kept in `getJSON` only: the placeholder carries no data, so `getHTML`, or cutting and pasting
+  the block, drops it. Save the JSON.
 
 Options:
 
