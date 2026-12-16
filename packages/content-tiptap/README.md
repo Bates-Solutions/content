@@ -190,13 +190,13 @@ An image with an optional plain-text caption.
 editor.commands.setFigure({ src: url, alt: 'Jars on a shelf', caption: 'The first batch' });
 ```
 
-| Attribute | Stored as                                                 |
-| --------- | --------------------------------------------------------- |
-| `src`     | Absolute http or https URL. Anything else drops the block |
-| `alt`     | Text; an empty string marks a decorative image            |
-| `width`   | Whole pixels, or null                                     |
-| `height`  | Whole pixels, or null                                     |
-| `caption` | Plain text, or null. Blank text is stored as null         |
+| Attribute | Stored as                                                                  |
+| --------- | -------------------------------------------------------------------------- |
+| `src`     | Absolute http or https URL. Anything else drops the block                  |
+| `alt`     | Text; an empty string marks a decorative image                             |
+| `width`   | Whole pixels, or null                                                      |
+| `height`  | Whole pixels, or null                                                      |
+| `caption` | Plain text, or null. Whitespace is collapsed; blank text is stored as null |
 
 It renders as `<figure><img …><figcaption>…</figcaption></figure>`, the caption only when there is
 one. The image takes `imageLoading` like any other.
@@ -244,9 +244,11 @@ Built-in providers:
 | `youtube` | `youtube.com/watch?v=`, `youtu.be/`, `/shorts/`, `/live/`, `/embed/` links | `https://www.youtube-nocookie.com/embed/<id>` |
 | `vimeo`   | `vimeo.com/<id>`, channel and group links, `player.vimeo.com/video/<id>`   | `https://player.vimeo.com/video/<id>`         |
 
-YouTube plays from youtube-nocookie.com, which sets no cookies until the video plays. Vimeo takes
-public videos only: an unlisted video's hash is not kept. Lookalike hosts (`youtube.com.evil.test`)
-and anything that isn't a link to a video are refused.
+YouTube plays from youtube-nocookie.com, which sets no cookies until the video plays. Only single
+videos are taken: YouTube playlist and live-channel links, and unlisted Vimeo links (a hash after
+the id, or `h=`), are refused rather than stored as a player that can't play, so `setEmbedFromUrl`
+returns false for them. Lookalike hosts (`youtube.com.evil.test`) and anything that isn't a link
+to a video are refused too.
 
 | Attribute  | Stored as                                                            |
 | ---------- | -------------------------------------------------------------------- |
