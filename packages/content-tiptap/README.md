@@ -19,7 +19,7 @@ deno add jsr:@bates-solutions/content-tiptap  # Deno
 
 # For the editor, TipTap 3 itself (npm peer dependencies):
 npm install @tiptap/core @tiptap/pm @tiptap/starter-kit @tiptap/extension-heading \
-  @tiptap/extension-image @tiptap/extensions
+  @tiptap/extension-image @tiptap/extension-link @tiptap/extension-code-block @tiptap/extensions
 ```
 
 ## The editor
