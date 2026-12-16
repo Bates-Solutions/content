@@ -162,10 +162,14 @@ describe('media blocks in the editor', () => {
     expect(stored).toContain('Both');
   });
 
-  it('keeps the text in a figure that holds a paragraph', () => {
-    const stored = JSON.stringify(
-      json(open('<figure><img src="https://cdn.test/a.png"><p>Body text</p></figure>'))
-    );
+  it.each([
+    ['a paragraph', '<figure><img src="https://cdn.test/a.png"><p>Body text</p></figure>'],
+    [
+      'loose text',
+      '<figure><img src="https://cdn.test/a.png">Body text<figcaption>Cap</figcaption></figure>',
+    ],
+  ])('keeps the text in a figure that holds %s', (_label, html) => {
+    const stored = JSON.stringify(json(open(html)));
     expect(stored).toContain('https://cdn.test/a.png');
     expect(stored).toContain('Body text');
   });

@@ -83,12 +83,19 @@ function mediaCommands(commands: Partial<MediaCommands<Run>>): Partial<RawComman
   return commands as unknown as Partial<RawCommands>;
 }
 
+/** `Node.TEXT_NODE`, spelled out because TipTap's `Node` shadows the DOM's. */
+const TEXT_NODE = 3;
+
 /**
  * True for a figure in the shape the renderer writes: one image and at most one
- * caption, nothing else. Any other figure, a gallery or one holding text, is
- * read as its parts, so nothing pasted is lost.
+ * caption, nothing else, not even loose text. Any other figure, a gallery or
+ * one holding text, is read as its parts, so nothing pasted is lost.
  */
 function simpleFigure(element: HTMLElement): boolean {
+  const looseText = [...element.childNodes].some(
+    (child) => child.nodeType === TEXT_NODE && (child.textContent ?? '').trim() !== ''
+  );
+  if (looseText) return false;
   const tags = [...element.children].map((child) => child.tagName.toLowerCase());
   const images = tags.filter((tag) => tag === 'img').length;
   const captions = tags.filter((tag) => tag === 'figcaption').length;
