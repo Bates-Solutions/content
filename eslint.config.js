@@ -90,16 +90,19 @@ export default defineConfig(
       '@typescript-eslint/prefer-optional-chain': 'error',
     },
   },
-  // content-core, content-seo and the content-tiptap renderer are pure logic
-  // shared by every runtime: no node:* or bare built-in imports, no TipTap, and
-  // no Buffer or process globals. Their tsconfigs also load no @types/node, so a
-  // slip fails the type check too.
+  // content-core, content-seo, the content-tiptap renderer and content-lambda's
+  // source are pure logic shared by every runtime: no node:* or bare built-in
+  // imports, no TipTap, and no Buffer or process globals. The first three load no
+  // @types/node either, so a slip fails the type check too. content-lambda's tests
+  // run against DynamoDB Local and read its endpoint from the environment.
   {
     files: [
       'packages/content-core/src/**/*.ts',
       'packages/content-seo/src/**/*.ts',
       'packages/content-tiptap/src/render/**/*.ts',
+      'packages/content-lambda/src/**/*.ts',
     ],
+    ignores: ['packages/content-lambda/src/**/__tests__/**'],
     rules: {
       'no-restricted-imports': [
         'error',
