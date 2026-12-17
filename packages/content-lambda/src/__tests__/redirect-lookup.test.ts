@@ -221,6 +221,9 @@ describe('lookupRedirect: moved slugs', () => {
     const stub = stubStore();
     stub.article('first', article('a1', 'first'), true);
     expect(await lookupRedirect(stub.store, '/blog/first?x=1', { routes })).toBeUndefined();
+    const slashed: ContentRoutes = { ...routes, article: (item) => `/blog/${item.slug}/` };
+    expect(await lookupRedirect(stub.store, '/blog/first/', { routes: slashed })).toBeUndefined();
+    expect(await lookupRedirect(stub.store, '/blog/first', { routes: slashed })).toBeUndefined();
   });
 
   it('lets a stored redirect win over a moved slug', async () => {

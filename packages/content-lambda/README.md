@@ -230,6 +230,8 @@ const routes: ContentRoutes = {
   page: (_page, slugs) => `/${slugs.join('/')}`,
 };
 
+// Give site paths rather than absolute URLs: a path that comes back as the one asked about,
+// in any spelling, is never redirected to itself.
 const redirects = createRedirectHandler({ store, routes });
 export const handler = redirects.handler;
 ```

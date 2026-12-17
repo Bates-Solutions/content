@@ -63,6 +63,10 @@ const LOCATION = /^[\x21-\x7e]+$/;
  * undefined. A query that can't be normalized (broken percent-encoding, or
  * too long) is left out: the path is looked up without it. Throws when the store does, or when `routes` gives a URL that
  * isn't safe as a `Location` header.
+ *
+ * A URL from `routes` that is the requested path itself, in any spelling, is
+ * no redirect. Give `routes` site paths rather than absolute URLs: an absolute
+ * URL on the site isn't recognised as the same path.
  */
 export async function lookupRedirect(
   store: ContentStore,
@@ -104,8 +108,10 @@ export async function lookupRedirect(
     match.kind === 'article'
       ? await movedArticle(store, routes, match.slug, read)
       : await movedPage(store, routes, match.slugs, read);
-  // An item that still reads as being at this path would redirect to itself.
-  if (location === undefined || location === bare) return undefined;
+  // An item that still reads as being at this path (a stale eventually
+  // consistent read) would redirect to itself. A path URL is compared in its
+  // normalized form, so a trailing slash or other spelling doesn't hide it.
+  if (location === undefined || (normalizePath(location) ?? location) === bare) return undefined;
   return { status: 301, location: withQuery(safe(location), query), source: match.kind };
 }
 
