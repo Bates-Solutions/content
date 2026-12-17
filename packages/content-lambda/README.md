@@ -186,7 +186,8 @@ or another server. CORS is left to API Gateway.
   at the path than one transaction could rewrite: put it again, with the new `rev`, until it is
   false.
 - **No events.** Term and redirect writes fire no publish events. A term whose slug changes keeps
-  its old slug as a redirect in the store, so its archive's old URL resolves.
+  its old slug as a retired claim, not a `/redirects` entry: the store's `resolveSlug` finds the
+  term by it with `moved: true`, so the host can redirect the archive's old URL.
 
 Errors are JSON, `{ error }` plus `issues`, `missing` or `message` where they apply:
 

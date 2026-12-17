@@ -112,12 +112,16 @@ const removed = tag && (await tags.remove('t1', tag.rev));
 
 ## Managing redirects
 
-An admin screen adds, lists and removes path redirects:
+An admin screen adds, lists and removes path redirects. It passes `rev`, so a stale screen never
+overwrites a redirect: `'new'` to add one, the `rev` it read to change one.
 
 ```ts
-const added = await redirects.put({ from: '/old-post', to: '/blog/new-post', status: 301 }, now);
+const added = await redirects.put({ from: '/old-post', to: '/blog/new-post', status: 301 }, now, {
+  rev: 'new',
+});
 if (!added.ok) {
-  // 'invalid' (not a path), 'self', 'loop', 'too_long', 'conflict' (re-read and retry), 'too_many'
+  // 'invalid' (not a path), 'self', 'loop', 'too_long', 'too_many', 'exists' (the path has one:
+  // change it with its rev), 'conflict' (re-read and retry)
 } else if (added.value.remaining) {
   // More redirects point at /old-post than one transaction can rewrite: put it again to
   // rewrite the next batch, until remaining is false.
@@ -131,7 +135,13 @@ do {
 } while (cursor !== undefined);
 
 const found = await redirects.get('/old-post');
-if (found) await redirects.remove('/old-post', found.rev);
+if (found) {
+  // 'not_found' if it was removed since, 'conflict' if it changed.
+  const changed = await redirects.put({ from: '/old-post', to: '/blog/newer-post' }, now, {
+    rev: found.rev,
+  });
+  if (changed.ok) await redirects.remove('/old-post', changed.value.rev);
+}
 ```
 
 A `to` pasted as a full URL on one of the `siteOrigins` is stored as its path, so
