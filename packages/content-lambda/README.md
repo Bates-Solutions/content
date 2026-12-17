@@ -258,10 +258,18 @@ of two shapes:
 - **A CloudFront origin.** Deploy `handler` behind a Lambda function URL and route the paths the
   site doesn't serve to it, such as with an origin group that fails over to it on 404 or 403. It
   looks up the request's own path and query. CloudFront caches its answers for the times below.
-  The behaviour's cache policy must forward every query string and key the cache on all of them,
-  such as the managed `UseOriginCacheControlHeaders-QueryStrings` policy. A policy that drops the
-  query (such as `CachingOptimized`) never matches a redirect like `/?p=12`, and one that forwards
-  the query without keying on it serves one visitor's query in everyone's `Location`.
+  - **Cache policy:** a custom one that keys on all query strings and on no headers or cookies,
+    with a minimum TTL of 0 so the handler's `Cache-Control` sets the time. A policy that drops
+    the query (such as `CachingOptimized`) never matches a redirect like `/?p=12`; one that
+    forwards the query without keying on it serves one visitor's query in everyone's `Location`;
+    one that keys on cookies gives each visitor their own cache entry. Avoid the managed
+    `UseOriginCacheControlHeaders-QueryStrings`: it forwards the `Host` header, which a function
+    URL refuses.
+  - **Origin request policy:** none is needed. If the behaviour has one, use
+    `AllViewerExceptHostHeader`, for the same reason.
+  - **Access:** set the function URL's auth type to `AWS_IAM` and reach it through CloudFront
+    Origin Access Control, so it can't be called directly, skipping the cache and reading the
+    table on every request.
 - **A call from a server-side renderer.** Call `redirects.lookup(path)` before rendering a 404, and
   answer `{ status, location }` when it gives one. `lookupRedirect(store, path, { routes })` does
   the same without a handler.

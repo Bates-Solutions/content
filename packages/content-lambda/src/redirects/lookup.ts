@@ -104,7 +104,8 @@ export async function lookupRedirect(
     match.kind === 'article'
       ? await movedArticle(store, routes, match.slug, read)
       : await movedPage(store, routes, match.slugs, read);
-  if (location === undefined) return undefined;
+  // An item that still reads as being at this path would redirect to itself.
+  if (location === undefined || location === bare) return undefined;
   return { status: 301, location: withQuery(safe(location), query), source: match.kind };
 }
 

@@ -133,6 +133,38 @@ describe.skipIf(endpoint === undefined)('read options (DynamoDB Local)', () => {
     expect(current?.moved).toBe(false);
   });
 
+  it('answers nothing when an eventual read pairs a retired claim with the item from before', async () => {
+    n += 1;
+    const real = documentClient();
+    // Eventually consistent item reads answer as recorded before the rename; claims read fresh.
+    const before = new Map<string, unknown>();
+    let replay = false;
+    const client = {
+      send: async (command: unknown) => {
+        const out = (await real.send(command as GetCommand)) as { Item?: Record<string, unknown> };
+        if (command instanceof GetCommand && command.input.ConsistentRead === false) {
+          const key = JSON.stringify(command.input.Key);
+          if (!replay && out.Item !== undefined && out.Item['kind'] !== 'slug')
+            before.set(key, out);
+          if (replay && before.has(key)) return before.get(key);
+        }
+        return out;
+      },
+    } as unknown as DynamoDBDocumentClient;
+    const store = createContentStore({ client, tableName, prefix: `reads${String(n)}` });
+    await publishedArticle(store, 'a1', 'first');
+    expect((await store.articles.resolveSlug('first', { consistent: false }))?.moved).toBe(false);
+    const rev = (await store.articles.get('a1'))?.rev ?? 0;
+    expect((await store.articles.update('a1', rev, { slug: 'second' }, T0)).ok).toBe(true);
+
+    replay = true;
+    expect(await store.articles.resolveSlug('first', { consistent: false })).toBeUndefined();
+    replay = false;
+    expect((await store.articles.resolveSlug('first', { consistent: false }))?.item.slug).toBe(
+      'second'
+    );
+  });
+
   it('gets an item by id eventually consistent when asked', async () => {
     const { store, reads } = recordingStore();
     await publishedPage(store, 'p1', 'home');

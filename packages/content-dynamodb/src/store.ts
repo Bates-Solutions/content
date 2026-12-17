@@ -529,15 +529,23 @@ function repository<T extends Item, N extends object, C extends object>(
       const claim = await readClaim(ctx, key, consistent);
       if (claim === undefined) return undefined;
       // Read apart, eventually consistent reads can pair a claim with an older
-      // or newer item; the checks below then find no match and answer nothing.
+      // or newer item. The item's own slug must then agree with the claim: a
+      // live claim is the item's current one, a retired claim one it has left.
       const rec = await fetch(claim.id, consistent);
       if (rec === undefined) return undefined;
       const found = stored(rec);
       if (!claim.retired)
         return claimKey(found.item).pk === key.pk ? { ...found, moved: false } : undefined;
       // A retired claim left by a removed item doesn't lead to a later one with its id,
-      // and a redirect never leads to an item the public can't see.
-      if (tokenOf(rec) !== claim.token || found.item.status !== 'published') return undefined;
+      // and a redirect never leads to an item the public can't see. An item read from
+      // before the move still holds this slug, and would redirect to itself.
+      if (
+        tokenOf(rec) !== claim.token ||
+        found.item.status !== 'published' ||
+        claimKey(found.item).pk === key.pk
+      ) {
+        return undefined;
+      }
       return { ...found, moved: true };
     },
 
