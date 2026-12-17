@@ -11,16 +11,23 @@ It comes in two entries:
 - `@bates-solutions/content-tiptap/render`: the renderer, `parseBody` and the URL helpers. Plain
   TypeScript with no Node, DOM, framework or TipTap dependency, so it runs in Lambda, edge runtimes
   and browsers. Server code imports this entry and never loads the editor.
-- `@bates-solutions/content-tiptap`: everything above, plus the editor extensions. Needs TipTap 3.
+- `@bates-solutions/content-tiptap`: everything above, plus the editor extensions. Needs TipTap
+  3.32.3 or later.
 
 ```bash
 npx jsr add @bates-solutions/content-tiptap   # Node
 deno add jsr:@bates-solutions/content-tiptap  # Deno
 
-# For the editor, TipTap 3 itself (npm peer dependencies):
+# For the editor, TipTap 3.32.3 or later:
 npm install @tiptap/core @tiptap/pm @tiptap/starter-kit @tiptap/extension-heading \
   @tiptap/extension-image @tiptap/extension-link @tiptap/extension-code-block @tiptap/extensions
 ```
+
+JSR has no peer dependencies, so the package lists these TipTap packages as ordinary dependencies
+with the range `^3.32.3`. Keep your own TipTap on 3.32.3 or later and the package manager installs
+one copy that both share. On an older 3.x it installs a second copy for this package, and two
+copies of TipTap and ProseMirror in one editor break it. Versions before 3.32.3 also link a pasted
+bare domain as `http://` rather than `https://`.
 
 ## The editor
 
