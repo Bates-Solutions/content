@@ -91,11 +91,11 @@ describe.skipIf(endpoint === undefined)('term repositories (DynamoDB Local)', ()
 
       const updated = await terms.update(input.id, 1, changes);
       expect(updated).toEqual({ ok: true, value: { item: { ...input, ...changes }, rev: 2 } });
-      expect(await terms.update(input.id, 1, changes as never)).toEqual({
+      expect(await terms.update(input.id, 1, changes)).toEqual({
         ok: false,
         error: 'conflict',
       });
-      expect(await terms.update('missing', 1, changes as never)).toEqual({
+      expect(await terms.update('missing', 1, changes)).toEqual({
         ok: false,
         error: 'not_found',
       });
@@ -118,7 +118,7 @@ describe.skipIf(endpoint === undefined)('term repositories (DynamoDB Local)', ()
       const terms = store()[repo] as unknown as ContentStore['tags'];
       await terms.create(input);
       expect((await terms.remove(input.id, 1)).ok).toBe(true);
-      expect(await terms.update(input.id, 2, changes as never)).toEqual({
+      expect(await terms.update(input.id, 2, changes)).toEqual({
         ok: false,
         error: 'not_found',
       });
@@ -126,7 +126,7 @@ describe.skipIf(endpoint === undefined)('term repositories (DynamoDB Local)', ()
       expect((await terms.list()).items).toEqual([]);
       const again = await terms.create(input);
       expect(again).toEqual({ ok: true, value: { item: input, rev: 3 } });
-      expect(await terms.update(input.id, 1, changes as never)).toEqual({
+      expect(await terms.update(input.id, 1, changes)).toEqual({
         ok: false,
         error: 'conflict',
       });
