@@ -5,9 +5,9 @@ import {
   type Image,
   type Page,
   categoryAncestors,
+  requireUtcTimestamp,
 } from '@bates-solutions/content-core';
 import { type SiteConfig, seoDescription, seoImage, seoTitle, siteUrl } from './site.js';
-import { requireUtc } from './time.js';
 
 /** A JSON-LD node: plain data, ready for {@link jsonLdScript}. */
 export type JsonLd = Record<string, unknown>;
@@ -114,8 +114,8 @@ export function articleJsonLd(options: ArticleJsonLdOptions): JsonLd {
     datePublished:
       article.publishedAt === undefined
         ? undefined
-        : requireUtc(article.publishedAt, 'publishedAt'),
-    dateModified: requireUtc(article.updatedAt, 'updatedAt'),
+        : requireUtcTimestamp(article.publishedAt, 'publishedAt'),
+    dateModified: requireUtcTimestamp(article.updatedAt, 'updatedAt'),
     author: authors.length === 0 ? undefined : authors,
     publisher: publisher(site),
     mainEntityOfPage: { '@type': 'WebPage', '@id': url },

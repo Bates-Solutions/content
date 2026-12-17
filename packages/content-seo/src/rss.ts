@@ -1,6 +1,10 @@
-import type { Article, Author, Category } from '@bates-solutions/content-core';
+import {
+  type Article,
+  type Author,
+  type Category,
+  requireUtcTimestamp,
+} from '@bates-solutions/content-core';
 import { type SiteConfig, isListed, seoDescription, seoTitle, siteUrl } from './site.js';
-import { requireUtc } from './time.js';
 import { XML_DECLARATION, escapeXml, textElement, xmlText } from './xml.js';
 
 /** The channel a feed describes: the site, or one category, tag or author archive. */
@@ -53,7 +57,7 @@ export function rfc822Date(timestamp: string): string {
  * from host to host, so it throws a `RangeError` like any other bad value.
  */
 function timeOf(timestamp: string): number {
-  return Date.parse(requireUtc(timestamp, 'Timestamp'));
+  return Date.parse(requireUtcTimestamp(timestamp, 'Timestamp'));
 }
 
 /**
