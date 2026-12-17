@@ -12,7 +12,6 @@ import type {
   ContentStore,
   Issue,
   ItemRepository,
-  ListOptions,
   Stored,
 } from '@bates-solutions/content-dynamodb';
 import { storeError } from '../errors.js';
@@ -32,12 +31,7 @@ import {
   readJsonObject,
 } from '../http.js';
 import type { Route } from '../router.js';
-
-/** Who is asking and when, for one request. */
-export interface RequestContext {
-  actor: Actor;
-  now: string;
-}
+import { type RequestContext, invalid, listPage, refused, revisionOf } from './common.js';
 
 export interface ItemRoutesOptions {
   store: Pick<ContentStore, 'articles' | 'pages'>;
@@ -133,26 +127,14 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     ] satisfies Route<RequestContext>[];
   });
 
-  async function list(repo: Repo, request: AdminRequest): Promise<AdminResponse> {
-    const { status, limit, cursor } = request.query;
+  function list(repo: Repo, request: AdminRequest): Promise<AdminResponse> {
+    const { status } = request.query;
     if (status === undefined || !(CONTENT_STATUSES as readonly string[]).includes(status)) {
-      return problem(400, 'bad_request', `status must be one of ${CONTENT_STATUSES.join(', ')}`);
+      return Promise.resolve(
+        problem(400, 'bad_request', `status must be one of ${CONTENT_STATUSES.join(', ')}`)
+      );
     }
-    const listOptions: ListOptions = {};
-    if (limit !== undefined) {
-      const n = /^\d+$/.test(limit) ? Number(limit) : 0;
-      if (n < 1 || n > 100) return problem(400, 'bad_request', 'limit must be from 1 to 100');
-      listOptions.limit = n;
-    }
-    if (cursor !== undefined) listOptions.cursor = cursor;
-    try {
-      const page = await repo.list(status as ContentStatus, listOptions);
-      return json(200, page);
-    } catch (error) {
-      // The store refuses a cursor from another list, or a garbled one, with a RangeError.
-      if (error instanceof RangeError) return problem(400, 'bad_request', 'cursor is not valid');
-      throw error;
-    }
+    return listPage(request, (options) => repo.list(status as ContentStatus, options));
   }
 
   async function get(repo: Repo, id: string): Promise<AdminResponse> {
@@ -175,7 +157,7 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
       else if (!shape.has(field)) issues.push(refused(field, 'is not a field'));
       else if (value !== null) input[field] = value;
     }
-    if (issues.length > 0) return json(422, { error: 'invalid', issues });
+    if (issues.length > 0) return invalid(issues);
     const ownerId = input['ownerId'] ?? actor.authorId;
     if (ownerId !== actor.authorId && actor.role !== 'editor') {
       return storeError({ ok: false, error: 'forbidden' });
@@ -209,7 +191,7 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
       // JSON has no undefined: null clears an optional field.
       else changes[field] = value ?? undefined;
     }
-    if (issues.length > 0) return json(422, { error: 'invalid', issues });
+    if (issues.length > 0) return invalid(issues);
 
     const before = await current(repo, id, rev);
     if (!before.ok) return before.response;
@@ -260,12 +242,9 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     if (typeof rev !== 'number') return rev;
     const action = actionOf(body.value['action']);
     if (action === undefined) {
-      return json(422, {
-        error: 'invalid',
-        issues: [
-          refused('action', 'must be { type } with a known type, and { type: "schedule", at }'),
-        ],
-      });
+      return invalid([
+        refused('action', 'must be { type } with a known type, and { type: "schedule", at }'),
+      ]);
     }
     const before = await current(repo, id, rev);
     if (!before.ok) return before.response;
@@ -314,25 +293,6 @@ async function current(
   return { ok: true, item: found.item };
 }
 
-/**
- * The revision the caller read: `rev` in the body (or the query, for DELETE),
- * else an `If-Match` header holding the number. Missing is 428; malformed is 400.
- */
-function revisionOf(request: AdminRequest, given: unknown): number | AdminResponse {
-  if (given !== undefined) {
-    const rev = typeof given === 'string' && /^\d+$/.test(given) ? Number(given) : given;
-    if (typeof rev === 'number' && Number.isSafeInteger(rev) && rev >= 0) return rev;
-    return problem(400, 'bad_request', 'rev must be a whole number');
-  }
-  const header = request.headers['if-match'];
-  if (header === undefined) {
-    return problem(428, 'rev_required', 'send the rev you read, as rev or If-Match');
-  }
-  const match = /^(?:W\/)?(?:"(\d+)"|(\d+))$/.exec(header.trim());
-  if (match === null) return problem(400, 'bad_request', 'If-Match must hold a rev');
-  return Number(match[1] ?? match[2]);
-}
-
 function actionOf(value: unknown): WorkflowAction | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const { type, at } = value as { type?: unknown; at?: unknown };
@@ -345,8 +305,4 @@ function actionOf(value: unknown): WorkflowAction | undefined {
 function movedFrom(before: Item, after: Item): boolean {
   // Articles have no parent: both sides are undefined.
   return before.slug !== after.slug || (before as Page).parentId !== (after as Page).parentId;
-}
-
-function refused(field: string, message: string): Issue {
-  return { path: [field], message: `${field} ${message}` };
 }

@@ -495,6 +495,46 @@ describe.skipIf(endpoint === undefined)('path redirects (DynamoDB Local)', () =>
       expect(await at(r, '/x')).toBe('/p 302');
     });
 
+    it('puts only over the revision read when given one', async () => {
+      const r = site();
+      expect(errorOf(await r.put({ from: '/p', to: '/q' }, T0, { rev: 1 }))).toBe('not_found');
+      const added = await r.put({ from: '/p', to: '/q' }, T0, { rev: 'new' });
+      expect(added.ok && added.value.rev).toBe(1);
+      expect(errorOf(await r.put({ from: '/p', to: '/z' }, T1, { rev: 'new' }))).toBe('exists');
+      expect(errorOf(await r.put({ from: '/p', to: '/z' }, T1, { rev: 2 }))).toBe('conflict');
+      const changed = await r.put({ from: '/p', to: '/z' }, T1, { rev: 1 });
+      expect(changed.ok && changed.value.rev).toBe(2);
+      expect(await at(r, '/p')).toBe('/z 301');
+      expect((await r.remove('/p', 2)).ok).toBe(true);
+      const again = await r.put({ from: '/p', to: '/w' }, T1, { rev: 'new' });
+      expect(again.ok && again.value.rev).toBe(4);
+    });
+
+    it('fails as a conflict when the redirect it was told to expect changes first', async () => {
+      const prefix = nextPrefix();
+      const r = repoOn(prefix, documentClient());
+      expect((await put(r, '/a', '/b')).ok).toBe(true);
+      const raced = repoOn(
+        prefix,
+        racing(() => put(r, '/a', '/c'))
+      );
+      expect(errorOf(await raced.put({ from: '/a', to: '/d' }, T0, { rev: 1 }))).toBe('conflict');
+      expect(await at(r, '/a')).toBe('/c 301');
+    });
+
+    it('fails as a conflict when a redirect lands on a path it expected to be new', async () => {
+      const prefix = nextPrefix();
+      const r = repoOn(prefix, documentClient());
+      const raced = repoOn(
+        prefix,
+        racing(() => put(r, '/a', '/c'))
+      );
+      expect(errorOf(await raced.put({ from: '/a', to: '/d' }, T0, { rev: 'new' }))).toBe(
+        'conflict'
+      );
+      expect(await at(r, '/a')).toBe('/c 301');
+    });
+
     it('refuses a stale rev on the redirect that replaced the one read', async () => {
       const r = site();
       expect((await put(r, '/y', '/old')).ok).toBe(true);

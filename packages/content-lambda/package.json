@@ -2,7 +2,7 @@
   "name": "@bates-solutions/content-lambda",
   "version": "0.1.0",
   "private": true,
-  "description": "Lambda handler factories for the Bates Solutions content libraries: scheduled publishing and an admin write API over a content-dynamodb store",
+  "description": "Lambda handler factories for the Bates Solutions content libraries: scheduled publishing and an admin API over a content-dynamodb store",
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.js",

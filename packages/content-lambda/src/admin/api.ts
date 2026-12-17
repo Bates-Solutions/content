@@ -13,11 +13,14 @@ import {
   toHttpResult,
 } from '../http.js';
 import { createRouter } from '../router.js';
-import { type RequestContext, itemRoutes } from './items.js';
+import type { RequestContext } from './common.js';
+import { itemRoutes } from './items.js';
+import { redirectRoutes } from './redirects.js';
+import { termRoutes } from './terms.js';
 
 export interface AdminApiOptions {
   /** The site's store. */
-  store: Pick<ContentStore, 'articles' | 'pages'>;
+  store: ContentStore;
   /**
    * Who is asking, from a request the host has already authenticated (such as
    * the claims a JWT authorizer verified). Undefined is 401.
@@ -49,10 +52,12 @@ export interface AdminApi {
 const DEFAULT_MAX_BODY = 1024 * 1024;
 
 /**
- * The admin write API for articles and pages. The host authenticates (its
+ * The admin API for every collection in the store: articles and pages,
+ * categories, tags, authors and redirects. The host authenticates (its
  * authorizer, its `actor` callback); the API authorises, through content-core's
- * workflow and the edit and remove rules in this package. Every write passes
- * the stored revision, so a stale one is 409 and never overwrites.
+ * workflow and the edit and remove rules in this package, and terms and
+ * redirects are editors' to change. Every write passes the stored revision, so
+ * a stale one is 409 and never overwrites.
  */
 export function createAdminApi(options: AdminApiOptions): AdminApi {
   const clock = options.clock ?? systemClock;
@@ -65,15 +70,12 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw new RangeError('content-lambda: maxBodyBytes must be a whole number from 1 up');
   }
-  const route = createRouter<RequestContext>(
-    itemRoutes({
-      store: options.store,
-      events: options.events,
-      urlFor: options.urlFor,
-      maxBodyBytes,
-      log,
-    })
-  );
+  const { store } = options;
+  const route = createRouter<RequestContext>([
+    ...itemRoutes({ store, events: options.events, urlFor: options.urlFor, maxBodyBytes, log }),
+    ...termRoutes({ store, maxBodyBytes }),
+    ...redirectRoutes({ store, maxBodyBytes }),
+  ]);
 
   async function handle(request: AdminRequest): Promise<AdminResponse> {
     try {
