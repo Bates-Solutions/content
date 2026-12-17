@@ -8,12 +8,29 @@ describe('toUtcTimestamp', () => {
     expect(toUtcTimestamp('2026-12-10T08:00:00.123+01:30')).toBe('2026-12-10T06:30:00.123Z');
   });
 
-  it.each(['2026-12-10T08:00', '2026-12-10', 'not a date', '2026-13-40T08:00:00Z', ''])(
-    'refuses %j',
-    (value) => {
-      expect(toUtcTimestamp(value)).toBeUndefined();
-    }
-  );
+  it('accepts a leap day and the last second of a day', () => {
+    expect(toUtcTimestamp('2028-02-29T12:00:00Z')).toBe('2028-02-29T12:00:00.000Z');
+    expect(toUtcTimestamp('2026-12-31T23:59:59+14:00')).toBe('2026-12-31T09:59:59.000Z');
+    expect(toUtcTimestamp('0050-01-01T00:00Z')).toBe('0050-01-01T00:00:00.000Z');
+  });
+
+  it.each([
+    '2026-12-10T08:00',
+    '2026-12-10',
+    'not a date',
+    '2026-13-40T08:00:00Z',
+    '',
+    '2026-02-30T08:00:00Z',
+    '2026-02-29T08:00:00Z',
+    '2026-04-31T08:00:00Z',
+    '2026-12-10T24:00:00Z',
+    '2026-12-10T08:60:00Z',
+    '2026-12-10T08:00:60Z',
+    '2026-12-10T08:00:00+24:00',
+    '2026-12-10T08:00:00+05:60',
+  ])('refuses %j', (value) => {
+    expect(toUtcTimestamp(value)).toBeUndefined();
+  });
 });
 
 describe('requireUtcTimestamp', () => {

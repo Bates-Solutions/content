@@ -103,7 +103,7 @@ item, and the host redirects to the item's current URL.
 Stored times are ISO 8601 strings in UTC, so they sort as strings. `toUtcTimestamp` converts a time
 with a `Z` or `±hh:mm` offset to that form and returns undefined for anything else, including a time
 with no offset (what a `datetime-local` input gives), which would otherwise be read in the server's
-own timezone. `requireUtcTimestamp` does the same for a value that must be valid, and throws a
+own timezone, and a date or time that doesn't exist (`2026-02-30`, `24:00`). `requireUtcTimestamp` does the same for a value that must be valid, and throws a
 `RangeError` naming the field.
 
 ```ts
