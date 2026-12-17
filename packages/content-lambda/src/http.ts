@@ -15,6 +15,8 @@ export interface AdminRequest {
   path: string;
   /** Query parameters; the first value wins when one repeats. */
   query: Record<string, string>;
+  /** The query string as it came, without the `?`, when the adapter has it. */
+  rawQuery?: string | undefined;
   /** Header names in lower case. */
   headers: Record<string, string>;
   /** The body as text, if there is one. */
@@ -73,6 +75,7 @@ export function toAdminRequest(event: HttpApiEvent): AdminRequest {
     query,
     headers,
   };
+  if (event.rawQueryString !== undefined) request.rawQuery = event.rawQueryString;
   if (event.body !== undefined) {
     request.body = event.isBase64Encoded === true ? decodeBase64(event.body) : event.body;
   }

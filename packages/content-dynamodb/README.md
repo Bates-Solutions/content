@@ -61,6 +61,9 @@ async function route(pathAndQuery: string, slug: string) {
 }
 ```
 
+@bates-solutions/content-lambda's `createRedirectHandler` does all of this, nested pages included,
+as a Lambda handler or a function to call.
+
 `found.item.status` is 301 or 308 for a permanent move, 302 or 307 for a temporary one
 (`isTemporaryRedirect`). Each redirect is one response, and the browser follows the next one
 itself.
@@ -236,6 +239,11 @@ treat it as missing. It stays for good, one small item per removed id or path.
   overwrite each other. A removed item's id may be used again: the new item's revisions carry on
   from the removed one's (it starts at 3 after an item removed at 1), so a `rev` read before the
   remove never matches it, and a write with one returns `conflict`.
+- **Read consistency.** Reads by key are strongly consistent, so a write is seen at once.
+  `get` on articles, pages and redirects, and `resolveSlug` on articles and pages, take
+  `{ consistent: false }` to read eventually consistent instead, at half the read cost: for public
+  lookups whose answers are cached anyway. Such a read may miss a write made in the last second or
+  so, and a slug lookup then answers as before the write, or not at all.
 - **Slugs.** A slug claim item is written in the same transaction as the item, so a slug cannot be
   taken twice. Article slugs are unique in the site; page slugs among their siblings. Changing
   the slug (or a page's parent) claims the new one and keeps the old claim, retired.

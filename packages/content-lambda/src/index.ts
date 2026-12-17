@@ -12,6 +12,18 @@ export { type AdminApi, type AdminApiOptions, createAdminApi } from './admin/api
 export { canEdit, canRemove } from './admin/items.js';
 export { ERROR_STATUS } from './errors.js';
 export {
+  type ContentRoutes,
+  type LookupOptions,
+  type RedirectAnswer,
+  type RouteMatch,
+  lookupRedirect,
+} from './redirects/lookup.js';
+export {
+  type RedirectHandler,
+  type RedirectHandlerOptions,
+  createRedirectHandler,
+} from './redirects/handler.js';
+export {
   type AdminRequest,
   type AdminResponse,
   type Authorizer,

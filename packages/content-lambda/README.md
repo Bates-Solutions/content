@@ -5,8 +5,8 @@ site needs on a schedule or behind an API, over a
 [`@bates-solutions/content-dynamodb`](https://jsr.io/@bates-solutions/content-dynamodb) store. The
 host keeps its own infrastructure, auth and table: a factory takes a store and returns a handler.
 
-This release has the scheduled-publish runner and the admin API for every collection in the store.
-The redirect lookup follows.
+This release has the scheduled-publish runner, the admin API for every collection in the store and
+the redirect lookup.
 
 ```bash
 npx jsr add @bates-solutions/content-lambda @bates-solutions/content-dynamodb
@@ -207,6 +207,97 @@ Errors are JSON, `{ error }` plus `issues`, `missing` or `message` where they ap
 The function needs `dynamodb:Query` on the table and its `gsi1` index, and `dynamodb:GetItem`,
 `BatchGetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and `ConditionCheckItem` on the table: writes
 are transactions, and DynamoDB checks each item's own action.
+
+## Redirect lookup
+
+`createRedirectHandler` answers old URLs: redirects stored in the store, and articles and pages
+that have moved away from a slug. Given the host's URL scheme as `routes`, an old slug redirects
+301 to the item's current URL. Without `routes`, only stored redirects are answered.
+
+```ts
+import { createRedirectHandler, type ContentRoutes } from '@bates-solutions/content-lambda';
+
+// Articles under /blog/<slug>, pages at their slugs from the top.
+const routes: ContentRoutes = {
+  match(path) {
+    const segments = path.split('/').slice(1);
+    if (segments[0] === 'blog') {
+      return segments.length === 2 ? { kind: 'article', slug: segments[1] ?? '' } : undefined;
+    }
+    return segments[0] === '' ? undefined : { kind: 'page', slugs: segments };
+  },
+  article: (article) => `/blog/${article.slug}`,
+  page: (_page, slugs) => `/${slugs.join('/')}`,
+};
+
+// Give site paths rather than absolute URLs: a path that comes back as the one asked about,
+// in any spelling, is never redirected to itself.
+const redirects = createRedirectHandler({ store, routes });
+export const handler = redirects.handler;
+```
+
+A path is answered in this order:
+
+1. A stored redirect from the path with its query (`/?p=12` for an old WordPress link).
+2. A stored redirect from the path without its query. The query is added to the target, so links
+   with tracking parameters still redirect and keep them.
+3. An article or page the path names by a slug it has moved away from, as 301 to its current URL,
+   with the query. A nested page's path moves when its own slug, an ancestor's slug or its parent
+   changes. Only published items, under published ancestors, are redirected to, so an old slug
+   never reveals a draft.
+4. Otherwise 404, or the host's `notFound` response.
+
+Paths are normalized first, as content-core's `normalizePath` does: a trailing slash, `.` and
+`..` segments, a fragment and the spelling of percent-encoding don't matter; case does. A path
+that isn't on the site is 404 without a read. A query that can't be normalized, such as one with
+a stray `%`, is left out and the path is looked up without it.
+
+### Where it runs
+
+Lambda@Edge can't read a regional DynamoDB table quickly, so the lookup runs at the origin, in one
+of two shapes:
+
+- **A CloudFront origin.** Deploy `handler` behind a Lambda function URL and route the paths the
+  site doesn't serve to it, such as with an origin group that fails over to it on 404 or 403. It
+  looks up the request's own path and query. CloudFront caches its answers for the times below.
+  - **Cache policy:** a custom one that keys on all query strings and on no headers or cookies,
+    with a minimum TTL of 0 so the handler's `Cache-Control` sets the time. A policy that drops
+    the query (such as `CachingOptimized`) never matches a redirect like `/?p=12`; one that
+    forwards the query without keying on it serves one visitor's query in everyone's `Location`;
+    one that keys on cookies gives each visitor their own cache entry. Avoid the managed
+    `UseOriginCacheControlHeaders-QueryStrings`: it forwards the `Host` header, which a function
+    URL refuses.
+  - **Origin request policy:** none is needed. If the behaviour has one, use
+    `AllViewerExceptHostHeader`, for the same reason.
+  - **Access:** set the function URL's auth type to `AWS_IAM` and reach it through CloudFront
+    Origin Access Control, so it can't be called directly, skipping the cache and reading the
+    table on every request.
+- **A call from a server-side renderer.** Call `redirects.lookup(path)` before rendering a 404, and
+  answer `{ status, location }` when it gives one. `lookupRedirect(store, path, { routes })` does
+  the same without a handler.
+
+To call the handler over HTTP from another server instead, set `pathParam` (such as `'path'`) and
+send `GET /?path=<path>`. Without it the query parameter is ignored, so a visitor can't ask the
+origin about another path.
+
+### Caching
+
+| Answer        | `Cache-Control`                                   |
+| ------------- | ------------------------------------------------- |
+| 301, 308      | `public, max-age=<cacheSeconds>`, default 300     |
+| 302, 307, 404 | `public, max-age=<shortCacheSeconds>`, default 60 |
+| 400, 405, 500 | `no-store`                                        |
+
+A host `notFound` response keeps its own `cache-control` when it sets one. Set the times to how
+long a stale answer may last: a new redirect or slug change shows once cached answers expire, or
+when the host invalidates the path in CloudFront.
+
+Lookups read eventually consistent by default, at half the read cost of a strongly consistent
+read; a write may take a second or so to show, well inside the cache time. Pass
+`consistent: true` to read strongly consistent.
+
+Only GET and HEAD are answered; anything else is 405. The function needs `dynamodb:GetItem` on the
+table.
 
 ## Publish events
 

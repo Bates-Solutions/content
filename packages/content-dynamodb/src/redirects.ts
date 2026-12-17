@@ -35,7 +35,7 @@ import {
   vacant,
 } from './shared.js';
 import type { Context, Step } from './shared.js';
-import type { ListOptions, ListPage, StoreResult, Stored } from './store.js';
+import type { ListOptions, ListPage, ReadOptions, StoreResult, Stored } from './store.js';
 
 /** A redirect to add or change. `status` defaults to 301. */
 export interface RedirectInput {
@@ -87,8 +87,11 @@ export interface RedirectRepository {
     now: string,
     options?: PutRedirectOptions
   ): Promise<StoreResult<PutRedirect>>;
-  /** The redirect from the path, read strongly consistent. The path is normalized first. */
-  get(path: string): Promise<Stored<Redirect> | undefined>;
+  /**
+   * The redirect from the path, read strongly consistent unless
+   * `options.consistent` is false. The path is normalized first.
+   */
+  get(path: string, options?: ReadOptions): Promise<Stored<Redirect> | undefined>;
   /**
    * Removes the redirect from the path. Redirects to it stay. A path removed
    * and given a redirect again carries on from the removed one's revisions,
@@ -155,15 +158,18 @@ export function redirectRepository(
   });
 
   /**
-   * What is stored for a normalized path, read strongly consistent: the
-   * redirect, its tombstone or nothing.
+   * What is stored for a normalized path: the redirect, its tombstone or
+   * nothing. Strongly consistent unless `consistent` is false.
    */
-  const read = async (path: string): Promise<Record<string, unknown> | undefined> => {
+  const read = async (
+    path: string,
+    consistent = true
+  ): Promise<Record<string, unknown> | undefined> => {
     const out = await client.send(
       new GetCommand({
         TableName: table,
         Key: keyOf(names, redirectKey(prefix, path)),
-        ConsistentRead: true,
+        ConsistentRead: consistent,
       })
     );
     // A cut key ends in the path's hash; check the path itself all the same.
@@ -171,8 +177,10 @@ export function redirectRepository(
   };
 
   /** The record of the redirect from a normalized path; undefined once removed. */
-  const fetch = async (path: string): Promise<Record<string, unknown> | undefined> =>
-    live(await read(path));
+  const fetch = async (
+    path: string,
+    consistent = true
+  ): Promise<Record<string, unknown> | undefined> => live(await read(path, consistent));
 
   const ruleOf = (rec: Record<string, unknown>): Read => {
     const { item } = stored(rec);
@@ -350,10 +358,10 @@ export function redirectRepository(
       };
     },
 
-    async get(path) {
+    async get(path, options = {}) {
       const from = normalizePath(path);
       if (from === undefined) return undefined;
-      const rec = await fetch(from);
+      const rec = await fetch(from, options.consistent !== false);
       return rec === undefined ? undefined : stored(rec);
     },
 

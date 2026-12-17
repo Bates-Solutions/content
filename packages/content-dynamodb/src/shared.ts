@@ -174,13 +174,18 @@ export function claimRecord(
   };
 }
 
-/** The slug claim at `key`, read strongly consistent. */
+/** The slug claim at `key`, read strongly consistent unless `consistent` is false. */
 export async function readClaim(
   ctx: Context,
-  key: Key
+  key: Key,
+  consistent = true
 ): Promise<{ id: string; token: string | undefined; retired: boolean } | undefined> {
   const out = await ctx.client.send(
-    new GetCommand({ TableName: ctx.table, Key: keyOf(ctx.names, key), ConsistentRead: true })
+    new GetCommand({
+      TableName: ctx.table,
+      Key: keyOf(ctx.names, key),
+      ConsistentRead: consistent,
+    })
   );
   const id: unknown = out.Item?.['id'];
   if (out.Item === undefined || typeof id !== 'string') return undefined;

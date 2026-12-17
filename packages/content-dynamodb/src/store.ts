@@ -154,6 +154,16 @@ export type PageChanges = Partial<Omit<Page, Managed | 'id'>>;
  */
 export type Resolved<T> = Stored<T> & { moved: boolean };
 
+/**
+ * How a lookup reads. Reads are strongly consistent by default, so a write is
+ * seen at once. `consistent: false` reads eventually consistent, at half the
+ * read cost: for public lookups whose answers are cached anyway, which may
+ * miss a write made in the last second or so.
+ */
+export interface ReadOptions {
+  consistent?: boolean | undefined;
+}
+
 export interface ListOptions {
   /** 1 to 100; default 20. */
   limit?: number | undefined;
@@ -170,8 +180,8 @@ export interface ListPage<T> {
 export interface ItemRepository<T, N, C> {
   /** Writes a new draft and claims its slug, in one transaction. */
   create(input: N, now: string): Promise<StoreResult<Stored<T>>>;
-  /** Strongly consistent read by id. */
-  get(id: string): Promise<Stored<T> | undefined>;
+  /** Read by id, strongly consistent unless `options.consistent` is false. */
+  get(id: string, options?: ReadOptions): Promise<Stored<T> | undefined>;
   /** Changes content fields; moves the slug claim when the slug (or a page's parent) changes. */
   update(id: string, rev: number, changes: C, now: string): Promise<StoreResult<Stored<T>>>;
   /** Applies a workflow action (see `transition` in content-core). */
@@ -215,8 +225,9 @@ export interface ArticleRepository extends ItemRepository<Article, NewArticle, A
   /**
    * The article at the slug, now or before: an old slug gives the article with
    * `moved: true` while it is published, and undefined otherwise.
+   * `options.consistent: false` reads eventually consistent (see {@link ReadOptions}).
    */
-  resolveSlug(slug: string): Promise<Resolved<Article> | undefined>;
+  resolveSlug(slug: string, options?: ReadOptions): Promise<Resolved<Article> | undefined>;
   /**
    * A term's archive: the published articles that reference it, newest first
    * by `publishedAt`. Reads the index, which is eventually consistent, then
@@ -231,9 +242,14 @@ export interface PageRepository extends ItemRepository<Page, NewPage, PageChange
   /**
    * The page at the slug under the parent, now or before: an old slug or
    * parent gives the page with `moved: true` while it is published, and
-   * undefined otherwise.
+   * undefined otherwise. `options.consistent: false` reads eventually
+   * consistent (see {@link ReadOptions}).
    */
-  resolveSlug(slug: string, parentId?: string): Promise<Resolved<Page> | undefined>;
+  resolveSlug(
+    slug: string,
+    parentId?: string,
+    options?: ReadOptions
+  ): Promise<Resolved<Page> | undefined>;
 }
 
 export interface ContentStore {
@@ -328,20 +344,26 @@ const MANAGED: readonly Managed[] = [...WORKFLOW_FIELDS, 'createdAt', 'updatedAt
 
 type Repository<T, N, C> = ItemRepository<T, N, C> & {
   getBySlug(slug: string, parentId?: string): Promise<Stored<T> | undefined>;
-  resolveSlug(slug: string, parentId?: string): Promise<Resolved<T> | undefined>;
+  resolveSlug(
+    slug: string,
+    parentId?: string,
+    options?: ReadOptions
+  ): Promise<Resolved<T> | undefined>;
 };
 
 function articleRepository(ctx: Context): ArticleRepository {
   const { names } = ctx;
   const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', TOKEN];
+  const base = repository<Article, NewArticle, ArticleChanges>(
+    ctx,
+    'article',
+    articleSchema,
+    () => undefined,
+    (before, after) => membershipSteps(ctx, before, after)
+  );
   return {
-    ...repository<Article, NewArticle, ArticleChanges>(
-      ctx,
-      'article',
-      articleSchema,
-      () => undefined,
-      (before, after) => membershipSteps(ctx, before, after)
-    ),
+    ...base,
+    resolveSlug: (slug, options) => base.resolveSlug(slug, undefined, options),
     listByTerm: (kind, termId, options = {}) =>
       listByTerm(ctx, kind, termId, options, (rec) => storedOf(rec, internal) as Stored<Article>),
   };
@@ -376,25 +398,31 @@ function repository<T extends Item, N extends object, C extends object>(
   const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
   const parse = (value: unknown): StoreResult<T> => parseWith(schema, value);
 
-  /** What is stored at the item's key, store attributes included: the item, its tombstone or nothing. */
-  async function read(id: string): Promise<Record<string, unknown> | undefined> {
+  /**
+   * What is stored at the item's key, store attributes included: the item, its
+   * tombstone or nothing. Strongly consistent unless `consistent` is false.
+   */
+  async function read(id: string, consistent = true): Promise<Record<string, unknown> | undefined> {
     const out = await client.send(
       new GetCommand({
         TableName: table,
         Key: keyOf(itemKey(prefix, kind, id)),
-        ConsistentRead: true,
+        ConsistentRead: consistent,
       })
     );
     return out.Item;
   }
 
   /** The item's record as stored, store attributes included; undefined once removed. */
-  async function fetch(id: string): Promise<Record<string, unknown> | undefined> {
-    return live(await read(id));
+  async function fetch(
+    id: string,
+    consistent = true
+  ): Promise<Record<string, unknown> | undefined> {
+    return live(await read(id, consistent));
   }
 
-  async function get(id: string): Promise<Stored<T> | undefined> {
-    const rec = await fetch(id);
+  async function get(id: string, options: ReadOptions = {}): Promise<Stored<T> | undefined> {
+    const rec = await fetch(id, options.consistent !== false);
     return rec === undefined ? undefined : stored(rec);
   }
 
@@ -495,18 +523,29 @@ function repository<T extends Item, N extends object, C extends object>(
       return claim === undefined || claim.retired ? undefined : get(claim.id);
     },
 
-    async resolveSlug(slug, parentId) {
+    async resolveSlug(slug, parentId, options = {}) {
+      const consistent = options.consistent !== false;
       const key = slugKey(prefix, kind, slug, parentId);
-      const claim = await readClaim(ctx, key);
+      const claim = await readClaim(ctx, key, consistent);
       if (claim === undefined) return undefined;
-      const rec = await fetch(claim.id);
+      // Read apart, eventually consistent reads can pair a claim with an older
+      // or newer item. The item's own slug must then agree with the claim: a
+      // live claim is the item's current one, a retired claim one it has left.
+      const rec = await fetch(claim.id, consistent);
       if (rec === undefined) return undefined;
       const found = stored(rec);
       if (!claim.retired)
         return claimKey(found.item).pk === key.pk ? { ...found, moved: false } : undefined;
       // A retired claim left by a removed item doesn't lead to a later one with its id,
-      // and a redirect never leads to an item the public can't see.
-      if (tokenOf(rec) !== claim.token || found.item.status !== 'published') return undefined;
+      // and a redirect never leads to an item the public can't see. An item read from
+      // before the move still holds this slug, and would redirect to itself.
+      if (
+        tokenOf(rec) !== claim.token ||
+        found.item.status !== 'published' ||
+        claimKey(found.item).pk === key.pk
+      ) {
+        return undefined;
+      }
       return { ...found, moved: true };
     },
 
