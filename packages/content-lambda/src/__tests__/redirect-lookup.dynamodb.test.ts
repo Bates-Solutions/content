@@ -139,6 +139,20 @@ describe.skipIf(endpoint === undefined)('redirect lookup (DynamoDB Local)', () =
     expect((await get('/interns')).headers['location']).toBe('/careers/jobs/interns');
   });
 
+  it('does not redirect to a page under a draft parent', async () => {
+    const { store } = local;
+    await publishPage(store, 'p6', 'press');
+    ok(
+      await store.pages.create(
+        { id: 'p7', slug: 'secret-launch', title: 'p7', body, ownerId: 'au-1' },
+        T0
+      )
+    );
+    const rev = (await store.pages.get('p6'))?.rev ?? 0;
+    ok(await store.pages.update('p6', rev, { parentId: 'p7' }, T0));
+    expect((await get('/press')).statusCode).toBe(404);
+  });
+
   it('does not redirect from an old slug once the item is unpublished', async () => {
     const { store } = local;
     await publishArticle(store, 'a3', 'old-news');

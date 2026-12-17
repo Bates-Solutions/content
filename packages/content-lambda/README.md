@@ -241,12 +241,14 @@ A path is answered in this order:
    with tracking parameters still redirect and keep them.
 3. An article or page the path names by a slug it has moved away from, as 301 to its current URL,
    with the query. A nested page's path moves when its own slug, an ancestor's slug or its parent
-   changes. Only published items are redirected to, so an old slug never reveals a draft.
+   changes. Only published items, under published ancestors, are redirected to, so an old slug
+   never reveals a draft.
 4. Otherwise 404, or the host's `notFound` response.
 
 Paths are normalized first, as content-core's `normalizePath` does: a trailing slash, `.` and
 `..` segments, a fragment and the spelling of percent-encoding don't matter; case does. A path
-that isn't on the site is 404 without a read.
+that isn't on the site is 404 without a read. A query that can't be normalized, such as one with
+a stray `%`, is left out and the path is looked up without it.
 
 ### Where it runs
 

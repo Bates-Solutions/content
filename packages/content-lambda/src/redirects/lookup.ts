@@ -60,7 +60,8 @@ const LOCATION = /^[\x21-\x7e]+$/;
  *    page's path moves when its slug or any ancestor's does.
  *
  * A path that isn't on the site (see content-core's `normalizePath`) is
- * undefined. Throws when the store does, or when `routes` gives a URL that
+ * undefined. A query that can't be normalized (broken percent-encoding, or
+ * too long) is left out: the path is looked up without it. Throws when the store does, or when `routes` gives a URL that
  * isn't safe as a `Location` header.
  */
 export async function lookupRedirect(
@@ -68,26 +69,32 @@ export async function lookupRedirect(
   path: string,
   options: LookupOptions = {}
 ): Promise<RedirectAnswer | undefined> {
-  const full = normalizePath(path);
-  if (full === undefined) return undefined;
+  // The path and the query are normalized apart, so a query that can't be
+  // (such as a stray `%` in a campaign name) doesn't stop the path's lookup.
+  const hash = path.indexOf('#');
+  const withoutFragment = hash === -1 ? path : path.slice(0, hash);
+  const question = withoutFragment.indexOf('?');
+  const bare = normalizePath(
+    question === -1 ? withoutFragment : withoutFragment.slice(0, question)
+  );
+  if (bare === undefined) return undefined;
+  const full = question === -1 ? bare : (normalizePath(withoutFragment) ?? bare);
+  const query = full === bare ? '' : full.slice(bare.length + 1);
   const read: ReadOptions = { consistent: options.consistent === true };
-  const question = full.indexOf('?');
-  const bare = question === -1 ? full : full.slice(0, question);
-  const query = question === -1 ? '' : full.slice(question + 1);
 
-  const exact = await store.redirects.get(full, read);
-  if (exact !== undefined) {
-    return { status: exact.item.status, location: exact.item.to, source: 'redirect' };
-  }
   if (query !== '') {
-    const loose = await store.redirects.get(bare, read);
-    if (loose !== undefined) {
-      return {
-        status: loose.item.status,
-        location: withQuery(loose.item.to, query),
-        source: 'redirect',
-      };
+    const exact = await store.redirects.get(full, read);
+    if (exact !== undefined) {
+      return { status: exact.item.status, location: exact.item.to, source: 'redirect' };
     }
+  }
+  const stored = await store.redirects.get(bare, read);
+  if (stored !== undefined) {
+    return {
+      status: stored.item.status,
+      location: withQuery(stored.item.to, query),
+      source: 'redirect',
+    };
   }
 
   const routes = options.routes;
@@ -140,9 +147,10 @@ async function movedPage(
 }
 
 /**
- * The page's slugs and its ancestors' as they are now, from the top. The pages
- * just resolved are used where they are the ancestors; a page moved under
- * another parent has its new ancestors read.
+ * The page's slugs and its ancestors' as they are now, from the top, or
+ * undefined when an ancestor is gone or not published: its slug would reveal
+ * a draft. The pages just resolved are used where they are the ancestors; a
+ * page moved under another parent has its new ancestors read.
  */
 async function slugsOf(
   store: ContentStore,
@@ -158,7 +166,7 @@ async function slugsOf(
     if (seen.has(parentId) || seen.size >= MAX_PAGE_DEPTH) return undefined;
     seen.add(parentId);
     const parent = known.get(parentId) ?? (await store.pages.get(parentId, read))?.item;
-    if (parent === undefined) return undefined;
+    if (parent?.status !== 'published') return undefined;
     slugs.unshift(parent.slug);
     parentId = parent.parentId;
   }

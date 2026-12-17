@@ -153,6 +153,30 @@ describe('lookupRedirect: stored redirects', () => {
     ]);
   });
 
+  it('looks up the path without a query that cannot be normalized', async () => {
+    const stub = stubStore();
+    stub.redirect('/old', '/new');
+    for (const path of ['/old?x=50%', '/old?q=%E9', `/old?x=${'y'.repeat(2100)}`]) {
+      expect(await lookupRedirect(stub.store, path), path.slice(0, 20)).toEqual({
+        status: 301,
+        location: '/new',
+        source: 'redirect',
+      });
+    }
+    expect(stub.reads.map(({ call }) => call)).toEqual([
+      'redirect /old',
+      'redirect /old',
+      'redirect /old',
+    ]);
+  });
+
+  it('reads once for a path whose query normalizes to nothing', async () => {
+    const stub = stubStore();
+    stub.redirect('/old', '/new');
+    expect((await lookupRedirect(stub.store, '/old?&#top'))?.location).toBe('/new');
+    expect(stub.reads.map(({ call }) => call)).toEqual(['redirect /old']);
+  });
+
   it('adds the query to a target that has one, before its fragment', async () => {
     const stub = stubStore();
     stub.redirect('/a', '/b?x=1');
@@ -253,6 +277,18 @@ describe('lookupRedirect: moved slugs', () => {
     expect(await lookupRedirect(stub.store, '/about/team', { routes })).toBeUndefined();
     expect(await lookupRedirect(stub.store, '/company/draft', { routes })).toBeUndefined();
     expect(await lookupRedirect(stub.store, '/about/nobody', { routes })).toBeUndefined();
+  });
+
+  it('answers nothing for a page whose current ancestors include a draft', async () => {
+    const moved = stubStore();
+    moved.page('team', undefined, page('p2', 'team', 'p7'), true);
+    moved.page('secret-launch', undefined, page('p7', 'secret-launch', undefined, 'draft'), false);
+    expect(await lookupRedirect(moved.store, '/team', { routes })).toBeUndefined();
+
+    const resolved = stubStore();
+    resolved.page('hidden', undefined, page('p1', 'hidden', undefined, 'draft'), false);
+    resolved.page('old', 'p1', page('p2', 'new', 'p1'), true);
+    expect(await lookupRedirect(resolved.store, '/hidden/old', { routes })).toBeUndefined();
   });
 
   it('answers nothing when a page has an ancestor that is gone, or a parent loop', async () => {
@@ -374,6 +410,15 @@ describe('createRedirectHandler', () => {
     expect((await handler(event('/z', { query: 'tag=a&tag=b' }))).headers['location']).toBe(
       '/w?tag=a&tag=b'
     );
+  });
+
+  it('redirects a link whose query has a stray percent sign', async () => {
+    const stub = stubStore();
+    stub.redirect('/old', '/new');
+    const { handler } = createRedirectHandler({ store: stub.store });
+    const result = await handler(event('/old', { query: 'utm_campaign=50%off' }));
+    expect(result.statusCode).toBe(301);
+    expect(result.headers['location']).toBe('/new');
   });
 
   it('rebuilds the query from the parsed parameters when there is no raw one', async () => {
