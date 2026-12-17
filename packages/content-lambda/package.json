@@ -2,7 +2,7 @@
   "name": "@bates-solutions/content-lambda",
   "version": "0.1.0",
   "private": true,
-  "description": "Lambda handler factories for the Bates Solutions content libraries: scheduled publishing and an admin API over a content-dynamodb store",
+  "description": "Lambda handler factories for the Bates Solutions content libraries: scheduled publishing, an admin API and redirect lookup over a content-dynamodb store",
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.js",
@@ -35,7 +35,7 @@
   },
   "dependencies": {
     "@bates-solutions/content-core": "^0.2.0",
-    "@bates-solutions/content-dynamodb": "^0.6.0"
+    "@bates-solutions/content-dynamodb": "^0.6.1"
   },
   "devDependencies": {
     "@aws-sdk/client-dynamodb": "^3.1187.0",

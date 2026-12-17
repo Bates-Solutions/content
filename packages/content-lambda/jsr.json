@@ -7,7 +7,7 @@
   },
   "imports": {
     "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.0",
-    "@bates-solutions/content-dynamodb": "jsr:@bates-solutions/content-dynamodb@^0.6.0"
+    "@bates-solutions/content-dynamodb": "jsr:@bates-solutions/content-dynamodb@^0.6.1"
   },
   "exclude": [
     "**/__tests__",
