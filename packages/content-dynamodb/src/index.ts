@@ -28,6 +28,11 @@ export type {
   TagRepository,
   TermRepository,
 } from './terms.js';
-export type { PutRedirect, RedirectInput, RedirectRepository } from './redirects.js';
+export type {
+  PutRedirect,
+  PutRedirectOptions,
+  RedirectInput,
+  RedirectRepository,
+} from './redirects.js';
 export { DEFAULT_KEY_NAMES } from './keys.js';
 export type { KeyNames, TermKind } from './keys.js';

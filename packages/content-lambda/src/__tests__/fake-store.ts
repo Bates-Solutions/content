@@ -3,13 +3,35 @@ import {
   type Page,
   type WorkflowState,
   articleSchema,
+  authorSchema,
+  categorySchema,
   pageSchema,
+  redirectSchema,
+  tagSchema,
   transition,
 } from '@bates-solutions/content-core';
 import type { ContentStore, StoreResult, Stored } from '@bates-solutions/content-dynamodb';
 
 type Item = Article | Page;
 type Schema = { safeParse(value: unknown): { success: boolean; data?: unknown; error?: unknown } };
+
+function parser<T>(schema: Schema): (value: unknown) => StoreResult<T> {
+  return (value) => {
+    const result = schema.safeParse(value);
+    if (result.success) return { ok: true, value: result.data as T };
+    const { issues } = result.error as { issues: { path: PropertyKey[]; message: string }[] };
+    return {
+      ok: false,
+      error: 'invalid',
+      issues: issues.map(({ path, message }) => ({ path, message })),
+    };
+  };
+}
+
+/** A copy of `value` without its undefined fields, as a stored record has. */
+function compact(value: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined));
+}
 
 /**
  * An in-memory stand-in for the article and page repositories, with the
@@ -18,17 +40,7 @@ type Schema = { safeParse(value: unknown): { success: boolean; data?: unknown; e
  */
 function fakeRepo(schema: Schema) {
   const items = new Map<string, Stored<Item>>();
-
-  function parse(value: unknown): StoreResult<Item> {
-    const result = schema.safeParse(value);
-    if (result.success) return { ok: true, value: result.data as Item };
-    const { issues } = result.error as { issues: { path: PropertyKey[]; message: string }[] };
-    return {
-      ok: false,
-      error: 'invalid',
-      issues: issues.map(({ path, message }) => ({ path, message })),
-    };
-  }
+  const parse = parser<Item>(schema);
 
   function at(id: string, rev: number): StoreResult<Stored<Item>> {
     const found = items.get(id);
@@ -53,11 +65,7 @@ function fakeRepo(schema: Schema) {
     update(id: string, rev: number, changes: Record<string, unknown>, now: string) {
       const found = at(id, rev);
       if (!found.ok) return Promise.resolve(found);
-      const merged: Record<string, unknown> = { ...found.value.item, ...changes, updatedAt: now };
-      for (const [key, value] of Object.entries(merged)) {
-        if (value === undefined) Reflect.deleteProperty(merged, key);
-      }
-      const parsed = parse(merged);
+      const parsed = parse(compact({ ...found.value.item, ...changes, updatedAt: now }));
       if (!parsed.ok) return Promise.resolve(parsed);
       const stored = { item: parsed.value, rev: rev + 1 };
       items.set(id, stored);
@@ -95,18 +103,140 @@ function fakeRepo(schema: Schema) {
   };
 }
 
+type Term = { id: string; slug: string; name: string; parentId?: string };
+
+/**
+ * Categories, tags or authors in memory: revision checks, unique ids and
+ * slugs, and schema parsing. No tree or reference checks: tests that need
+ * those errors stub the method.
+ */
+function fakeTerms(schema: Schema) {
+  const terms = new Map<string, Stored<Term>>();
+  const parse = parser<Term>(schema);
+  const page = (all: Stored<Term>[], options: { limit?: number; cursor?: string }) => {
+    if (options.cursor !== undefined && options.cursor !== 'next') {
+      return Promise.reject(new RangeError('cursor is not from this list'));
+    }
+    const sorted = all.sort((a, b) => a.item.name.localeCompare(b.item.name));
+    return Promise.resolve({ items: sorted.slice(0, options.limit ?? 20) });
+  };
+  const slugTaken = (slug: string, id: string) =>
+    [...terms.values()].some(({ item }) => item.slug === slug && item.id !== id);
+
+  return {
+    terms,
+    create(input: Record<string, unknown>) {
+      const parsed = parse(input);
+      if (!parsed.ok) return Promise.resolve(parsed);
+      const term = parsed.value;
+      if (terms.has(term.id)) return Promise.resolve({ ok: false, error: 'exists' });
+      if (slugTaken(term.slug, term.id)) return Promise.resolve({ ok: false, error: 'slug_taken' });
+      const stored = { item: term, rev: 1 };
+      terms.set(term.id, stored);
+      return Promise.resolve({ ok: true, value: stored });
+    },
+    get(id: string) {
+      return Promise.resolve(terms.get(id));
+    },
+    update(id: string, rev: number, changes: Record<string, unknown>) {
+      const found = terms.get(id);
+      if (found === undefined) return Promise.resolve({ ok: false, error: 'not_found' });
+      if (found.rev !== rev) return Promise.resolve({ ok: false, error: 'conflict' });
+      const parsed = parse(compact({ ...found.item, ...changes, id }));
+      if (!parsed.ok) return Promise.resolve(parsed);
+      if (slugTaken(parsed.value.slug, id)) {
+        return Promise.resolve({ ok: false, error: 'slug_taken' });
+      }
+      const stored = { item: parsed.value, rev: rev + 1 };
+      terms.set(id, stored);
+      return Promise.resolve({ ok: true, value: stored });
+    },
+    remove(id: string, rev: number) {
+      const found = terms.get(id);
+      if (found === undefined) return Promise.resolve({ ok: false, error: 'not_found' });
+      if (found.rev !== rev) return Promise.resolve({ ok: false, error: 'conflict' });
+      terms.delete(id);
+      return Promise.resolve({ ok: true, value: null });
+    },
+    list(options: { limit?: number; cursor?: string } = {}) {
+      return page([...terms.values()], options);
+    },
+    children(parentId: string | undefined, options: { limit?: number; cursor?: string } = {}) {
+      return page(
+        [...terms.values()].filter(({ item }) => item.parentId === parentId),
+        options
+      );
+    },
+  };
+}
+
+type Redirect = { from: string; to: string; status: number };
+
+/** Redirects in memory, with put's `rev` checks. No chain collapsing: the integration tests cover it. */
+function fakeRedirects() {
+  const redirects = new Map<string, Stored<Redirect>>();
+  const parse = parser<Redirect>(redirectSchema);
+  return {
+    redirects,
+    put(
+      input: { from: string; to: string; status?: number },
+      now: string,
+      options: { rev?: number | 'new' } = {}
+    ) {
+      const parsed = parse({ ...input, createdAt: now, updatedAt: now });
+      if (!parsed.ok) return Promise.resolve(parsed);
+      const current = redirects.get(parsed.value.from);
+      const { rev } = options;
+      if (rev === 'new' && current !== undefined) {
+        return Promise.resolve({ ok: false, error: 'exists' });
+      }
+      if (typeof rev === 'number') {
+        if (current === undefined) return Promise.resolve({ ok: false, error: 'not_found' });
+        if (current.rev !== rev) return Promise.resolve({ ok: false, error: 'conflict' });
+      }
+      const stored = { item: parsed.value, rev: (current?.rev ?? 0) + 1 };
+      redirects.set(parsed.value.from, stored);
+      return Promise.resolve({ ok: true, value: { ...stored, remaining: false } });
+    },
+    get(path: string) {
+      return Promise.resolve(redirects.get(path));
+    },
+    remove(from: string, rev: number) {
+      const found = redirects.get(from);
+      if (found === undefined) return Promise.resolve({ ok: false, error: 'not_found' });
+      if (found.rev !== rev) return Promise.resolve({ ok: false, error: 'conflict' });
+      redirects.delete(from);
+      return Promise.resolve({ ok: true, value: null });
+    },
+    list(options: { limit?: number; cursor?: string } = {}) {
+      if (options.cursor !== undefined && options.cursor !== 'next') {
+        return Promise.reject(new RangeError('cursor is not from this list'));
+      }
+      return Promise.resolve({ items: [...redirects.values()].slice(0, options.limit ?? 20) });
+    },
+  };
+}
+
 export type FakeRepo = ReturnType<typeof fakeRepo>;
+export type FakeTerms = ReturnType<typeof fakeTerms>;
+export type FakeRedirects = ReturnType<typeof fakeRedirects>;
 
 export function fakeStore(): {
-  store: Pick<ContentStore, 'articles' | 'pages'>;
+  store: ContentStore;
   articles: FakeRepo;
   pages: FakeRepo;
+  categories: FakeTerms;
+  tags: FakeTerms;
+  authors: FakeTerms;
+  redirects: FakeRedirects;
 } {
-  const articles = fakeRepo(articleSchema);
-  const pages = fakeRepo(pageSchema);
-  return {
-    store: { articles, pages } as unknown as Pick<ContentStore, 'articles' | 'pages'>,
-    articles,
-    pages,
+  const repos = {
+    articles: fakeRepo(articleSchema),
+    pages: fakeRepo(pageSchema),
+    categories: fakeTerms(categorySchema),
+    tags: fakeTerms(tagSchema),
+    authors: fakeTerms(authorSchema),
+    redirects: fakeRedirects(),
   };
+  return { store: repos as unknown as ContentStore, ...repos };
 }

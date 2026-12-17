@@ -112,12 +112,16 @@ const removed = tag && (await tags.remove('t1', tag.rev));
 
 ## Managing redirects
 
-An admin screen adds, lists and removes path redirects:
+An admin screen adds, lists and removes path redirects. It passes `rev`, so a stale screen never
+overwrites a redirect: `'new'` to add one, the `rev` it read to change one.
 
 ```ts
-const added = await redirects.put({ from: '/old-post', to: '/blog/new-post', status: 301 }, now);
+const added = await redirects.put({ from: '/old-post', to: '/blog/new-post', status: 301 }, now, {
+  rev: 'new',
+});
 if (!added.ok) {
-  // 'invalid' (not a path), 'self', 'loop', 'too_long', 'conflict' (re-read and retry), 'too_many'
+  // 'invalid' (not a path), 'self', 'loop', 'too_long', 'too_many', 'exists' (the path has one:
+  // change it with its rev), 'conflict' (re-read and retry)
 } else if (added.value.remaining) {
   // More redirects point at /old-post than one transaction can rewrite: put it again to
   // rewrite the next batch, until remaining is false.
@@ -131,7 +135,13 @@ do {
 } while (cursor !== undefined);
 
 const found = await redirects.get('/old-post');
-if (found) await redirects.remove('/old-post', found.rev);
+if (found) {
+  // 'not_found' if it was removed since, 'conflict' if it changed.
+  const changed = await redirects.put({ from: '/old-post', to: '/blog/newer-post' }, now, {
+    rev: found.rev,
+  });
+  if (changed.ok) await redirects.remove('/old-post', changed.value.rev);
+}
 ```
 
 A `to` pasted as a full URL on one of the `siteOrigins` is stored as its path, so
@@ -247,7 +257,7 @@ treat it as missing. It stays for good, one small item per removed id or path.
     `incarnation` when it rewrites an item; the item's current slug still resolves, but the old
     slugs it had under 0.4 resolve to nothing.
 - **Path redirects.** `redirects` has `put`, `get`, `remove` and `list`.
-  `put({ from, to, status }, now)` adds a redirect or changes the one from that path; `status` is
+  `put({ from, to, status }, now, { rev })` adds a redirect or changes the one from that path; `status` is
   301 (the default), 302, 307 or 308. `from` and a path `to` are normalized first, so `/Old/` and
   `/Old#top` are one redirect. With `siteOrigins`, a `to` that is a URL on one of the site's
   origins is stored as its path, so a loop through it is caught; a path holds no `#fragment`, so
@@ -255,6 +265,10 @@ treat it as missing. It stays for good, one small item per removed id or path.
   conditioned on the revision, like the other repositories, and leaves redirects to the path as
   they are. As for items, a path removed and given a redirect again carries on from the removed
   redirect's revisions. `list()` pages through every redirect by the path it comes from.
+  - `put`'s optional `rev` is the revision the caller read, checked in the put's own transaction:
+    a number fails with `not_found` when the path has no redirect and `conflict` when it has moved
+    on, and `'new'` fails with `exists` when the path already has one. Without it, `put` changes
+    whatever is there, as an import wants.
   - Chains collapse as content-core's `planRedirect` describes: with B→C stored, adding A→B
     stores A→C, and with A→B stored, adding a permanent B→C rewrites A→B to A→C. A temporary
     redirect is never collapsed through. `put` returns `self` for a redirect to its own path,

@@ -5,8 +5,8 @@ site needs on a schedule or behind an API, over a
 [`@bates-solutions/content-dynamodb`](https://jsr.io/@bates-solutions/content-dynamodb) store. The
 host keeps its own infrastructure, auth and table: a factory takes a store and returns a handler.
 
-This release has the scheduled-publish runner and the admin API for articles and pages. The admin
-API for terms and redirects, and the redirect lookup, follow.
+This release has the scheduled-publish runner and the admin API for every collection in the store.
+The redirect lookup follows.
 
 ```bash
 npx jsr add @bates-solutions/content-lambda @bates-solutions/content-dynamodb
@@ -88,8 +88,8 @@ changes which terms an article has, so it needs no `UpdateItem` or `DeleteItem`.
 
 ## Admin API
 
-`createAdminApi` is the write API an admin screen calls: articles and pages, through content-core's
-schemas and workflow. Mount it behind an API Gateway HTTP API or a Lambda function URL (payload
+`createAdminApi` is the API an admin screen calls: articles and pages through content-core's schemas
+and workflow, and categories, tags, authors and redirects. Mount it behind an API Gateway HTTP API or a Lambda function URL (payload
 format 2.0).
 
 ```ts
@@ -131,6 +131,8 @@ or another server. CORS is left to API Gateway.
 | `POST /{kind}/{id}/actions`          | A workflow action, `{ rev, action }`                    | 200 `{ item, rev }`      |
 | `DELETE /{kind}/{id}?rev=`           | Removes an item that isn't live                         | 204                      |
 
+### Articles and pages
+
 `{kind}` is `articles` or `pages`; `action` is `{ type }` for `submit`, `return`, `unschedule`,
 `publish`, `unpublish`, `archive` and `restore`, and `{ type: 'schedule', at }`.
 
@@ -149,24 +151,62 @@ or another server. CORS is left to API Gateway.
   `unpublished`. A change to a published item fires `published`, or `urlChanged` with the old URL
   when its slug (or a page's parent) changed and both `urlFor` and a `urlChanged` handler are given.
 
+### Terms and redirects
+
+| Method and path                 | Does                                      | Success                               |
+| ------------------------------- | ----------------------------------------- | ------------------------------------- |
+| `GET /{terms}?limit=&cursor=`   | Every term of the kind, by name           | 200 `{ items, cursor? }`              |
+| `GET /{terms}/{id}`             | One term                                  | 200 `{ item, rev }`                   |
+| `POST /{terms}`                 | Creates a term                            | 201 `{ item, rev }`                   |
+| `PATCH /{terms}/{id}`           | Changes fields, with `rev`                | 200 `{ item, rev }`                   |
+| `DELETE /{terms}/{id}?rev=`     | Removes a term                            | 204                                   |
+| `GET /categories/{id}/children` | A category's children, by name            | 200 `{ items, cursor? }`              |
+| `GET /categories?top=true`      | The top-level categories, by name         | 200 `{ items, cursor? }`              |
+| `GET /redirects?limit=&cursor=` | Every redirect, by the path it comes from | 200 `{ items, cursor? }`              |
+| `GET /redirects?from=`          | The redirect from a path                  | 200 `{ item, rev }`                   |
+| `PUT /redirects`                | Adds a redirect, or with `rev` changes it | 201 or 200 `{ item, rev, remaining }` |
+| `DELETE /redirects?from=&rev=`  | Removes a redirect                        | 204                                   |
+
+`{terms}` is `categories`, `tags` or `authors`. `PUT /redirects` takes `{ from, to, status, rev }`;
+`status` is 301 (the default), 302, 307 or 308.
+
+- **Who may do what.** Anyone signed in reads; only editors write (403 otherwise).
+- **Fields.** As for items: `POST` takes the term's fields and an optional `id`, `PATCH` the fields
+  to change, `null` clears an optional one (a category's `parentId: null` moves it to the top),
+  and `id` never changes.
+- **Revisions.** Term writes send the `rev` they read, as items do. A redirect `PUT` without a
+  `rev` only adds: a path that already has a redirect is 409 `exists`, so a stale screen never
+  overwrites one. With the `rev` read, it changes the redirect; a stale one is 409 `conflict`.
+- **Refusals.** A category whose parent is missing (`parent_missing`), that would sit under itself
+  (`parent_cycle`) or too deep (`too_deep`) is 422; one with children (`has_children`) and a term
+  an article uses (`in_use`) can't be removed (409). A redirect to its own path (`self`), back to
+  where it started (`loop`), through too many hops (`too_long`) or needing too big a transaction
+  (`too_many`) is 422.
+- **Chains.** The store collapses redirect chains. `remaining: true` means more redirects point
+  at the path than one transaction could rewrite: put it again, with the new `rev`, until it is
+  false.
+- **No events.** Term and redirect writes fire no publish events. A term whose slug changes keeps
+  its old slug as a retired claim, not a `/redirects` entry: the store's `resolveSlug` finds the
+  term by it with `moved: true`, so the host can redirect the archive's old URL.
+
 Errors are JSON, `{ error }` plus `issues`, `missing` or `message` where they apply:
 
-| Status | `error`                                                                                              |
-| ------ | ---------------------------------------------------------------------------------------------------- |
-| 400    | `bad_request`: bad JSON, query, path or `rev`                                                        |
-| 401    | `unauthorized`: `actor` returned nothing                                                             |
-| 403    | `forbidden`                                                                                          |
-| 404    | `not_found`                                                                                          |
-| 405    | `method_not_allowed`, with `Allow`                                                                   |
-| 409    | `conflict`, `exists`, `slug_taken`, `live`                                                           |
-| 413    | `payload_too_large`: over `maxBodyBytes` (default 1 MiB)                                             |
-| 422    | `invalid` (with `issues`), `term_missing` (with `missing`), `invalid_transition`, `invalid_schedule` |
-| 428    | `rev_required`                                                                                       |
-| 500    | `internal`: logged, never detailed                                                                   |
+| Status | `error`                                                                                                                                            |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `bad_request`: bad JSON, query, path or `rev`                                                                                                      |
+| 401    | `unauthorized`: `actor` returned nothing                                                                                                           |
+| 403    | `forbidden`                                                                                                                                        |
+| 404    | `not_found`                                                                                                                                        |
+| 405    | `method_not_allowed`, with `Allow`                                                                                                                 |
+| 409    | `conflict`, `exists`, `slug_taken`, `live`, `in_use`, `has_children`                                                                               |
+| 413    | `payload_too_large`: over `maxBodyBytes` (default 1 MiB)                                                                                           |
+| 422    | `invalid` (with `issues`), `term_missing` (with `missing`), `invalid_transition`, `invalid_schedule`, and the category and redirect refusals above |
+| 428    | `rev_required`                                                                                                                                     |
+| 500    | `internal`: logged, never detailed                                                                                                                 |
 
-The function needs `dynamodb:Query` on the `gsi1` index, and `dynamodb:GetItem`, `PutItem`,
-`UpdateItem` and `DeleteItem` on the table: saving an article that references a new term updates
-the term, and removing an item or a term reference deletes records.
+The function needs `dynamodb:Query` on the table and its `gsi1` index, and `dynamodb:GetItem`,
+`BatchGetItem`, `PutItem`, `UpdateItem`, `DeleteItem` and `ConditionCheckItem` on the table: writes
+are transactions, and DynamoDB checks each item's own action.
 
 ## Publish events
 

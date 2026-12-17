@@ -50,6 +50,17 @@ export interface RedirectInput {
   status?: RedirectStatus | undefined;
 }
 
+/** What a `put` expects to find at the path. */
+export interface PutRedirectOptions {
+  /**
+   * The revision the caller read, so a stale write never overwrites: a number
+   * refuses a path with no redirect (`not_found`) or one at another revision
+   * (`conflict`), and `'new'` refuses a path that already has one (`exists`).
+   * Left out, `put` adds the redirect or changes whatever is there.
+   */
+  rev?: number | 'new' | undefined;
+}
+
 /** A redirect `put` wrote. */
 export type PutRedirect = Stored<Redirect> & {
   /**
@@ -68,9 +79,14 @@ export interface RedirectRepository {
    * transaction are left pointing at the path, one hop longer. Fails with
    * `self`, `loop` or `too_long` as planRedirect does, `too_many` when the
    * redirect and its checks alone don't fit, and `conflict` when a racing write
-   * changed a redirect it read.
+   * changed a redirect it read. With `options.rev`, the redirect must be the
+   * one the caller read, checked in the same transaction.
    */
-  put(input: RedirectInput, now: string): Promise<StoreResult<PutRedirect>>;
+  put(
+    input: RedirectInput,
+    now: string,
+    options?: PutRedirectOptions
+  ): Promise<StoreResult<PutRedirect>>;
   /** The redirect from the path, read strongly consistent. The path is normalized first. */
   get(path: string): Promise<Stored<Redirect> | undefined>;
   /**
@@ -222,13 +238,20 @@ export function redirectRepository(
   };
 
   return {
-    async put(input, now) {
+    async put(input, now, options = {}) {
       const at = utc(now);
       const parsed = parse(input, at);
       if (!parsed.ok) return parsed;
       const next = parsed.value;
       const prior = await read(next.from);
       const current = live(prior);
+      // The write below is conditioned on what was read here, so these hold when it lands.
+      const expected = options.rev;
+      if (expected === 'new' && current !== undefined) return fail('exists');
+      if (typeof expected === 'number') {
+        if (current === undefined) return fail('not_found');
+        if (Number(current['rev']) !== expected) return fail('conflict');
+      }
       // A temporary redirect rewrites nothing, so it needs no incoming read.
       const incoming = isTemporaryRedirect(next.status) ? [] : await incomingTo(next.from);
 
