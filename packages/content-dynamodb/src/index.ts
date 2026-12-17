@@ -13,6 +13,7 @@ export type {
   PageChanges,
   PageRepository,
   PublishDueResult,
+  ReadOptions,
   Resolved,
   StoreError,
   StoreResult,
