@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { requireUtcTimestamp, toUtcTimestamp } from '../index.js';
 
 describe('toUtcTimestamp', () => {
@@ -30,6 +30,28 @@ describe('toUtcTimestamp', () => {
     '2026-12-10T08:00:00+05:60',
   ])('refuses %j', (value) => {
     expect(toUtcTimestamp(value)).toBeUndefined();
+  });
+});
+
+describe('toUtcTimestamp on an engine that rolls invalid times over', () => {
+  // V8 refuses these itself; an engine may instead roll them over, as V8 does with 02-30.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    '2026-12-10T08:60:00Z',
+    '2026-12-10T08:00:60Z',
+    '2026-12-10T08:00:00+24:00',
+    '2026-12-10T08:00:00+05:60',
+  ])('refuses %j even when Date.parse accepts it', (value) => {
+    vi.spyOn(Date, 'parse').mockReturnValue(Date.UTC(2026, 11, 10, 9));
+    expect(toUtcTimestamp(value)).toBeUndefined();
+  });
+
+  it('still accepts a valid time with Date.parse stubbed', () => {
+    vi.spyOn(Date, 'parse').mockReturnValue(Date.UTC(2026, 11, 10, 9));
+    expect(toUtcTimestamp('2026-12-10T08:00:00-01:00')).toBe('2026-12-10T09:00:00.000Z');
   });
 });
 

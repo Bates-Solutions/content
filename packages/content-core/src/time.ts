@@ -8,7 +8,9 @@ const ISO_WITH_OFFSET =
 
 /**
  * Whether the date and time as written exist: Date.parse rolls `02-30` over to
- * March and `24:00` over to the next day instead of refusing them.
+ * March and `24:00` over to the next day instead of refusing them. V8 already
+ * refuses minute or second 60 and an offset over 23:59; the checks here keep
+ * that true on every engine, since the spec leaves invalid dates to each one.
  */
 function exists(parts: RegExpExecArray): boolean {
   const n = (i: number): number => Number(parts[i] ?? '0');
@@ -42,7 +44,10 @@ export function toUtcTimestamp(value: string): string | undefined {
   return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
 }
 
-/** Like {@link toUtcTimestamp}, for a caller's clock: a bad value is a bug, so it throws. */
+/**
+ * Like {@link toUtcTimestamp}, for a value that must be valid: throws a
+ * `RangeError` naming the field instead of returning undefined.
+ */
 export function requireUtcTimestamp(value: string, name: string): string {
   const utc = toUtcTimestamp(value);
   if (utc === undefined) {
