@@ -365,6 +365,17 @@ describe('createRedirectHandler', () => {
     expect((await handler(event('/', { query: 'p=7' }))).headers['location']).toBe('/blog/seven');
   });
 
+  it('keeps repeated query parameters from the raw query string', async () => {
+    const stub = stubStore();
+    stub.redirect('/x?a=1&a=2', '/y');
+    stub.redirect('/z', '/w');
+    const { handler } = createRedirectHandler({ store: stub.store });
+    expect((await handler(event('/x', { query: 'a=1&a=2' }))).headers['location']).toBe('/y');
+    expect((await handler(event('/z', { query: 'tag=a&tag=b' }))).headers['location']).toBe(
+      '/w?tag=a&tag=b'
+    );
+  });
+
   it('rebuilds the query from the parsed parameters when there is no raw one', async () => {
     const stub = stubStore();
     stub.redirect('/?p=7', '/blog/seven');
