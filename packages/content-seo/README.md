@@ -109,14 +109,18 @@ A category, tag or author feed is the same call with that archive's articles, su
 may not fill the feed: it can hold noindex articles, which the feed leaves out, or come back short.
 `feedArticles` keeps asking for the next page until it has `limit` listed articles (20 by default),
 the source runs out, or it has fetched `maxPages` pages (5 by default), so a term full of noindex
-articles can't page forever. It takes any source that returns `{ items, cursor }`, newest first, and
+articles can't page forever. It takes any source that returns `{ items, cursor }` with `items` as articles, newest first, and
 has no dependency on a store. Build the links the way the archive's URL builder does; a nested
 category needs its ancestors:
 
 ```ts
 import { feedArticles, renderRss } from '@bates-solutions/content-seo';
 
-const items = await feedArticles((cursor) => articleRepo.listByTerm('tag', tag.id, { cursor }));
+const items = await feedArticles(async (cursor) => {
+  const page = await articleRepo.listByTerm('tag', tag.id, { cursor });
+  // The store wraps each article with its revision; the feed wants the article.
+  return { items: page.items.map((stored) => stored.item), cursor: page.cursor };
+});
 const tagFeed = renderRss({
   site,
   feed: {

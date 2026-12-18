@@ -2,7 +2,11 @@ import type { Article } from '@bates-solutions/content-core';
 import { DEFAULT_FEED_LIMIT } from './rss.js';
 import { isListed } from './site.js';
 
-/** One page from a list source, such as a store's `listByTerm`. */
+/**
+ * One page from a list source: the articles and the cursor for the next page.
+ * A store page such as content-dynamodb's `listByTerm` holds `{ item, rev }`
+ * records, so map them to `item` first.
+ */
 export interface FeedPage {
   items: readonly Article[];
   /** Present when there may be more: passed back to fetch the next page. */
