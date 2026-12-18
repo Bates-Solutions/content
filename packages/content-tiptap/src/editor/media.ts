@@ -254,10 +254,13 @@ export function embedNode(extra: readonly EmbedProvider[] = [], paste = true): N
   });
 }
 
-/** The text of a paste: the clipboard's plain text, or else the pasted content's. */
+/**
+ * The text of a paste, trimmed: the clipboard's plain text, or else the pasted
+ * content's.
+ */
 function pastedText(event: ClipboardEvent, content: ProseMirrorNode['content']): string {
   const plain = event.clipboardData?.getData('text/plain') ?? '';
-  return plain !== '' ? plain : content.textBetween(0, content.size, '\n');
+  return (plain !== '' ? plain : content.textBetween(0, content.size, '\n')).trim();
 }
 
 /**
@@ -272,7 +275,10 @@ function embedPaste(name: string, providers: ReturnType<typeof embedProviders>):
       handlePaste(view: EditorView, event, slice) {
         const { selection, schema } = view.state;
         if (!selection.empty || selection.$from.parent.type.spec.code === true) return false;
-        const ref = matchEmbed(pastedText(event, slice.content), providers);
+        const text = pastedText(event, slice.content);
+        // Providers match the start of a URL, so text after it must be refused here.
+        if (/\s/.test(text)) return false;
+        const ref = matchEmbed(text, providers);
         const attrs = ref && embedAttributes(ref, providers);
         const type = schema.nodes[name];
         if (attrs === undefined || type === undefined) return false;

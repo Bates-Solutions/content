@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type { Body, BodyNode } from '@bates-solutions/content-core';
 import { Editor } from '@tiptap/core';
+import { Slice } from '@tiptap/pm/model';
 import nodeConsole from 'node:console';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -130,6 +131,7 @@ describe('pasting a video URL', () => {
     ['https://www.youtube.com/watch?v=dQw4w9WgXcQ', { provider: 'youtube', id: 'dQw4w9WgXcQ' }],
     [VIMEO, { provider: 'vimeo', id: '76979871' }],
     [`  ${VIMEO}\n`, { provider: 'vimeo', id: '76979871' }],
+    [`${YOUTUBE}?si=abc`, { provider: 'youtube', id: 'dQw4w9WgXcQ' }],
   ])('inserts an embed for %j', (url, ref) => {
     const e = open(doc(p()));
     e.view.pasteText(url);
@@ -164,11 +166,28 @@ describe('pasting a video URL', () => {
     expect(links(e)).toEqual([url]);
   });
 
-  it('pastes a URL with other text as text with a link', () => {
+  it.each([
+    ['text before', `watch ${YOUTUBE}`],
+    ['text after', `${YOUTUBE}?si=abc check this out`],
+    ['text after a query', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5 great talk'],
+    ['text after a bare question mark', `${VIMEO}? see this`],
+    ['a second line', `${YOUTUBE}\nsee above`],
+    ['two URLs', `${YOUTUBE} ${VIMEO}`],
+  ])('pastes a URL with %s as text, keeping all of it', (_name, pasted) => {
     const e = open(doc(p()));
-    e.view.pasteText(`watch ${YOUTUBE} now`);
+    e.view.pasteText(pasted);
     expect(embeds(e)).toEqual([]);
-    expect(links(e)).toEqual([YOUTUBE]);
+    expect(e.getText().replace(/\s+/g, ' ').trim()).toBe(pasted.replace(/\s+/g, ' '));
+  });
+
+  it('reads the clipboard text when the paste has one', () => {
+    const e = open(doc(p()));
+    const event = {
+      clipboardData: { getData: (type: string) => (type === 'text/plain' ? YOUTUBE : '') },
+    } as unknown as ClipboardEvent;
+    const handled = e.view.someProp('handlePaste', (handle) => handle(e.view, event, Slice.empty));
+    expect(handled).toBe(true);
+    expect(embeds(e)).toEqual([{ provider: 'youtube', id: 'dQw4w9WgXcQ' }]);
   });
 
   it('links selected text instead of replacing it', () => {
@@ -195,6 +214,20 @@ describe('pasting a video URL', () => {
     expect(embeds(e)).toEqual([]);
     expect(e.state.doc.firstChild?.type.name).toBe('codeBlock');
     expect(e.state.doc.firstChild?.textContent).toBe(`x${YOUTUBE}`);
+  });
+
+  it('keeps a stored embed in stored form when the block is off', () => {
+    const e = open(doc(node('embed', { provider: 'youtube', id: 'dQw4w9WgXcQ' })), {
+      embeds: false,
+    });
+    setAttrs(e, 'embed', { title: 42, width: 'wide' });
+    expect(blocks(e)[0]?.attrs).toEqual({
+      provider: 'youtube',
+      id: 'dQw4w9WgXcQ',
+      title: null,
+      width: null,
+      height: null,
+    });
   });
 
   it('pastes a link when the embed block is off', () => {
