@@ -188,6 +188,10 @@ describe('pasting a video URL', () => {
       `<p><img src="https://cdn.test/a.png" alt="A"></p><p><a href="${YOUTUBE}">${YOUTUBE}</a></p>`,
     ],
     ['a figure', `<figure><img src="https://cdn.test/a.png" alt="A"></figure><p>${YOUTUBE}</p>`],
+    [
+      'an image in a quote',
+      `<blockquote><p><img src="https://cdn.test/a.png" alt="A"></p></blockquote><p>${YOUTUBE}</p>`,
+    ],
   ])('keeps %s pasted with a video link, making no embed', (_name, html) => {
     const e = open(doc(p()));
     e.view.pasteHTML(html);
@@ -198,6 +202,19 @@ describe('pasting a video URL', () => {
       if (n.type.name === 'image' || n.type.name === 'figure') image = true;
     });
     expect(image).toBe(true);
+  });
+
+  it('inserts an embed for pasted HTML with a line break after the URL', () => {
+    const e = open(doc(p()));
+    e.view.pasteHTML(`<span>${YOUTUBE}<br></span>`);
+    expect(embeds(e)).toEqual([{ provider: 'youtube', id: 'dQw4w9WgXcQ' }]);
+  });
+
+  it('pastes HTML with text after a line break as text', () => {
+    const e = open(doc(p()));
+    e.view.pasteHTML(`<span>${YOUTUBE}<br>see this</span>`);
+    expect(embeds(e)).toEqual([]);
+    expect(e.state.doc.textContent).toContain('see this');
   });
 
   it('reads the clipboard text when the paste has one', () => {

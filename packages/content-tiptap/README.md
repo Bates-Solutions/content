@@ -271,7 +271,8 @@ to a video are refused too.
 
 Pasting a video link into the editor inserts an embed when the whole paste is that one link, a
 provider takes it (yours included), and nothing is selected. Anything else pastes as before: a
-link with other text, or pasted over selected text or a selected block, becomes a link; a link a
+link with other text, or pasted over selected text or a selected block, becomes a link; a paste
+that also holds an image or another media block keeps all of it and makes no embed; a link a
 provider refuses stays a link; and in a code block it stays text. With `embeds: false`, pasting
 never makes an embed.
 
