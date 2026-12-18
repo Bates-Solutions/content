@@ -1,6 +1,6 @@
 // Helpers the article, page and term repositories share. Not exported from the package.
 import { BatchGetCommand, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-import { toUtcTimestamp } from '@bates-solutions/content-core';
+import { requireUtcTimestamp } from '@bates-solutions/content-core';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Key, KeyNames } from './keys.js';
 import type { Issue, StoreError, StoreResult, TermRef } from './store.js';
@@ -231,11 +231,7 @@ export async function transact(
 
 /** `now` as a UTC timestamp, so stored times and sort keys share one shape. */
 export function utc(now: string): string {
-  const at = toUtcTimestamp(now);
-  if (at === undefined) {
-    throw new RangeError(`now must be an ISO 8601 timestamp with an offset, got ${now}`);
-  }
-  return at;
+  return requireUtcTimestamp(now, 'now');
 }
 
 /** Batch-get rounds before giving up on keys DynamoDB keeps returning unprocessed. */

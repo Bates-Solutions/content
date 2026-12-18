@@ -1,12 +1,12 @@
 {
   "name": "@bates-solutions/content-seo",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts"
   },
   "imports": {
-    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.0"
+    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.1"
   },
   "exclude": [
     "**/__tests__",

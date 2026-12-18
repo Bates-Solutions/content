@@ -1,6 +1,10 @@
-import type { Article, Author, Page } from '@bates-solutions/content-core';
+import {
+  type Article,
+  type Author,
+  type Page,
+  requireUtcTimestamp,
+} from '@bates-solutions/content-core';
 import { type SiteConfig, isListed, seoDescription, seoImage, seoTitle, siteUrl } from './site.js';
-import { requireUtc } from './time.js';
 
 /** One `<meta>` tag: Open Graph uses `property`, Twitter and the rest use `name`. */
 export type MetaTag = { property: string; content: string } | { name: string; content: string };
@@ -86,10 +90,15 @@ export function headMeta(input: HeadMetaInput): HeadMeta {
       const article = input.item;
       if (article.publishedAt !== undefined) {
         extra.push(
-          property('article:published_time', requireUtc(article.publishedAt, 'publishedAt'))
+          property(
+            'article:published_time',
+            requireUtcTimestamp(article.publishedAt, 'publishedAt')
+          )
         );
       }
-      extra.push(property('article:modified_time', requireUtc(article.updatedAt, 'updatedAt')));
+      extra.push(
+        property('article:modified_time', requireUtcTimestamp(article.updatedAt, 'updatedAt'))
+      );
       const byId = new Map((input.authors ?? []).map((a) => [a.id, a]));
       const authorUrl = site.urls.author;
       for (const id of article.authorIds) {

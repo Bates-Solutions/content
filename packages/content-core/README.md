@@ -98,6 +98,22 @@ sitePath('https://other.example/x', 'https://example.com'); // undefined: keep t
 Slug changes need no stored redirect: the storage package keeps a retired slug pointing at its
 item, and the host redirects to the item's current URL.
 
+## Timestamps
+
+Stored times are ISO 8601 strings in UTC, so they sort as strings. `toUtcTimestamp` converts a time
+with a `Z` or `±hh:mm` offset to that form and returns undefined for anything else, including a time
+with no offset (what a `datetime-local` input gives), which would otherwise be read in the server's
+own timezone, and a date or time that doesn't exist (`2026-02-30`, `24:00`). `requireUtcTimestamp` does the same for a value that must be valid, and throws a
+`RangeError` naming the field.
+
+```ts
+import { requireUtcTimestamp, toUtcTimestamp } from '@bates-solutions/content-core';
+
+toUtcTimestamp('2026-12-10T00:00:00-08:00'); // '2026-12-10T08:00:00.000Z'
+toUtcTimestamp('2026-12-10T08:00'); // undefined: no offset
+requireUtcTimestamp(input.publishedAt, 'publishedAt'); // throws a RangeError for a bad value
+```
+
 ## Upgrading to 0.2
 
 0.2 adds the taxonomy and redirect rules above, and tightens `articleSchema`: an article over the
