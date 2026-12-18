@@ -29,6 +29,12 @@ export {
   rfc822Date,
 } from './rss.js';
 export {
+  DEFAULT_FEED_PAGES,
+  type FeedArticlesOptions,
+  type FeedPage,
+  feedArticles,
+} from './feed.js';
+export {
   type ArticleJsonLdOptions,
   type ArticleType,
   type Crumb,
