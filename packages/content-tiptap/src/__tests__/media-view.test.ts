@@ -173,11 +173,31 @@ describe('pasting a video URL', () => {
     ['text after a bare question mark', `${VIMEO}? see this`],
     ['a second line', `${YOUTUBE}\nsee above`],
     ['two URLs', `${YOUTUBE} ${VIMEO}`],
+    ['a tab and text', `${YOUTUBE}\tsee this`],
+    ['a non-breaking space and text', `${YOUTUBE}\u00a0see this`],
   ])('pastes a URL with %s as text, keeping all of it', (_name, pasted) => {
     const e = open(doc(p()));
     e.view.pasteText(pasted);
     expect(embeds(e)).toEqual([]);
     expect(e.getText().replace(/\s+/g, ' ').trim()).toBe(pasted.replace(/\s+/g, ' '));
+  });
+
+  it.each([
+    [
+      'an image',
+      `<p><img src="https://cdn.test/a.png" alt="A"></p><p><a href="${YOUTUBE}">${YOUTUBE}</a></p>`,
+    ],
+    ['a figure', `<figure><img src="https://cdn.test/a.png" alt="A"></figure><p>${YOUTUBE}</p>`],
+  ])('keeps %s pasted with a video link, making no embed', (_name, html) => {
+    const e = open(doc(p()));
+    e.view.pasteHTML(html);
+    expect(embeds(e)).toEqual([]);
+    expect(e.state.doc.textContent).toContain(YOUTUBE);
+    let image = false;
+    e.state.doc.descendants((n) => {
+      if (n.type.name === 'image' || n.type.name === 'figure') image = true;
+    });
+    expect(image).toBe(true);
   });
 
   it('reads the clipboard text when the paste has one', () => {

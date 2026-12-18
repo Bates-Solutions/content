@@ -263,9 +263,20 @@ function pastedText(event: ClipboardEvent, content: ProseMirrorNode['content']):
   return (plain !== '' ? plain : content.textBetween(0, content.size, '\n')).trim();
 }
 
+/** True when pasted content holds a leaf other than text, such as an image or a block. */
+function holdsNonText(content: ProseMirrorNode['content']): boolean {
+  let found = false;
+  content.descendants((node) => {
+    if (node.isLeaf && !node.isText) found = true;
+    return !found;
+  });
+  return found;
+}
+
 /**
  * Pasting a video URL inserts an embed when the whole paste is that one URL,
- * a provider takes it, and nothing is selected. Anything else is pasted as
+ * a provider takes it, and nothing is selected. A paste that also holds an
+ * image or another block is pasted as usual. Anything else is pasted as
  * usual, so a URL with other text, or over selected text, becomes a link. A
  * URL pasted in a code block stays text.
  */
@@ -275,6 +286,8 @@ function embedPaste(name: string, providers: ReturnType<typeof embedProviders>):
       handlePaste(view: EditorView, event, slice) {
         const { selection, schema } = view.state;
         if (!selection.empty || selection.$from.parent.type.spec.code === true) return false;
+        // An image or other block in the paste has no text: refuse rather than lose it.
+        if (holdsNonText(slice.content)) return false;
         const text = pastedText(event, slice.content);
         // Providers match the start of a URL, so text after it must be refused here.
         if (/\s/.test(text)) return false;
