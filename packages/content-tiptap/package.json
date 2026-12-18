@@ -1,6 +1,6 @@
 {
   "name": "@bates-solutions/content-tiptap",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "TipTap bindings for the Bates Solutions content libraries: editor extensions, and a blocks-to-HTML renderer that runs in any runtime",
   "type": "module",

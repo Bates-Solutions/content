@@ -280,7 +280,7 @@ export function contentExtensions(options: ContentExtensionsOptions = {}): Exten
   extensions.push(
     options.figure === false ? switchedOff(Figure) : Figure,
     options.video === false ? switchedOff(Video) : Video,
-    options.embeds === false ? switchedOff(embedNode()) : embedNode(options.embeds)
+    options.embeds === false ? switchedOff(embedNode([], false)) : embedNode(options.embeds)
   );
   if (options.placeholder !== undefined) {
     extensions.push(Placeholder.configure({ placeholder: options.placeholder }));
