@@ -342,9 +342,13 @@ treat it as missing. It stays for good, one small item per removed id or path.
 
 A process that only reads (a public site rendering pages and following redirects) needs
 `dynamodb:GetItem`, `dynamodb:Query` and `dynamodb:BatchGetItem` on the table and its `gsi1`
-index. A process that writes (an admin API, the scheduled-publish job) also needs
-`dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem` and `dynamodb:ConditionCheckItem`
-on the table: writes are transactions, and DynamoDB checks each item's own action.
+index. A process that writes (an admin API) also needs `dynamodb:PutItem`,
+`dynamodb:UpdateItem`, `dynamodb:DeleteItem` and `dynamodb:ConditionCheckItem` on the table: writes
+are transactions, and DynamoDB checks each item's own action. The scheduled-publish job needs less:
+see content-lambda's "Scheduled publishing".
+
+The repo's [`terraform/content-table`](../../terraform/content-table) module creates the table and
+outputs an IAM policy for each of these processes.
 
 ## Upgrading from 0.2 to 0.6
 

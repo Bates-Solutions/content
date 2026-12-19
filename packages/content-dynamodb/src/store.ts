@@ -283,8 +283,12 @@ export function createContentStore(config: ContentStoreConfig): ContentStore {
   };
 }
 
-/** Item fields and the store's own attributes: a key name may not be one of them. */
-const RESERVED = new Set([
+/**
+ * Item fields and the store's own attributes: a key name may not be one of them.
+ * terraform/content-table's key_names validation holds the same list; a test
+ * keeps the two equal.
+ */
+export const RESERVED_KEY_NAMES: ReadonlySet<string> = new Set([
   ...Object.keys(articleSchema.shape),
   ...Object.keys(pageSchema.shape),
   ...Object.keys(categorySchema.shape),
@@ -320,7 +324,7 @@ function keyNamesOf(overrides: Partial<KeyNames> | undefined): KeyNames {
   if (new Set(attributes).size !== attributes.length) {
     throw new RangeError('keyNames pk, sk, gsi1pk and gsi1sk must all differ');
   }
-  const clash = attributes.find((name) => RESERVED.has(name));
+  const clash = attributes.find((name) => RESERVED_KEY_NAMES.has(name));
   if (clash !== undefined) {
     throw new RangeError(`keyNames may not use ${clash}: it is an item field or store attribute`);
   }
