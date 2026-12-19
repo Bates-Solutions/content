@@ -32,6 +32,13 @@ coverage/
 # TypeScript cache
 *.tsbuildinfo
 
+# Terraform: the module and example are never applied from here
+**/.terraform/
+**/.terraform.lock.hcl
+!terraform/examples/site/.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+
 # Temporary files
 tmp/
 temp/
