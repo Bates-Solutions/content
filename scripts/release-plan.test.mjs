@@ -343,12 +343,19 @@ describe('the committed versions', () => {
   // releasePlan would then refuse the package at release time.
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const manifest = JSON.parse(readFileSync(join(root, '.release-please-manifest.json'), 'utf8'));
+  const config = JSON.parse(readFileSync(join(root, 'release-please-config.json'), 'utf8'));
+  const dirs = readdirSync(join(root, 'packages')).map((pkg) => `packages/${pkg}`);
+
+  it('cover every package in the release-please config and manifest', () => {
+    // A package missing from either is never released, and nothing else says so.
+    assert.deepEqual(Object.keys(config.packages).sort(), [...dirs].sort());
+    assert.deepEqual(Object.keys(manifest).sort(), [...dirs].sort());
+  });
 
   for (const pkg of readdirSync(join(root, 'packages'))) {
     it(`agree for ${pkg} in package.json, jsr.json and the manifest`, () => {
       const { version } = readRelease(root, pkg);
-      const released = manifest[`packages/${pkg}`];
-      if (released !== undefined) assert.equal(version, released);
+      assert.equal(version, manifest[`packages/${pkg}`]);
     });
   }
 });

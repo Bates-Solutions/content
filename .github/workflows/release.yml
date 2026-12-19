@@ -30,9 +30,10 @@
 #      linked repo. All six already are;
 #   2. add a RELEASE_PLEASE_TOKEN secret (a GitHub App token or fine-grained PAT
 #      with contents and pull-requests write). A release PR opened with the default
-#      GITHUB_TOKEN gets no CI run, so the required `ci` check never reports and
-#      the PR can't merge;
-#   3. limit the `jsr` environment to main and `*-v*` tags (repo Settings,
+#      GITHUB_TOKEN gets no CI run;
+#   3. require the `ci` check on main (repo Settings, Rules, a branch ruleset), so
+#      a release PR with no CI run can't merge untested;
+#   4. limit the `jsr` environment to main and `*-v*` tags (repo Settings,
 #      Environments) as a second gate on publishing.
 #
 # Recovery: if a publish fails after the tag was created, run this workflow by hand
