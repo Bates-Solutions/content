@@ -71,7 +71,9 @@ main; never bump a version or push a tag by hand.
   release-please reads each change once, from the commits. PR titles keep their type.
 - release-please keeps one release PR open that bumps each changed package's `package.json`,
   `jsr.json` and `CHANGELOG.md`. A package that depends on a released one is released with it, its
-  `package.json` range raised to the new version. Merging the release PR tags each package
+  `package.json` range raised to the new version. That includes a devDependency: content-seo and
+  content-lambda use content-indexnow in their tests, so a content-indexnow release releases them
+  too. Merging the release PR tags each package
   `<name>-v<version>`, and the Release workflow publishes it to JSR over GitHub OIDC, with
   provenance, each dependency before the packages that import it. No token is involved.
 - The committed `jsr.json` files list no imports of other packages in this repo:
