@@ -6,13 +6,16 @@ extensions to edit that body, and a renderer that turns it into HTML and plain t
 the editor offers only what the renderer writes, and refuses links and images the renderer would
 drop.
 
-It comes in two entries:
+It comes in three entries:
 
 - `@bates-solutions/content-tiptap/render`: the renderer, `parseBody` and the URL helpers. Plain
   TypeScript with no Node, DOM, framework or TipTap dependency, so it runs in Lambda, edge runtimes
   and browsers. Server code imports this entry and never loads the editor.
 - `@bates-solutions/content-tiptap`: everything above, plus the editor extensions. Needs TipTap
   3.32.3 or later.
+- `@bates-solutions/content-tiptap/import`: `htmlToBody`, which turns HTML from another system into
+  a body, for a migration. Needs TipTap too, and an HTML parser you pass in (see
+  [Importing HTML](#importing-html)).
 
 ```bash
 npx jsr add @bates-solutions/content-tiptap   # Node
@@ -397,6 +400,61 @@ const xml = renderRss({
 
 Feed readers resolve relative URLs against the feed or not at all, so links in a body meant for
 feeds are best stored as absolute URLs.
+
+## Importing HTML
+
+Moving a blog from another system means turning its HTML into bodies. `htmlToBody`, in the
+`@bates-solutions/content-tiptap/import` entry, reads HTML with the same rules the editor applies to
+a paste, and returns a body `parseBody` has checked, ready to store, plus a list of what it lost:
+
+```ts
+import { htmlToBody } from '@bates-solutions/content-tiptap/import';
+import { Window } from 'happy-dom';
+
+// happy-dom 21 runs no scripts and loads no stylesheets, images or frames by default;
+// this stops it fetching script files too.
+const window = new Window({ settings: { disableJavaScriptFileLoading: true } });
+const parser = new window.DOMParser();
+
+for (const post of oldPosts) {
+  const { body, warnings } = htmlToBody(post.html, { parser });
+  for (const warning of warnings) console.warn(post.slug, warning.message);
+  // Store the body with your other fields, or hold the post back for a look.
+}
+
+await window.happyDOM.close();
+```
+
+You pass the HTML parser, so the package adds no dependency to your site. In a Node migration
+script, install a server-side DOM such as `happy-dom` (`npm install --save-dev happy-dom`) and pass
+its `DOMParser`, set up as above so the old HTML can't run or fetch anything; close its window when
+you're done. In a browser, pass `new DOMParser()`, whose documents never run or load anything.
+
+Pass the same `headings`, `figure`, `video`, `embeds` and `extra` options as your editor and
+renderer, so the import accepts the same blocks. A whole document (`<!DOCTYPE html>` or `<html>`)
+is read from its `<body>`; anything else is read as a fragment.
+
+What it keeps: paragraphs, headings (moved into the heading range), lists, quotes, code blocks,
+rules, line breaks, bold, italic, strike, underline, inline code, links the renderer keeps, images
+with absolute http or https URLs, figures with one image and a caption, videos with an absolute
+https URL (from `src` or the first https `<source>`), and iframes an embed provider takes, as embed
+blocks. Inline styles, classes, ids and layout wrappers (`div`, `span`, `section` and the like) are
+dropped with no warning.
+
+Each warning has the element's `tag`, a `reason`, the refused `url` where there is one, and a
+`message` for a migration report. You decide whether a warning stops a post's import.
+
+| `reason`       | What happened                                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `removed`      | A `script`, `style`, `noscript`, `template`, `form` (and its controls), `object`, `embed`, `svg`, `canvas`, `audio` or `map`, removed with its content |
+| `url`          | A link kept as text, or an image or video dropped, because the renderer refuses its URL                                                                |
+| `embed`        | An iframe dropped because no embed provider takes its URL                                                                                              |
+| `switched-off` | A video or iframe dropped because `video` or `embeds` is `false`                                                                                       |
+| `formatting`   | A link or other mark lost because inline code can't be combined with other formatting, as in `<a><code>fn()</code></a>`                                |
+| `table`        | A table, flattened to paragraphs: its text is kept, its rows and columns lost                                                                          |
+| `unsupported`  | Another element with no counterpart, such as `sup` or `dl`: its text is kept, its markup lost                                                          |
+
+HTML `renderBody` wrote for a body the editor made reads back with no warnings, and renders the same.
 
 ## License
 
