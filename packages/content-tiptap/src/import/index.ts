@@ -42,7 +42,9 @@ const DOCUMENT = /^\s*(?:<!doctype\b|<html\b)/i;
  * with no counterpart (text kept, markup lost). Inline styles, classes and ids
  * are dropped without a warning, as are layout wrappers such as `div`.
  *
- * Throws a `TypeError` when the parser returns no body.
+ * Throws a `TypeError` when the parser returns no body, or when the result is
+ * not a body `parseBody` accepts, such as one nested deeper than content-core
+ * allows. Catch it per post, so one bad post doesn't stop a migration.
  */
 export function htmlToBody(html: string, options: HtmlToBodyOptions): ImportedBody {
   const { parser, ...extensionOptions } = options;

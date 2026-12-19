@@ -1,4 +1,4 @@
-import type { MarkType, NodeType, Schema, TagParseRule } from '@tiptap/pm/model';
+import { MarkType, type NodeType, type Schema, type TagParseRule } from '@tiptap/pm/model';
 
 /** Why part of the HTML didn't make it into the body as it was. */
 export type ImportWarningReason =
@@ -11,8 +11,9 @@ export type ImportWarningReason =
   /** A video or iframe dropped because that block is switched off in the options. */
   | 'switched-off'
   /**
-   * Formatting lost to a mark it can't be combined with: inline code takes no
-   * other mark, so a link or bold around or inside `<code>` is lost.
+   * A link or other formatting lost where the body can't carry it: around or
+   * inside inline code, which takes no other mark; around an image or other
+   * media block; or inside a figure caption or code block, which hold plain text.
    */
   | 'formatting'
   /** A table, flattened: its text is kept as paragraphs, its rows and columns lost. */
@@ -111,20 +112,42 @@ function tagRules(schema: Schema): Rule[] {
   );
 }
 
-/** The type of the first rule that takes the element, as ProseMirror would read it, or undefined. */
-function accepting(rules: readonly Rule[], element: HTMLElement): NodeType | MarkType | undefined {
+/** How the schema reads an element, as ProseMirror would. */
+type Reading =
+  /** As this node or mark. */
+  | { type: NodeType | MarkType }
+  /** Not at all: dropped with its content (an `ignore` rule). */
+  | 'ignore'
+  /** As its content only (a `skip` rule). */
+  | 'skip'
+  /** A rule for its tag looked and turned it down, as Bold does `<b style="font-weight:normal">`. */
+  | 'declined'
+  /** No rule for its tag. */
+  | undefined;
+
+function reading(rules: readonly Rule[], element: HTMLElement): Reading {
+  let declined = false;
   for (const { type, rule } of rules) {
     if (!element.matches(rule.tag)) continue;
-    if (rule.ignore === true || rule.skip === true) return undefined;
-    if (rule.getAttrs?.(element) === false) continue;
-    return type;
+    if (rule.ignore === true) return 'ignore';
+    if (rule.skip === true) return 'skip';
+    if (rule.getAttrs?.(element) === false) {
+      declined = true;
+      continue;
+    }
+    return { type };
   }
-  return undefined;
+  return declined ? 'declined' : undefined;
 }
 
 /** Whether the parser reads nothing inside an element of this type as markup. */
-function opaque(type: NodeType | MarkType): boolean {
-  return 'isLeaf' in type && (type.isLeaf || type.isAtom || type.spec.code === true);
+function opaque(type: NodeType | MarkType): type is NodeType {
+  return !(type instanceof MarkType) && (type.isLeaf || type.isAtom || type.spec.code === true);
+}
+
+/** A mark that carries data, as a link carries its URL: losing one loses more than looks. */
+function carriesData(type: MarkType): boolean {
+  return Object.keys(type.spec.attrs ?? {}).length > 0;
 }
 
 /** The element's attribute, or undefined. */
@@ -152,7 +175,11 @@ function warning(
  * The warning for an element no parse rule takes, or undefined when its loss
  * doesn't matter, and whether its content is read (true) or it is removed (false).
  */
-function refused(element: Element, options: WarningOptions): [ImportWarning | undefined, boolean] {
+function refused(
+  element: Element,
+  options: WarningOptions,
+  declined: boolean
+): [ImportWarning | undefined, boolean] {
   const tag = element.tagName.toLowerCase();
   switch (tag) {
     case 'a': {
@@ -212,7 +239,8 @@ function refused(element: Element, options: WarningOptions): [ImportWarning | un
         true,
       ];
     default:
-      if (SILENT.has(tag)) return [undefined, true];
+      // A rule that turned the element down decided it isn't that mark: nothing is lost.
+      if (declined || SILENT.has(tag)) return [undefined, true];
       return [
         warning(
           tag,
@@ -227,9 +255,9 @@ function refused(element: Element, options: WarningOptions): [ImportWarning | un
 /**
  * Removes what must not be imported from `root`, and lists what the parse will
  * lose: every element no rule in the schema takes, except the wrappers whose
- * loss changes nothing, and every mark lost to one it can't be combined with.
- * It reads the schema's own rules, so an extension the host adds counts, and an
- * element the editor itself would read raises nothing.
+ * loss changes nothing, and every link or other mark the body can't carry where
+ * it stands. It reads the schema's own rules, so an extension the host adds
+ * counts, and an element the editor itself would read raises nothing.
  */
 export function prepare(
   root: HTMLElement,
@@ -242,6 +270,13 @@ export function prepare(
   const found: { order: number; warning: ImportWarning }[] = [];
   const lost = new Set<Element>();
   let order = 0;
+  const lose = (mark: ActiveMark, message: string): void => {
+    if (lost.has(mark.element)) return;
+    lost.add(mark.element);
+    const tag = mark.element.tagName.toLowerCase();
+    const href = tag === 'a' ? read(mark.element, 'href') : undefined;
+    found.push({ order: mark.order, warning: warning(tag, 'formatting', message, href) });
+  };
   const visit = (parent: Element, marks: readonly ActiveMark[]): void => {
     for (const child of [...parent.children]) {
       if (child.nodeType !== ELEMENT_NODE) continue;
@@ -258,30 +293,58 @@ export function prepare(
         element.remove();
         continue;
       }
-      const type = accepting(rules, element);
-      if (type !== undefined) {
-        if (opaque(type)) continue;
-        if (!('isLeaf' in type)) {
-          const mark: ActiveMark = { type, element, order: place };
-          for (const outer of marks) {
-            // ProseMirror keeps the mark that excludes the other, whichever is outside.
-            const loser = outer.type.excludes(type)
-              ? mark
-              : type.excludes(outer.type)
-                ? outer
-                : undefined;
-            if (loser === undefined || lost.has(loser.element)) continue;
-            lost.add(loser.element);
-            const winner = loser === mark ? outer : mark;
-            found.push({ order: loser.order, warning: excluded(loser.element, winner.element) });
-          }
-          visit(element, [...marks, mark]);
-        } else {
-          visit(element, marks);
-        }
+      const how = reading(rules, element);
+      if (how === 'ignore') continue;
+      if (how === 'skip') {
+        visit(element, marks);
         continue;
       }
-      const [refusal, inside] = refused(element, options);
+      if (typeof how === 'object') {
+        const { type } = how;
+        if (type instanceof MarkType) {
+          const mark: ActiveMark = { type, element, order: place };
+          for (const outer of marks) {
+            // ProseMirror adds the inner mark to the outer ones: one that excludes
+            // the other wins, the inner first. A mark nested in its own kind is kept.
+            if (outer.type === type) continue;
+            const [loser, winner] = type.excludes(outer.type)
+              ? [outer, mark]
+              : outer.type.excludes(type)
+                ? [mark, outer]
+                : [];
+            if (loser === undefined || winner === undefined) continue;
+            lose(loser, cantCombine(loser.element, winner.element));
+          }
+          visit(element, [...marks, mark]);
+          continue;
+        }
+        if (!type.isInline && (type.isLeaf || type.isAtom)) {
+          // A media block sits outside the text, so a link around it is lost.
+          for (const outer of marks) {
+            if (carriesData(outer.type)) lose(outer, onBlock(outer.element, element));
+          }
+        }
+        if (opaque(type)) {
+          // A figure caption or code block holds plain text: links in it are lost.
+          for (const inner of element.querySelectorAll('*')) {
+            const innerReading = reading(rules, inner as HTMLElement);
+            if (
+              typeof innerReading === 'object' &&
+              innerReading.type instanceof MarkType &&
+              carriesData(innerReading.type)
+            ) {
+              lose(
+                { type: innerReading.type, element: inner, order: place },
+                inText(inner, element)
+              );
+            }
+          }
+          continue;
+        }
+        visit(element, marks);
+        continue;
+      }
+      const [refusal, inside] = refused(element, options, how === 'declined');
       if (refusal !== undefined) found.push({ order: place, warning: refusal });
       // A dropped image, video or iframe goes, so its fallback text isn't read as content.
       if (inside) visit(element, marks);
@@ -299,15 +362,16 @@ interface ActiveMark {
   order: number;
 }
 
-/** The warning for formatting lost to a mark it can't be combined with, such as inline code. */
-function excluded(loser: Element, winner: Element): ImportWarning {
-  const tag = loser.tagName.toLowerCase();
-  const other = winner.tagName.toLowerCase();
-  const href = tag === 'a' ? read(loser, 'href') : undefined;
-  return warning(
-    tag,
-    'formatting',
-    `<${tag}> lost: it can't be combined with the <${other}> it is in or around. Its text is kept.`,
-    href
-  );
+const tagOf = (element: Element): string => element.tagName.toLowerCase();
+
+function cantCombine(loser: Element, winner: Element): string {
+  return `<${tagOf(loser)}> lost: it can't be combined with the <${tagOf(winner)}> it is in or around. Its text is kept.`;
+}
+
+function onBlock(mark: Element, block: Element): string {
+  return `<${tagOf(mark)}> lost on the <${tagOf(block)}> inside it: a media block can't carry it.`;
+}
+
+function inText(mark: Element, block: Element): string {
+  return `<${tagOf(mark)}> lost inside the <${tagOf(block)}>: it holds plain text. Its text is kept.`;
 }

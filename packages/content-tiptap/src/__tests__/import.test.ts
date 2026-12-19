@@ -1,4 +1,4 @@
-import { Mark } from '@tiptap/core';
+import { Mark, Node } from '@tiptap/core';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
 import { htmlToBody, type HtmlToBodyOptions, type ImportWarning } from '../import/index.js';
@@ -330,6 +330,143 @@ describe('htmlToBody', () => {
     ]);
   });
 
+  it.each([
+    ['script', '<script>alert(1)</script>'],
+    ['style', '<style>p{}</style>'],
+    ['noscript', '<noscript><p>x</p></noscript>'],
+    ['template', '<template><p>x</p></template>'],
+    ['form', '<form><p>x</p></form>'],
+    ['button', '<button>x</button>'],
+    ['input', '<input value="x">'],
+    ['select', '<select><option>x</option></select>'],
+    ['textarea', '<textarea>x</textarea>'],
+    ['object', '<object data="https://x.test/a"><p>x</p></object>'],
+    ['embed', '<embed src="https://x.test/a">'],
+    ['svg', '<svg><text>x</text></svg>'],
+    ['canvas', '<canvas>x</canvas>'],
+    ['audio', '<audio src="https://x.test/a.mp3">x</audio>'],
+    ['map', '<map name="m"><area href="https://x.test">x</map>'],
+  ])('removes a %s with its content', (tag, html) => {
+    expect(convert(`<p>a</p>${html}`)).toEqual({
+      body: doc(p(text('a'))),
+      warnings: [{ tag, reason: 'removed', message: `<${tag}> removed with everything in it.` }],
+    });
+  });
+
+  it.each([
+    ['div', '<div>x</div>'],
+    ['span', '<span>x</span>'],
+    ['section', '<section>x</section>'],
+    ['article', '<article>x</article>'],
+    ['main', '<main>x</main>'],
+    ['header', '<header>x</header>'],
+    ['footer', '<footer>x</footer>'],
+    ['aside', '<aside>x</aside>'],
+    ['nav', '<nav>x</nav>'],
+    ['font', '<font color="red">x</font>'],
+    ['center', '<center>x</center>'],
+    [
+      'picture',
+      '<picture><source srcset="https://x.test/a.webp"><img src="https://x.test/a.png"></picture>',
+    ],
+  ])('reads a %s as its content, with no warning', (_tag, html) => {
+    const { body, warnings } = convert(html);
+    expect(body.content).toHaveLength(1);
+    expect(warnings).toEqual([]);
+  });
+
+  it('keeps a mark nested in its own kind, with no warning', () => {
+    const { body, warnings } = convert(
+      '<p><b><strong>a</strong></b> <em><i>b</i></em> <code><code>c</code></code></p>'
+    );
+    expect(body).toEqual(
+      doc(p(text('a', 'bold'), text(' '), text('b', 'italic'), text(' '), text('c', 'code')))
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('reads an element a rule turned down as its content, with no warning', () => {
+    // Google Docs wraps a pasted document in a <b> that isn't bold.
+    const { body, warnings } = convert(
+      '<b style="font-weight:normal" id="docs-internal-guid-1"><p>a</p></b><p><i style="font-style:normal">b</i></p>'
+    );
+    expect(body).toEqual(doc(p(text('a')), p(text('b'))));
+    expect(warnings).toEqual([]);
+  });
+
+  it('warns when a link wraps an image or other media block', () => {
+    const { body, warnings } = convert(
+      '<p><a href="https://x.test/big.png"><img src="https://x.test/a.png"></a></p>'
+    );
+    expect(body.content.map((n) => n.type)).toContain('image');
+    expect(warnings).toEqual([
+      {
+        tag: 'a',
+        reason: 'formatting',
+        url: 'https://x.test/big.png',
+        message: "<a> lost on the <img> inside it: a media block can't carry it.",
+      },
+    ]);
+    // Bold around an image loses nothing anyone sees.
+    expect(convert('<b><img src="https://x.test/a.png"></b>').warnings).toEqual([]);
+  });
+
+  it('warns when a link sits in a figure caption or a code block', () => {
+    const { body, warnings } = convert(
+      '<figure><img src="https://x.test/a.png"><figcaption>Photo by <a href="https://x.test/me">me</a></figcaption></figure>' +
+        '<pre><code>see <a href="https://x.test/docs">docs</a> <b>now</b></code></pre>'
+    );
+    expect(body.content[0]?.attrs?.['caption']).toBe('Photo by me');
+    expect(body.content[1]).toEqual(node('codeBlock', { language: null }, text('see docs now')));
+    expect(warnings).toEqual([
+      {
+        tag: 'a',
+        reason: 'formatting',
+        url: 'https://x.test/me',
+        message: '<a> lost inside the <figure>: it holds plain text. Its text is kept.',
+      },
+      {
+        tag: 'a',
+        reason: 'formatting',
+        url: 'https://x.test/docs',
+        message: '<a> lost inside the <pre>: it holds plain text. Its text is kept.',
+      },
+    ]);
+  });
+
+  it('follows ignore and skip rules from your extensions', () => {
+    // An ignored element goes with its content, so nothing in it warns.
+    const Ignored = Mark.create({
+      name: 'ignored',
+      parseHTML: () => [{ tag: 'kbd', ignore: true }],
+      renderHTML: () => ['span', 0],
+    });
+    // A skipped element is read as its content, even where the rule's own type
+    // is an atom, so what is in it still warns.
+    const Skipped = Node.create({
+      name: 'skipped',
+      group: 'block',
+      atom: true,
+      parseHTML: () => [{ tag: 'samp', skip: true }],
+      renderHTML: () => ['div'],
+    });
+    const { body, warnings } = convert(
+      '<p>a<kbd>gone <sup>1</sup></kbd><samp>b<sup>2</sup></samp></p>',
+      {
+        extra: [Ignored, Skipped],
+      }
+    );
+    expect(body).toEqual(doc(p(text('ab2'))));
+    expect(reasons(warnings)).toEqual(['sup:unsupported']);
+  });
+
+  it('warns once for a mark lost to several', () => {
+    const { warnings } = convert(
+      '<p><a href="https://x.test"><code>x</code> <code>y</code></a></p>'
+    );
+    expect(reasons(warnings)).toEqual(['a:formatting']);
+  });
+
   it('reads what an extension you add parses, with no warning', () => {
     const Superscript = Mark.create({
       name: 'superscript',
@@ -365,6 +502,11 @@ describe('htmlToBody', () => {
   it('lists warnings in document order', () => {
     const { warnings } = convert('<p><sup>1</sup></p><img src="/a"><p><a href="ftp://x">f</a></p>');
     expect(reasons(warnings)).toEqual(['sup:unsupported', 'img:url', 'a:url']);
+  });
+
+  it('lists a mark lost to one inside it at the mark, not where the loss shows', () => {
+    const { warnings } = convert('<p><a href="https://x.test"><sup>1</sup><code>x</code></a></p>');
+    expect(reasons(warnings)).toEqual(['a:formatting', 'sup:unsupported']);
   });
 
   it('returns a body parseBody accepts and renderBody renders', () => {
