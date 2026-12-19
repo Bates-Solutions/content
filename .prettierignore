@@ -1,0 +1,2 @@
+# release-please writes these; its formatting would fail format:check on the release PR.
+**/CHANGELOG.md

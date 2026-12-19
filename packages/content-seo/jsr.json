@@ -5,9 +5,6 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "imports": {
-    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.1"
-  },
   "exclude": [
     "**/__tests__",
     "dist",
