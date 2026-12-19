@@ -449,15 +449,15 @@ dropped with no warning.
 Each warning has the element's `tag`, a `reason`, the refused `url` where there is one, and a
 `message` for a migration report. You decide whether a warning stops a post's import.
 
-| `reason`       | What happened                                                                                                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `removed`      | A `script`, `style`, `noscript`, `template`, `form` (and its controls), `object`, `embed`, `svg`, `canvas`, `audio` or `map`, removed with its content                                             |
-| `url`          | A link kept as text, or an image or video dropped, because the renderer refuses its URL                                                                                                            |
-| `embed`        | An iframe dropped because no embed provider takes its URL                                                                                                                                          |
-| `switched-off` | A video or iframe dropped because `video` or `embeds` is `false`                                                                                                                                   |
-| `formatting`   | A link or other mark lost where the body can't carry it: around or inside inline code (`<a><code>fn()</code></a>`), around an image or other media block, or inside a figure caption or code block |
-| `table`        | A table, flattened to paragraphs: its text is kept, its rows and columns lost                                                                                                                      |
-| `unsupported`  | Another element with no counterpart, such as `sup` or `dl`: its text is kept, its markup lost                                                                                                      |
+| `reason`       | What happened                                                                                                                                                                                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `removed`      | A `script`, `style`, `noscript`, `template`, `form` (and its controls), `object`, `embed`, `svg`, `canvas`, `audio` or `map`, removed with its content                                                                                                                  |
+| `url`          | A link kept as text, or an image or video dropped, because the renderer refuses its URL                                                                                                                                                                                 |
+| `embed`        | An iframe dropped because no embed provider takes its URL                                                                                                                                                                                                               |
+| `switched-off` | A video or iframe dropped because `video` or `embeds` is `false`                                                                                                                                                                                                        |
+| `formatting`   | Formatting lost where the body can't carry it: any mark around or inside inline code (`<a><code>fn()</code></a>`), and a link around an image, media block or code block, or inside a figure caption or code block. Bold or italics there are dropped without a warning |
+| `table`        | A table, flattened to paragraphs: its text is kept, its rows and columns lost                                                                                                                                                                                           |
+| `unsupported`  | Another element with no counterpart, such as `sup` or `dl`: its text is kept, its markup lost                                                                                                                                                                           |
 
 HTML `renderBody` wrote for a body the editor made reads back with no warnings, and renders the same.
 

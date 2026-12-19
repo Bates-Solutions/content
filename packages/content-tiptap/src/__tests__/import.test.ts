@@ -404,7 +404,7 @@ describe('htmlToBody', () => {
         tag: 'a',
         reason: 'formatting',
         url: 'https://x.test/big.png',
-        message: "<a> lost on the <img> inside it: a media block can't carry it.",
+        message: "<a> lost on the <img> inside it: that block can't carry it.",
       },
     ]);
     // Bold around an image loses nothing anyone sees.
@@ -458,6 +458,56 @@ describe('htmlToBody', () => {
     );
     expect(body).toEqual(doc(p(text('ab2'))));
     expect(reasons(warnings)).toEqual(['sup:unsupported']);
+  });
+
+  it('warns when a link wraps a code block, and not a blockquote or line break', () => {
+    expect(convert('<a href="https://x.test"><pre>code</pre></a>').warnings).toEqual([
+      {
+        tag: 'a',
+        reason: 'formatting',
+        url: 'https://x.test',
+        message: "<a> lost on the <pre> inside it: that block can't carry it.",
+      },
+    ]);
+    expect(
+      convert(
+        '<a href="https://x.test"><blockquote><p>q</p></blockquote></a><p><a href="https://x.test">a<br>b</a></p>'
+      ).warnings
+    ).toEqual([]);
+  });
+
+  it('removes scripts and form controls inside a figure caption or code block', () => {
+    const { body, warnings } = convert(
+      '<figure><img src="https://x.test/a.png"><figcaption>Credit<script>alert(1)</script><style>.x{}</style></figcaption></figure>' +
+        '<pre><code>a<textarea>b</textarea><form><input><select><option>c</option></select></form></code></pre>'
+    );
+    expect(body.content[0]?.attrs?.['caption']).toBe('Credit');
+    expect(body.content[1]).toEqual(node('codeBlock', { language: null }, text('a')));
+    expect(reasons(warnings)).toEqual([
+      'script:removed',
+      'style:removed',
+      'textarea:removed',
+      'form:removed',
+    ]);
+  });
+
+  it('reports the mark ProseMirror drops when two exclude each other', () => {
+    // ProseMirror adds the inner mark to the outer: the inner one wins.
+    const Alpha = Mark.create({
+      name: 'alpha',
+      excludes: 'beta',
+      parseHTML: () => [{ tag: 'ins' }],
+      renderHTML: () => ['ins', 0],
+    });
+    const Beta = Mark.create({
+      name: 'beta',
+      excludes: 'alpha',
+      parseHTML: () => [{ tag: 'kbd' }],
+      renderHTML: () => ['kbd', 0],
+    });
+    const { body, warnings } = convert('<p><ins><kbd>x</kbd></ins></p>', { extra: [Alpha, Beta] });
+    expect(body).toEqual(doc(p(text('x', 'beta'))));
+    expect(reasons(warnings)).toEqual(['ins:formatting']);
   });
 
   it('warns once for a mark lost to several', () => {

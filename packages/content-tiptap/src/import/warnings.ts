@@ -11,9 +11,10 @@ export type ImportWarningReason =
   /** A video or iframe dropped because that block is switched off in the options. */
   | 'switched-off'
   /**
-   * A link or other formatting lost where the body can't carry it: around or
-   * inside inline code, which takes no other mark; around an image or other
-   * media block; or inside a figure caption or code block, which hold plain text.
+   * Formatting lost where the body can't carry it: any mark around or inside
+   * inline code, which takes no other mark; and a link (or another mark that
+   * carries data) around an image, media block or code block, or inside a
+   * figure caption or code block, which hold plain text.
    */
   | 'formatting'
   /** A table, flattened: its text is kept as paragraphs, its rows and columns lost. */
@@ -318,15 +319,36 @@ export function prepare(
           visit(element, [...marks, mark]);
           continue;
         }
-        if (!type.isInline && (type.isLeaf || type.isAtom)) {
-          // A media block sits outside the text, so a link around it is lost.
-          for (const outer of marks) {
-            if (carriesData(outer.type)) lose(outer, onBlock(outer.element, element));
+        // A media block sits outside the text, and a code block's text takes no
+        // marks, so a link around either is lost.
+        const media = !type.isInline && (type.isLeaf || type.isAtom);
+        for (const outer of marks) {
+          if (!carriesData(outer.type)) continue;
+          if (media || (type.isTextblock && !type.allowsMarkType(outer.type))) {
+            lose(outer, onBlock(outer.element, element));
           }
         }
         if (opaque(type)) {
-          // A figure caption or code block holds plain text: links in it are lost.
+          // A figure caption or code block holds plain text: what must not be
+          // imported still goes, and links in it are lost.
           for (const inner of element.querySelectorAll('*')) {
+            const innerTag = inner.tagName.toLowerCase();
+            if (REMOVED.has(innerTag) || METADATA.has(innerTag)) {
+              // One inside another already removed is gone with it.
+              if (inner.isConnected && REMOVED.has(innerTag)) {
+                found.push({
+                  order: place,
+                  warning: warning(
+                    innerTag,
+                    'removed',
+                    `<${innerTag}> removed with everything in it.`
+                  ),
+                });
+              }
+              inner.remove();
+              continue;
+            }
+            if (!element.contains(inner)) continue;
             const innerReading = reading(rules, inner as HTMLElement);
             if (
               typeof innerReading === 'object' &&
@@ -369,7 +391,7 @@ function cantCombine(loser: Element, winner: Element): string {
 }
 
 function onBlock(mark: Element, block: Element): string {
-  return `<${tagOf(mark)}> lost on the <${tagOf(block)}> inside it: a media block can't carry it.`;
+  return `<${tagOf(mark)}> lost on the <${tagOf(block)}> inside it: that block can't carry it.`;
 }
 
 function inText(mark: Element, block: Element): string {
