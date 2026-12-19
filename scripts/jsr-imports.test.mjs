@@ -8,7 +8,12 @@ import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { plannedChanges, run } from './jsr-imports.mjs';
-import { dependencyOrder, workspaceDependencies } from './packages.mjs';
+import {
+  dependencyOrder,
+  discoverPackages,
+  readPackageJson,
+  workspaceDependencies,
+} from './packages.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'jsr-imports.mjs');
 
@@ -151,10 +156,11 @@ describe('the committed jsr.json files', () => {
   // by hand would go stale on the next release (release-please doesn't update it).
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const graph = workspaceDependencies(root);
+  const workspace = new Set(discoverPackages(root).map((pkg) => readPackageJson(root, pkg).name));
   for (const [pkg, deps] of graph) {
     it(`hold no workspace imports for ${pkg}`, () => {
       const imports = readJsr(root, pkg).imports ?? {};
-      const names = Object.keys(imports).filter((name) => name.startsWith('@bates-solutions/'));
+      const names = Object.keys(imports).filter((name) => workspace.has(name));
       assert.deepEqual(names, [], `${pkg} depends on ${[...deps.keys()].join(', ') || 'none'}`);
     });
   }

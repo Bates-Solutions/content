@@ -67,7 +67,7 @@ main; never bump a version or push a tag by hand.
 - Commits follow Conventional Commits, scoped to the package (`feat(content-seo): ...`,
   `fix(content-core): ...`). Until a package reaches 1.0, a `feat` or `fix` is a patch release and
   a `!` or `BREAKING CHANGE:` a minor one.
-- PRs merge with a merge commit, and the repository's merge commit message is blank, so
+- PRs merge with a merge commit whose message is blank (the repository allows only that), so
   release-please reads each change once, from the commits. PR titles keep their type.
 - release-please keeps one release PR open that bumps each changed package's `package.json`,
   `jsr.json` and `CHANGELOG.md`. A package that depends on a released one is released with it, its

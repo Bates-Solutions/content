@@ -10,9 +10,10 @@
 # release. `verify` then checks each released package, and `publish` pushes it to
 # JSR, a dependency before the packages that import it.
 #
-# The repository's merge commit message is blank, so the merge commit carries no
-# second copy of the PR title for release-please to read; PR titles keep their
-# Conventional Commit type. See the README's Releasing section.
+# PRs merge with a merge commit whose message is blank (setup step 4 below), so
+# the merge commit carries no second copy of the PR title for release-please to
+# read; PR titles keep their Conventional Commit type. See the README's Releasing
+# section.
 #
 # The committed jsr.json files hold no imports of other workspace packages:
 # scripts/jsr-imports.mjs writes them from package.json just before publishing.
@@ -33,7 +34,9 @@
 #      GITHUB_TOKEN gets no CI run;
 #   3. require the `ci` check on main (repo Settings, Rules, a branch ruleset), so
 #      a release PR with no CI run can't merge untested;
-#   4. limit the `jsr` environment to main and `*-v*` tags (repo Settings,
+#   4. allow only merge commits, with a blank default message (repo Settings,
+#      General, Pull Requests), so release-please doesn't list a change twice;
+#   5. limit the `jsr` environment to main and `*-v*` tags (repo Settings,
 #      Environments) as a second gate on publishing.
 #
 # Recovery: if a publish fails after the tag was created, run this workflow by hand
@@ -143,6 +146,11 @@ jobs:
       # jobs" finished it, paths_released lists only the packages tagged on the
       # rerun, and the ones tagged first would never be published. Each version
       # still missing from JSR must be tagged at HEAD, or the run fails.
+      # A hand run from a tag must not publish a commit that never reached main
+      # through a reviewed PR: JSR keeps every version for good.
+      - name: Check the commit is on main
+        run: git merge-base --is-ancestor HEAD origin/main
+
       - name: Work out what to publish
         id: plan
         run: |
