@@ -1,0 +1,15 @@
+# Changelog
+
+## [0.2.2](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.1...content-core-v0.2.2) (2026-12-20)
+
+
+### Features
+
+* **content-core:** add site fields to articles and pages, with JSON, depth and size checks ([aee915f](https://github.com/Bates-Solutions/content/commit/aee915f6bf41d3d2814f8d996ae275f5e1d56df5))
+
+
+### Bug Fixes
+
+* **content-core:** cap fields at the 31 levels DynamoDB stores and refuse empty keys ([1f5b829](https://github.com/Bates-Solutions/content/commit/1f5b82916c4bbfdd606a2aefc1380e3fab036c3f))
+* **content-core:** refuse constructor and __proto__ keys in fields ([6ca0253](https://github.com/Bates-Solutions/content/commit/6ca02531690f440f33d243cacd93b16d40f84ede))
+* **content-core:** refuse fields numbers DynamoDB cannot store as written ([b1afb84](https://github.com/Bates-Solutions/content/commit/b1afb84c0357d9f8cdb3961cc9879758a43634f0))
