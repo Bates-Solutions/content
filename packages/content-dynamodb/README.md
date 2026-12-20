@@ -99,6 +99,8 @@ const head = jsonLdScript([
 A link article (one with `externalUrl`, see content-core) is stored and listed like any other, and
 `resolveSlug` still finds it, since its slug is claimed as usual. It has no page, so check
 `hasPage` (content-core) before building one: redirect to `externalUrl`, or answer 404.
+content-lambda's `createRedirectHandler` does this for you: a published link article's slug,
+current or old, is 302 to `externalUrl`.
 
 ```ts
 const article = await store.articles.resolveSlug(slug);

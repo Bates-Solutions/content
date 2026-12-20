@@ -76,6 +76,7 @@ describe.skipIf(endpoint === undefined)('link articles (DynamoDB Local)', () => 
     const set = await s.articles.update('a2', 1, { externalUrl: LINK }, T1);
     expect(set).toMatchObject({ ok: true, value: { item: { externalUrl: LINK } } });
     const cleared = await s.articles.update('a2', 2, { externalUrl: undefined }, T1);
+    expect(cleared.ok).toBe(true);
     expect(cleared.ok && 'externalUrl' in cleared.value.item).toBe(false);
   });
 });
