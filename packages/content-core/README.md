@@ -45,7 +45,8 @@ package, which checks `fields` on every write. content-core checks only that it 
   capped at 400 KB;
 - nested at most `MAX_FIELDS_DEPTH` (31) levels, since DynamoDB stores 32 levels of maps and
   lists and `fields` is one of them;
-- no empty keys, which DynamoDB refuses.
+- no empty keys, which DynamoDB refuses, and no `constructor` or `__proto__` keys, which the AWS
+  SDK's converter misreads.
 
 A key set to `undefined`, as an optional key in a site's own type can be, is left out when stored.
 

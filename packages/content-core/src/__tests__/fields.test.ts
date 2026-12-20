@@ -76,6 +76,15 @@ describe('fieldsSchema', () => {
     ]);
   });
 
+  it.each(['constructor', '__proto__'])('refuses the key %s, at the top or inside', (key) => {
+    const top: unknown = JSON.parse(`{"${key}": 1}`);
+    expect(issues(top)).toEqual([{ path: [key], message: `The key ${key} is not allowed` }]);
+    const inside: unknown = JSON.parse(`{"a": {"b": {"${key}": {"name": "String"}}}}`);
+    expect(issues(inside)).toEqual([
+      { path: ['a', 'b', key], message: `The key ${key} is not allowed` },
+    ]);
+  });
+
   it('caps nesting at the 31 levels DynamoDB stores under fields', () => {
     expect(MAX_FIELDS_DEPTH).toBe(31);
   });

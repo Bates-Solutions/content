@@ -213,6 +213,11 @@ function fieldsProblem(value: unknown): FieldsProblem | undefined {
     for (const [key, child] of Object.entries(node)) {
       // DynamoDB refuses an empty attribute name, at any depth.
       if (key === '') return { path: [...path, key], message: 'Keys must not be empty' };
+      // The AWS SDK reads a value's type from `value.constructor`, so this key
+      // makes it throw or store something else; `__proto__` is refused with it.
+      if (key === 'constructor' || key === '__proto__') {
+        return { path: [...path, key], message: `The key ${key} is not allowed` };
+      }
       if (child !== undefined) stack.push([child, [...path, key]]);
     }
   }
