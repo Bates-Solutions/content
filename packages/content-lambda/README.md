@@ -333,6 +333,10 @@ const events = createIndexNowHook<ContentItem>(
 export const handler = createPublishRunner({ store, events });
 ```
 
+Events fire for link articles too (`externalUrl`, see content-core), since the list and archive
+pages they show on change. A link article has no page, so keep it away from IndexNow: wrap the hook's
+handlers so they return early when content-core's `hasPage(item)` is false.
+
 Use your own handlers for other work, such as purging a CDN path or triggering a static rebuild.
 
 ## Runtime
