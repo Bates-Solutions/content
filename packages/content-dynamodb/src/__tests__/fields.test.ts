@@ -154,6 +154,32 @@ describe.skipIf(endpoint === undefined)('fields', () => {
     });
   });
 
+  it('stores numbers at the edges of what DynamoDB takes, and refuses past them', async () => {
+    const open = z.record(z.string(), z.number());
+    const s = await withAuthor(
+      createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: `edges${String(++n)}`,
+        fields: { article: open },
+      })
+    );
+    const edges = { big: Number.MAX_SAFE_INTEGER, tiny: 1e-130, neg: -Number.MAX_SAFE_INTEGER };
+    expect(await s.articles.create(article('a1', edges), T0)).toMatchObject({ ok: true });
+    expect((await s.articles.get('a1'))?.item.fields).toEqual(edges);
+    // Past the edges the write is refused, not thrown by the client or DynamoDB.
+    await expect(s.articles.create(article('a2', { big: 2 ** 53 }), T0)).resolves.toMatchObject({
+      ok: false,
+      error: 'invalid',
+      issues: [{ path: ['fields', 'big'] }],
+    });
+    await expect(s.articles.create(article('a3', { tiny: 1e-200 }), T0)).resolves.toMatchObject({
+      ok: false,
+      error: 'invalid',
+      issues: [{ path: ['fields', 'tiny'] }],
+    });
+  });
+
   it('refuses a schema output that would not read back the same', async () => {
     const dated = z.object({ at: z.string() }).transform(({ at }) => ({ at: new Date(at) }));
     const s = createContentStore({

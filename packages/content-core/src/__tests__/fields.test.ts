@@ -4,6 +4,7 @@ import type { Article, Fields, Page } from '../schemas.js';
 import {
   MAX_FIELDS_BYTES,
   MAX_FIELDS_DEPTH,
+  MIN_FIELDS_NUMBER,
   articleSchema,
   fieldsSchema,
   pageSchema,
@@ -71,6 +72,33 @@ describe('fieldsSchema', () => {
   it.each([NaN, Infinity, -Infinity])('refuses the number %s', (value) => {
     expect(issues({ n: value })).toEqual([{ path: ['n'], message: 'Numbers must be finite' }]);
   });
+
+  it.each([
+    Number.MAX_SAFE_INTEGER,
+    -Number.MAX_SAFE_INTEGER,
+    MIN_FIELDS_NUMBER,
+    -MIN_FIELDS_NUMBER,
+    0,
+    -0,
+    0.1,
+  ])('accepts the number %s, which DynamoDB stores', (value) => {
+    expect(issues({ n: value })).toEqual([]);
+  });
+
+  it.each([2 ** 53, -(2 ** 53), 1e20, 1.5e125])('refuses %s, past the safe integers', (value) => {
+    expect(issues({ n: value })).toEqual([
+      { path: ['n'], message: 'Numbers must be no larger than 9007199254740991' },
+    ]);
+  });
+
+  it.each([1e-131, -1e-131, 1e-200, Number.MIN_VALUE])(
+    'refuses %s, closer to zero than DynamoDB stores',
+    (value) => {
+      expect(issues({ n: value })).toEqual([
+        { path: ['n'], message: 'Numbers must be 0 or at least 1e-130 in size' },
+      ]);
+    }
+  );
 
   it('refuses undefined and holes in an array, which JSON would turn into null', () => {
     expect(issues({ list: [1, undefined] })).toEqual([

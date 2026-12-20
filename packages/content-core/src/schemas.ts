@@ -124,6 +124,14 @@ export const MAX_FIELDS_BYTES: number = 32 * 1024;
 /** Deepest nesting of objects and arrays in `fields`; the same cap as a body's. */
 export const MAX_FIELDS_DEPTH: number = MAX_BODY_DEPTH;
 
+/**
+ * Smallest non-zero size of a number in `fields`. DynamoDB refuses anything
+ * closer to zero, and the document client refuses integers past
+ * `Number.MAX_SAFE_INTEGER` unless told to wrap them, so both bounds are checked
+ * here rather than failing the write.
+ */
+export const MIN_FIELDS_NUMBER: number = 1e-130;
+
 interface FieldsProblem {
   path: PropertyKey[];
   message: string;
@@ -149,6 +157,19 @@ function utf8Length(text: string): number {
   return bytes;
 }
 
+/** Why DynamoDB would not store a number as written, or undefined when it would. */
+function numberProblem(value: number): string | undefined {
+  if (!Number.isFinite(value)) return 'Numbers must be finite';
+  const size = Math.abs(value);
+  if (size > Number.MAX_SAFE_INTEGER) {
+    return `Numbers must be no larger than ${String(Number.MAX_SAFE_INTEGER)}`;
+  }
+  if (size !== 0 && size < MIN_FIELDS_NUMBER) {
+    return `Numbers must be 0 or at least ${String(MIN_FIELDS_NUMBER)} in size`;
+  }
+  return undefined;
+}
+
 /**
  * What is wrong with a `fields` value, or undefined when it is a JSON object
  * within the caps. Walks without recursion, so a hostile value fails
@@ -169,8 +190,9 @@ function fieldsProblem(value: unknown): FieldsProblem | undefined {
     const [node, path] = next;
     if (node === null || typeof node === 'string' || typeof node === 'boolean') continue;
     if (typeof node === 'number') {
-      if (Number.isFinite(node)) continue;
-      return { path, message: 'Numbers must be finite' };
+      const problem = numberProblem(node);
+      if (problem === undefined) continue;
+      return { path, message: problem };
     }
     if (typeof node !== 'object') return { path, message: 'Must be a JSON value' };
     if (path.length >= MAX_FIELDS_DEPTH) {

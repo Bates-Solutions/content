@@ -37,8 +37,10 @@ Articles and pages have an optional `fields` object for the site's own data: a r
 products, extra images. Its shape is the site's, set by a schema the site gives the storage
 package, which checks `fields` on every write. content-core checks only that it is JSON:
 
-- a plain object of strings, finite numbers, booleans, `null`, arrays and plain objects (no
-  `Date`, `Map`, class instances, `NaN` or `undefined` in an array);
+- a plain object of strings, numbers, booleans, `null`, arrays and plain objects (no `Date`,
+  `Map`, class instances, `NaN` or `undefined` in an array);
+- numbers DynamoDB stores as written: finite, no larger than `Number.MAX_SAFE_INTEGER`, and 0 or
+  at least `MIN_FIELDS_NUMBER` (1e-130) in size;
 - at most `MAX_FIELDS_BYTES` (32 KiB) as UTF-8 JSON, since a DynamoDB item, body included, is
   capped at 400 KB;
 - nested at most `MAX_FIELDS_DEPTH` (64) levels.
