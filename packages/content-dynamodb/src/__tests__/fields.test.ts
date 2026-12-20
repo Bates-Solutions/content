@@ -181,7 +181,8 @@ describe.skipIf(endpoint === undefined)('fields', () => {
   });
 
   it('stores fields nested as deep as DynamoDB allows, and refuses one level more', async () => {
-    const open = z.record(z.string(), z.unknown());
+    // Any JSON object: fieldsSchema alone decides how deep it may go.
+    const open = z.custom<Fields>();
     const s = await withAuthor(
       createContentStore({
         client: documentClient(),
@@ -219,6 +220,9 @@ describe.skipIf(endpoint === undefined)('fields', () => {
     });
   });
 
+  /** The store types input as the schema output; a transform takes something else. */
+  const asInput = (fields: { price: string }) => fields as unknown as { price: number };
+
   it('refuses a schema that refuses its own output, which would block later updates', async () => {
     const priced = z.object({ price: z.string().transform(Number) });
     const s = await withAuthor(
@@ -229,7 +233,7 @@ describe.skipIf(endpoint === undefined)('fields', () => {
         fields: { article: priced },
       })
     );
-    const result = await s.articles.create(article('a1', { price: '12' }), T0);
+    const result = await s.articles.create(article('a1', asInput({ price: '12' })), T0);
     expect(result).toMatchObject({
       ok: false,
       error: 'invalid',
@@ -247,7 +251,7 @@ describe.skipIf(endpoint === undefined)('fields', () => {
         fields: { article: both },
       })
     );
-    expect(await t.articles.create(article('a1', { price: '12' }), T0)).toMatchObject({
+    expect(await t.articles.create(article('a1', asInput({ price: '12' })), T0)).toMatchObject({
       ok: true,
       value: { item: { fields: { price: 12 } } },
     });
