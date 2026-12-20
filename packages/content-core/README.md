@@ -43,7 +43,9 @@ package, which checks `fields` on every write. content-core checks only that it 
   at least `MIN_FIELDS_NUMBER` (1e-130) in size;
 - at most `MAX_FIELDS_BYTES` (32 KiB) as UTF-8 JSON, since a DynamoDB item, body included, is
   capped at 400 KB;
-- nested at most `MAX_FIELDS_DEPTH` (64) levels.
+- nested at most `MAX_FIELDS_DEPTH` (31) levels, since DynamoDB stores 32 levels of maps and
+  lists and `fields` is one of them;
+- no empty keys, which DynamoDB refuses.
 
 A key set to `undefined`, as an optional key in a site's own type can be, is left out when stored.
 

@@ -121,8 +121,11 @@ export type Fields = JsonObject;
 /** Largest `fields` value, in bytes of its JSON. Items are capped at 400 KB with their body. */
 export const MAX_FIELDS_BYTES: number = 32 * 1024;
 
-/** Deepest nesting of objects and arrays in `fields`; the same cap as a body's. */
-export const MAX_FIELDS_DEPTH: number = MAX_BODY_DEPTH;
+/**
+ * Deepest nesting of objects and arrays in `fields`. DynamoDB stores at most
+ * 32 levels of maps and lists, and `fields` is itself one of them.
+ */
+export const MAX_FIELDS_DEPTH: number = 31;
 
 /**
  * Smallest non-zero size of a number in `fields`. DynamoDB refuses anything
@@ -208,6 +211,8 @@ function fieldsProblem(value: unknown): FieldsProblem | undefined {
     }
     if (!isPlainObject(node)) return { path, message: 'Must be a JSON value' };
     for (const [key, child] of Object.entries(node)) {
+      // DynamoDB refuses an empty attribute name, at any depth.
+      if (key === '') return { path: [...path, key], message: 'Keys must not be empty' };
       if (child !== undefined) stack.push([child, [...path, key]]);
     }
   }

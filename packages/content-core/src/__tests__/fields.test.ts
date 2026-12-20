@@ -69,6 +69,17 @@ describe('fieldsSchema', () => {
     ]);
   });
 
+  it('refuses an empty key, at the top or inside', () => {
+    expect(issues({ '': 1 })).toEqual([{ path: [''], message: 'Keys must not be empty' }]);
+    expect(issues({ a: [{ '': 1 }] })).toEqual([
+      { path: ['a', 0, ''], message: 'Keys must not be empty' },
+    ]);
+  });
+
+  it('caps nesting at the 31 levels DynamoDB stores under fields', () => {
+    expect(MAX_FIELDS_DEPTH).toBe(31);
+  });
+
   it.each([NaN, Infinity, -Infinity])('refuses the number %s', (value) => {
     expect(issues({ n: value })).toEqual([{ path: ['n'], message: 'Numbers must be finite' }]);
   });
