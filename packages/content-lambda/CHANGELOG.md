@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.2](https://github.com/Bates-Solutions/content/compare/content-lambda-v0.1.1...content-lambda-v0.1.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **content-lambda:** send a published link article slug 302 to its outside URL ([06ad704](https://github.com/Bates-Solutions/content/commit/06ad7047407ad7f67cbd15fe117bf28083fd2741))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @bates-solutions/content-core bumped from ^0.2.2 to ^0.2.3
+    * @bates-solutions/content-dynamodb bumped from ^0.6.3 to ^0.6.4
+
 ## [0.1.1](https://github.com/Bates-Solutions/content/compare/content-lambda-v0.1.0...content-lambda-v0.1.1) (2026-12-20)
 
 

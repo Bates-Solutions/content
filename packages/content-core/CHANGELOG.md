@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.3](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.2...content-core-v0.2.3) (2026-12-20)
+
+
+### Features
+
+* **content-core:** add externalUrl for link articles, and hasPage ([49d513a](https://github.com/Bates-Solutions/content/commit/49d513a7064ea105defc723f4901f81b750e1c82))
+
+
+### Bug Fixes
+
+* **content-core:** require https:// in externalUrl, and let hasPage take pages ([1decb08](https://github.com/Bates-Solutions/content/commit/1decb0846c563707a61ff51d221c84b5b2829e9f))
+
 ## [0.2.2](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.1...content-core-v0.2.2) (2026-12-20)
 
 
