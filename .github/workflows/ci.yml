@@ -59,11 +59,16 @@ jobs:
       - name: Test with coverage
         run: npm run test:coverage
 
+      - name: Test the release scripts
+        run: npm run test:scripts
+
       # Every package with a jsr.json must pass JSR's checks (slow types and the
       # file list), so a publish never fails on something CI could have caught.
-      # --allow-dirty: coverage output from the step above is untracked.
+      # The workspace imports are written first, as the Release workflow does.
+      # --allow-dirty: that step and the coverage output change the tree.
       - name: JSR publish dry run
         run: |
+          node scripts/jsr-imports.mjs
           for jsr in packages/*/jsr.json; do
             dir="$(dirname "$jsr")"
             echo "::group::$dir"

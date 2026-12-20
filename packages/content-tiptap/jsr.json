@@ -8,7 +8,6 @@
     "./import": "./src/import/index.ts"
   },
   "imports": {
-    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.0",
     "@tiptap/core": "npm:@tiptap/core@^3.32.3",
     "@tiptap/extension-code-block": "npm:@tiptap/extension-code-block@^3.32.3",
     "@tiptap/extension-heading": "npm:@tiptap/extension-heading@^3.32.3",
