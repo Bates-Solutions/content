@@ -89,7 +89,10 @@ describe('articleSchema', () => {
 describe('externalUrl', () => {
   it.each([
     ['https://news.example.com/story', true],
+    ['HTTPS://news.example.com/story', true],
     ['http://news.example.com/story', false],
+    ['https:news.example.com/story', false],
+    ['https:/story', false],
     ['/posts/local', false],
     ['javascript:alert(1)', false],
     ['data:text/html,hi', false],
@@ -102,6 +105,11 @@ describe('externalUrl', () => {
     const { authorIds: _a, categoryIds: _c, tagIds: _t, ...rest } = article;
     const parsed = pageSchema.parse({ ...rest, externalUrl: 'https://example.com/x' });
     expect(parsed).not.toHaveProperty('externalUrl');
+  });
+
+  it('takes pages too, which always have a page', () => {
+    const { authorIds: _a, categoryIds: _c, tagIds: _t, ...rest } = article;
+    expect(hasPage(pageSchema.parse(rest))).toBe(true);
   });
 
   it('marks an article without one as having a page', () => {

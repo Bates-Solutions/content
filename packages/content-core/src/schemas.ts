@@ -246,8 +246,15 @@ export const fieldsSchema: z.ZodCustom<Fields, Fields> = z.custom<Fields>().chec
 /** Only web URLs: an image URL ends up in `src` and `og:image`, so no `javascript:` or `data:`. */
 const webUrlSchema = z.url({ protocol: /^https?$/ });
 
-/** An outside article a link article points to: https only, since readers are sent there. */
-const externalUrlSchema = z.url({ protocol: /^https$/ }).max(2000);
+/**
+ * An outside article a link article points to: https only, since readers are
+ * sent there. zod accepts `https:host` and `https:/path` for a custom protocol
+ * rule, which a browser reads as paths on the site, so `https://` is checked too.
+ */
+const externalUrlSchema = z
+  .url({ protocol: /^https$/, abort: true })
+  .max(2000)
+  .regex(/^https:\/\//i, { error: 'Must start with https://' });
 
 type OptionalString = z.ZodOptional<z.ZodString>;
 type OptionalUrl = z.ZodOptional<z.ZodURL>;
@@ -384,12 +391,16 @@ export type Article<F extends Fields = Fields> = Omit<z.infer<typeof articleSche
 };
 
 /**
- * True when an article has a page of its own. A link article (one with
+ * True when an article or page has a page of its own. A link article (one with
  * `externalUrl`) has none: it shows in lists, links out, and is left out of
  * sitemaps and feeds. Its body is not rendered, so it may be an empty doc.
+ * Pages always have one. Pass the item, not a `{ kind, item }` wrapper.
  */
-export function hasPage(article: { externalUrl?: string | undefined }): boolean {
-  return article.externalUrl === undefined;
+export function hasPage(item: {
+  status: ContentStatus;
+  externalUrl?: string | undefined;
+}): boolean {
+  return item.externalUrl === undefined;
 }
 
 /** A standalone page (About, Contact): no date archive, authors or taxonomy. */
