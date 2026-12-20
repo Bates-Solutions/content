@@ -246,7 +246,11 @@ export const fieldsSchema: z.ZodCustom<Fields, Fields> = z.custom<Fields>().chec
 /** Only web URLs: an image URL ends up in `src` and `og:image`, so no `javascript:` or `data:`. */
 const webUrlSchema = z.url({ protocol: /^https?$/ });
 
+/** An outside article a link article points to: https only, since readers are sent there. */
+const externalUrlSchema = z.url({ protocol: /^https$/ }).max(2000);
+
 type OptionalString = z.ZodOptional<z.ZodString>;
+type OptionalUrl = z.ZodOptional<z.ZodURL>;
 type OptionalNumber = z.ZodOptional<z.ZodNumber>;
 type OptionalImage = z.ZodOptional<typeof imageSchema>;
 type OptionalSeo = z.ZodOptional<typeof seoSchema>;
@@ -346,6 +350,11 @@ export const articleSchema: z.ZodObject<
     categoryIds: IdArray;
     tagIds: IdArray;
     seo: OptionalSeo;
+    /**
+     * Set when the article is only a link to an outside article, such as a
+     * press mention: it shows in lists but has no page. See {@link hasPage}.
+     */
+    externalUrl: OptionalUrl;
     /** The site's own data, checked by the schema the host gives the store. */
     fields: OptionalFields;
   } & WorkflowShape
@@ -360,6 +369,7 @@ export const articleSchema: z.ZodObject<
   categoryIds: termIds(MAX_ARTICLE_CATEGORIES),
   tagIds: termIds(MAX_ARTICLE_TAGS),
   seo: seoSchema.optional(),
+  externalUrl: externalUrlSchema.optional(),
   fields: fieldsSchema.optional(),
   ...workflowFields,
 });
@@ -372,6 +382,15 @@ export type Article<F extends Fields = Fields> = Omit<z.infer<typeof articleSche
   /** The site's own data, checked by the schema the host gives the store. */
   fields?: F | undefined;
 };
+
+/**
+ * True when an article has a page of its own. A link article (one with
+ * `externalUrl`) has none: it shows in lists, links out, and is left out of
+ * sitemaps and feeds. Its body is not rendered, so it may be an empty doc.
+ */
+export function hasPage(article: { externalUrl?: string | undefined }): boolean {
+  return article.externalUrl === undefined;
+}
 
 /** A standalone page (About, Contact): no date archive, authors or taxonomy. */
 export const pageSchema: z.ZodObject<

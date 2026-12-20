@@ -8,6 +8,7 @@ import {
   MAX_BODY_DEPTH,
   articleSchema,
   bodySchema,
+  hasPage,
   imageSchema,
   pageSchema,
   slugSchema,
@@ -82,6 +83,32 @@ describe('articleSchema', () => {
     expect(articleSchema.safeParse({ ...article, createdAt: '2026-12-09 12:00' }).success).toBe(
       false
     );
+  });
+});
+
+describe('externalUrl', () => {
+  it.each([
+    ['https://news.example.com/story', true],
+    ['http://news.example.com/story', false],
+    ['/posts/local', false],
+    ['javascript:alert(1)', false],
+    ['data:text/html,hi', false],
+    [`https://example.com/${'a'.repeat(2000)}`, false],
+  ])('%s valid: %s', (externalUrl, valid) => {
+    expect(articleSchema.safeParse({ ...article, externalUrl }).success).toBe(valid);
+  });
+
+  it('is an article field only: the page schema drops it', () => {
+    const { authorIds: _a, categoryIds: _c, tagIds: _t, ...rest } = article;
+    const parsed = pageSchema.parse({ ...rest, externalUrl: 'https://example.com/x' });
+    expect(parsed).not.toHaveProperty('externalUrl');
+  });
+
+  it('marks an article without one as having a page', () => {
+    expect(hasPage(articleSchema.parse(article))).toBe(true);
+    expect(
+      hasPage(articleSchema.parse({ ...article, externalUrl: 'https://news.example.com/story' }))
+    ).toBe(false);
   });
 });
 
