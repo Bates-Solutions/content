@@ -94,6 +94,22 @@ const head = jsonLdScript([
 ]);
 ```
 
+## Serving link articles
+
+A link article (one with `externalUrl`, see content-core) is stored and listed like any other, and
+`resolveSlug` still finds it, since its slug is claimed as usual. It has no page, so check
+`hasPage` (content-core) before building one: redirect to `externalUrl`, or answer 404.
+
+```ts
+const article = await store.articles.resolveSlug(slug);
+if (article?.item.externalUrl !== undefined) {
+  return { status: 302, location: article.item.externalUrl };
+}
+```
+
+Switching a published article between a page and a link fires no event of its own: the next site
+build and its sitemap pick up the change.
+
 ## Serving redirects
 
 A host answers a request in this order: a path redirect, then a slug redirect, then the page.
