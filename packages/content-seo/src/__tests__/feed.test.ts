@@ -23,7 +23,20 @@ const noindex = (prefix: string, count: number): Article[] =>
   );
 const ids = (articles: Article[]): string[] => articles.map((a) => a.id);
 
+const links = (prefix: string, count: number): Article[] =>
+  Array.from({ length: count }, (_, i) =>
+    article(`${prefix}${String(i)}`, { externalUrl: `https://news.example.com/${String(i)}` })
+  );
+
 describe('feedArticles', () => {
+  it('skips link articles and pages on to fill the limit', async () => {
+    const next = source([[...listed('a', 10), ...links('l', 15)], listed('b', 20)]);
+    const result = await feedArticles(next);
+    expect(result).toHaveLength(DEFAULT_FEED_LIMIT);
+    expect(ids(result)).toEqual([...ids(listed('a', 10)), ...ids(listed('b', 10))]);
+    expect(next).toHaveBeenCalledTimes(2);
+  });
+
   it('fills to the default limit across pages, skipping unlisted articles', async () => {
     const draft = article('d', { status: 'draft' });
     const next = source([

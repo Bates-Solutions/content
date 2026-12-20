@@ -7,6 +7,7 @@ import {
   type Page,
   type Seo,
   type Tag,
+  hasPage,
   sitePath,
 } from '@bates-solutions/content-core';
 
@@ -110,14 +111,17 @@ export function siteUrl(site: Pick<SiteConfig, 'origin'>, url: string): string {
 export interface Listable {
   status: ContentStatus;
   seo?: Seo | undefined;
+  /** Set on a link article, which has no page to list. */
+  externalUrl?: string | undefined;
 }
 
 /**
- * True when an item belongs in sitemaps and feeds: published, and not marked
- * `seo.noindex`.
+ * True when an item belongs in sitemaps and feeds: published, not marked
+ * `seo.noindex`, and with a page of its own (not a link article; see
+ * content-core's `hasPage`).
  */
 export function isListed(item: Listable): boolean {
-  return item.status === 'published' && item.seo?.noindex !== true;
+  return item.status === 'published' && item.seo?.noindex !== true && hasPage(item);
 }
 
 /** The fields the title, description and image fallbacks read. */

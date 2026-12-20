@@ -92,6 +92,16 @@ describe('headMeta', () => {
     expect(lines(fallback.meta)).toContain(`og:image=${ORIGIN}/img/site.jpg`);
   });
 
+  it('gives noindex to a link article, which has no page to index', () => {
+    const meta = headMeta({
+      site: site(),
+      kind: 'article',
+      item: article('x', { externalUrl: 'https://news.example.com/x' }),
+      url: `${ORIGIN}/posts/x`,
+    });
+    expect(meta.robots).toBe('noindex');
+  });
+
   it('gives noindex to an article or page that is not listed', () => {
     const hidden = headMeta({
       site: site(),

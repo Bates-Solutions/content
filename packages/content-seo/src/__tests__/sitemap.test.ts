@@ -95,6 +95,24 @@ describe('sitemapEntries', () => {
     ]);
   });
 
+  it('leaves out a link article, but counts it toward its archives', () => {
+    const entries = sitemapEntries(site(), {
+      articles: [
+        article('page', { categoryIds: ['news'], updatedAt: '2026-12-01T00:00:00.000Z' }),
+        article('link', {
+          externalUrl: 'https://news.example.com/story',
+          categoryIds: ['news'],
+          updatedAt: '2026-12-05T00:00:00.000Z',
+        }),
+      ],
+      categories: [category('news')],
+    });
+    expect(entries).toStrictEqual([
+      { loc: `${ORIGIN}/posts/page`, lastmod: '2026-12-01T00:00:00.000Z' },
+      { loc: `${ORIGIN}/category/news`, lastmod: '2026-12-05T00:00:00.000Z' },
+    ]);
+  });
+
   it('compares lastmod as instants, not strings', () => {
     const entries = sitemapEntries(site(), {
       // b is the later instant but the smaller string, and comes first: taking
