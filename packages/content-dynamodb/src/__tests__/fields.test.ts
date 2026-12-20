@@ -1,0 +1,237 @@
+import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from 'vitest';
+import { GetCommand } from '@aws-sdk/lib-dynamodb';
+import { z } from 'zod';
+import type { Fields } from '@bates-solutions/content-core';
+import type { ContentStore, NewArticle, NewPage } from '../index.js';
+import { createContentStore } from '../index.js';
+import { itemKey } from '../keys.js';
+import { createTable, documentClient, endpoint } from './table.js';
+
+const T0 = '2026-12-20T12:00:00.000Z';
+const T1 = '2026-12-20T13:00:00.000Z';
+
+const body = { type: 'doc' as const, content: [{ type: 'paragraph', content: [] }] };
+
+const recipeSchema = z.object({
+  servings: z.number().int().positive(),
+  steps: z.array(z.string().min(1)).max(50),
+  note: z.string().optional(),
+});
+type Recipe = z.infer<typeof recipeSchema>;
+
+const contactSchema = z.object({ email: z.email() });
+type Contact = z.infer<typeof contactSchema>;
+
+const recipe: Recipe = { servings: 4, steps: ['Slice', 'Brine'] };
+
+function article<F extends Fields>(id: string, fields?: F): NewArticle<F> {
+  return {
+    id,
+    slug: id,
+    title: `Title ${id}`,
+    body,
+    authorIds: ['au-1'],
+    categoryIds: [],
+    tagIds: [],
+    ownerId: 'au-1',
+    ...(fields === undefined ? {} : { fields }),
+  };
+}
+
+function page<F extends Fields>(id: string, fields?: F): NewPage<F> {
+  return {
+    id,
+    slug: id,
+    title: `Page ${id}`,
+    body,
+    ownerId: 'au-1',
+    ...(fields === undefined ? {} : { fields }),
+  };
+}
+
+let tableName = '';
+let drop: () => Promise<void> = () => Promise.resolve();
+let n = 0;
+
+async function withAuthor<S extends Pick<ContentStore, 'authors'>>(s: S): Promise<S> {
+  await s.authors.create({ id: 'au-1', slug: 'au-1', name: 'Author' });
+  return s;
+}
+
+/** A store with schemas for both kinds, on a fresh prefix. */
+function typedStore() {
+  return withAuthor(
+    createContentStore({
+      client: documentClient(),
+      tableName,
+      prefix: `fields${String(++n)}`,
+      fields: { article: recipeSchema, page: contactSchema },
+    })
+  );
+}
+
+function plainStore() {
+  return withAuthor(
+    createContentStore({ client: documentClient(), tableName, prefix: `plain${String(++n)}` })
+  );
+}
+
+describe.skipIf(endpoint === undefined)('fields', () => {
+  beforeAll(async () => {
+    ({ tableName, drop } = await createTable());
+  });
+
+  afterAll(async () => {
+    await drop();
+  });
+
+  it('types the repositories from the schemas', async () => {
+    const s = await typedStore();
+    expectTypeOf<Parameters<typeof s.articles.create>[0]>().toEqualTypeOf<NewArticle<Recipe>>();
+    const got = await s.articles.get('none');
+    expectTypeOf(got?.item.fields).toEqualTypeOf<Recipe | undefined>();
+    const listed = await s.articles.listByTerm('author', 'au-1');
+    expectTypeOf(listed.items[0]?.item.fields).toEqualTypeOf<Recipe | undefined>();
+    expectTypeOf((await s.pages.get('none'))?.item.fields).toEqualTypeOf<Contact | undefined>();
+    // Without schemas, the defaults are the library's types.
+    const p = await plainStore();
+    expectTypeOf((await p.articles.get('none'))?.item.fields).toEqualTypeOf<Fields | undefined>();
+  });
+
+  it('stores and returns fields on an article and a page', async () => {
+    const s = await typedStore();
+    const created = await s.articles.create(article('a1', recipe), T0);
+    expect(created).toMatchObject({ ok: true, value: { item: { fields: recipe } } });
+    expect((await s.articles.get('a1'))?.item.fields).toEqual(recipe);
+    const contact = { email: 'hello@example.com' };
+    expect(await s.pages.create(page('p1', contact), T0)).toMatchObject({ ok: true });
+    expect((await s.pages.get('p1'))?.item.fields).toEqual(contact);
+  });
+
+  it('keeps an item without fields as it was', async () => {
+    const s = await typedStore();
+    const created = await s.articles.create(article('a1'), T0);
+    expect(created.ok && 'fields' in created.value.item).toBe(false);
+  });
+
+  it('refuses fields the schema refuses, with paths under fields', async () => {
+    const s = await typedStore();
+    const result = await s.articles.create(article('a1', { servings: 0, steps: ['ok', ''] }), T0);
+    expect(result).toMatchObject({ ok: false, error: 'invalid' });
+    const paths = !result.ok && result.error === 'invalid' ? result.issues.map((i) => i.path) : [];
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        ['fields', 'servings'],
+        ['fields', 'steps', 1],
+      ])
+    );
+    expect(await s.articles.get('a1')).toBeUndefined();
+  });
+
+  it('checks a page with the page schema, not the article one', async () => {
+    const s = await typedStore();
+    const result = await s.pages.create(page('p1', recipe as unknown as Contact), T0);
+    expect(result).toMatchObject({ ok: false, error: 'invalid' });
+    expect(!result.ok && result.error === 'invalid' && result.issues[0]?.path).toEqual([
+      'fields',
+      'email',
+    ]);
+  });
+
+  it('refuses non-JSON before the host schema sees it', async () => {
+    const s = createContentStore({
+      client: documentClient(),
+      tableName,
+      prefix: `loose${String(++n)}`,
+      fields: { article: z.record(z.string(), z.unknown()) as z.ZodType<Fields> },
+    });
+    await withAuthor(s);
+    const result = await s.articles.create(article('a1', { n: NaN }), T0);
+    expect(result).toEqual({
+      ok: false,
+      error: 'invalid',
+      issues: [{ path: ['fields', 'n'], message: 'Numbers must be finite' }],
+    });
+  });
+
+  it('refuses a schema output that would not read back the same', async () => {
+    const dated = z.object({ at: z.string() }).transform(({ at }) => ({ at: new Date(at) }));
+    const s = createContentStore({
+      client: documentClient(),
+      tableName,
+      prefix: `dated${String(++n)}`,
+      fields: { article: dated as unknown as z.ZodType<Fields> },
+    });
+    await withAuthor(s);
+    const result = await s.articles.create(article('a1', { at: T0 }), T0);
+    expect(result).toMatchObject({ ok: false, error: 'invalid' });
+    const issue = !result.ok && result.error === 'invalid' ? result.issues[0] : undefined;
+    expect(issue?.path).toEqual(['fields', 'at']);
+    expect(issue?.message).toMatch(/^the fields schema returned a value that isn't stored as is/);
+  });
+
+  it('drops keys left undefined before writing', async () => {
+    const s = await typedStore();
+    const created = await s.articles.create(article('a1', { ...recipe, note: undefined }), T0);
+    expect(created.ok && created.value.item.fields).toEqual(recipe);
+    const raw = await documentClient().send(
+      new GetCommand({ TableName: tableName, Key: itemKey(`fields${String(n)}`, 'article', 'a1') })
+    );
+    expect(raw.Item?.['fields']).toEqual(recipe);
+  });
+
+  it('refuses fields when no schema is configured', async () => {
+    const s = await plainStore();
+    expect(await s.articles.create(article('a1', recipe), T0)).toEqual({
+      ok: false,
+      error: 'invalid',
+      issues: [{ path: ['fields'], message: 'no fields schema is configured' }],
+    });
+    expect(await s.pages.create(page('p1', { email: 'a@example.com' }), T0)).toMatchObject({
+      ok: false,
+      error: 'invalid',
+    });
+    expect(await s.articles.create(article('a2'), T0)).toMatchObject({ ok: true });
+  });
+
+  it('replaces fields whole on update, keeps them when left out and clears them with undefined', async () => {
+    const s = await typedStore();
+    await s.articles.create(article('a1', { ...recipe, note: 'Crunchy' }), T0);
+
+    const kept = await s.articles.update('a1', 1, { title: 'Renamed' }, T1);
+    expect(kept.ok && kept.value.item.fields).toEqual({ ...recipe, note: 'Crunchy' });
+
+    const replaced = await s.articles.update('a1', 2, { fields: { servings: 2, steps: [] } }, T1);
+    expect(replaced.ok && replaced.value.item.fields).toEqual({ servings: 2, steps: [] });
+
+    const cleared = await s.articles.update('a1', 3, { fields: undefined }, T1);
+    expect(cleared.ok && 'fields' in cleared.value.item).toBe(false);
+    expect((await s.articles.get('a1'))?.item.fields).toBeUndefined();
+  });
+
+  it('refuses an update that leaves stored fields the schema now refuses', async () => {
+    const before = await typedStore();
+    await before.articles.create(article('a1', recipe), T0);
+    // The same items under a stricter schema, as after a careless schema change.
+    const stricter = createContentStore({
+      client: documentClient(),
+      tableName,
+      prefix: `fields${String(n)}`,
+      fields: { article: recipeSchema.extend({ servings: z.number().min(10) }) },
+    });
+    expect((await stricter.articles.get('a1'))?.item.fields).toEqual(recipe);
+    const result = await stricter.articles.update('a1', 1, { title: 'Renamed' }, T1);
+    expect(result).toMatchObject({ ok: false, error: 'invalid' });
+  });
+
+  it('refuses fields as a key name', () => {
+    expect(() =>
+      createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: 'x',
+        keyNames: { gsi1sk: 'fields' },
+      })
+    ).toThrow(/fields/);
+  });
+});

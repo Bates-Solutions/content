@@ -4,6 +4,7 @@ export type {
   ArticleRepository,
   ContentStore,
   ContentStoreConfig,
+  FieldsSchemas,
   Issue,
   ItemRepository,
   ListOptions,
@@ -20,6 +21,7 @@ export type {
   Stored,
   TermRef,
 } from './store.js';
+export type { Parser } from './shared.js';
 export type {
   AuthorChanges,
   AuthorRepository,

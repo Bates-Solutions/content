@@ -15,6 +15,7 @@ import type {
   Actor,
   Article,
   ContentStatus,
+  Fields,
   Page,
   WorkflowAction,
   WorkflowError,
@@ -55,13 +56,23 @@ import {
   transact,
   utc,
   vacant,
+  withFields,
   withToken,
 } from './shared.js';
 import type { Context, Parser, Step } from './shared.js';
 import { termRepositories } from './terms.js';
 import type { AuthorRepository, CategoryRepository, TagRepository } from './terms.js';
 
-export interface ContentStoreConfig {
+/**
+ * The schemas for the site's own `fields` on articles and pages: anything with
+ * zod's `safeParse`, such as a zod 4 object schema. Each must parse to JSON.
+ */
+export interface FieldsSchemas<A extends Fields = Fields, P extends Fields = Fields> {
+  article?: Parser<A> | undefined;
+  page?: Parser<P> | undefined;
+}
+
+export interface ContentStoreConfig<A extends Fields = Fields, P extends Fields = Fields> {
   /**
    * A document client with default unmarshalling: `wrapNumbers` is refused,
    * since revisions and numeric fields must come back as numbers. Other
@@ -79,6 +90,14 @@ export interface ContentStoreConfig {
    * absolute URL target is stored as it is.
    */
   siteOrigins?: readonly string[] | undefined;
+  /**
+   * The schemas the site's own `fields` must pass, checked on every create and
+   * update; failures are `invalid` with paths under `fields`. Without one, an
+   * article or page with `fields` is refused. Reads aren't checked: keep a
+   * schema change backward compatible (new keys optional) or migrate the
+   * stored items.
+   */
+  fields?: FieldsSchemas<A, P> | undefined;
 }
 
 /** An item with its revision. Pass `rev` back to change it: a stale one is a `conflict`. */
@@ -142,11 +161,14 @@ type WorkflowField = (typeof WORKFLOW_FIELDS)[number];
 type Managed = WorkflowField | 'createdAt' | 'updatedAt';
 
 /** A new article: it starts as a draft owned by `ownerId`. */
-export type NewArticle = Omit<Article, Managed> & { ownerId: string };
-/** Content changes. `undefined` clears an optional field; workflow fields change only through `act`. */
-export type ArticleChanges = Partial<Omit<Article, Managed | 'id'>>;
-export type NewPage = Omit<Page, Managed> & { ownerId: string };
-export type PageChanges = Partial<Omit<Page, Managed | 'id'>>;
+export type NewArticle<F extends Fields = Fields> = Omit<Article<F>, Managed> & { ownerId: string };
+/**
+ * Content changes. `undefined` clears an optional field; workflow fields change
+ * only through `act`. `fields` is replaced whole, not merged.
+ */
+export type ArticleChanges<F extends Fields = Fields> = Partial<Omit<Article<F>, Managed | 'id'>>;
+export type NewPage<F extends Fields = Fields> = Omit<Page<F>, Managed> & { ownerId: string };
+export type PageChanges<F extends Fields = Fields> = Partial<Omit<Page<F>, Managed | 'id'>>;
 
 /**
  * An item found by slug. `moved` is true when the slug is one the item has
@@ -219,26 +241,34 @@ export interface PublishDueResult {
   failed: { id: string; error: unknown }[];
 }
 
-export interface ArticleRepository extends ItemRepository<Article, NewArticle, ArticleChanges> {
+export interface ArticleRepository<F extends Fields = Fields> extends ItemRepository<
+  Article<F>,
+  NewArticle<F>,
+  ArticleChanges<F>
+> {
   /** The article that holds the slug now. */
-  getBySlug(slug: string): Promise<Stored<Article> | undefined>;
+  getBySlug(slug: string): Promise<Stored<Article<F>> | undefined>;
   /**
    * The article at the slug, now or before: an old slug gives the article with
    * `moved: true` while it is published, and undefined otherwise.
    * `options.consistent: false` reads eventually consistent (see {@link ReadOptions}).
    */
-  resolveSlug(slug: string, options?: ReadOptions): Promise<Resolved<Article> | undefined>;
+  resolveSlug(slug: string, options?: ReadOptions): Promise<Resolved<Article<F>> | undefined>;
   /**
    * A term's archive: the published articles that reference it, newest first
    * by `publishedAt`. Reads the index, which is eventually consistent, then
    * the articles themselves.
    */
-  listByTerm(kind: TermKind, termId: string, options?: ListOptions): Promise<ListPage<Article>>;
+  listByTerm(kind: TermKind, termId: string, options?: ListOptions): Promise<ListPage<Article<F>>>;
 }
 
-export interface PageRepository extends ItemRepository<Page, NewPage, PageChanges> {
+export interface PageRepository<F extends Fields = Fields> extends ItemRepository<
+  Page<F>,
+  NewPage<F>,
+  PageChanges<F>
+> {
   /** A page's slug is unique among its siblings, so the parent is part of the lookup. */
-  getBySlug(slug: string, parentId?: string): Promise<Stored<Page> | undefined>;
+  getBySlug(slug: string, parentId?: string): Promise<Stored<Page<F>> | undefined>;
   /**
    * The page at the slug under the parent, now or before: an old slug or
    * parent gives the page with `moved: true` while it is published, and
@@ -249,12 +279,13 @@ export interface PageRepository extends ItemRepository<Page, NewPage, PageChange
     slug: string,
     parentId?: string,
     options?: ReadOptions
-  ): Promise<Resolved<Page> | undefined>;
+  ): Promise<Resolved<Page<F>> | undefined>;
 }
 
-export interface ContentStore {
-  articles: ArticleRepository;
-  pages: PageRepository;
+/** `A` and `P` are the types of articles' and pages' `fields`, from the schemas in the config. */
+export interface ContentStore<A extends Fields = Fields, P extends Fields = Fields> {
+  articles: ArticleRepository<A>;
+  pages: PageRepository<P>;
   categories: CategoryRepository;
   tags: TagRepository;
   authors: AuthorRepository;
@@ -266,7 +297,9 @@ export interface ContentStore {
  * stored in the host's table under `prefix`.
  * The table needs the keys and index described by {@link KeyNames}.
  */
-export function createContentStore(config: ContentStoreConfig): ContentStore {
+export function createContentStore<A extends Fields = Fields, P extends Fields = Fields>(
+  config: ContentStoreConfig<A, P>
+): ContentStore<A, P> {
   assertPrefix(config.prefix);
   assertDefaultUnmarshalling(config.client);
   const ctx: Context = {
@@ -276,8 +309,14 @@ export function createContentStore(config: ContentStoreConfig): ContentStore {
     names: keyNamesOf(config.keyNames),
   };
   return {
-    articles: articleRepository(ctx),
-    pages: repository<Page, NewPage, PageChanges>(ctx, 'page', pageSchema, (page) => page.parentId),
+    articles: articleRepository<A>(ctx, config.fields?.article),
+    pages: repository<Page<P>, NewPage<P>, PageChanges<P>>(
+      ctx,
+      'page',
+      pageSchema as Parser<Page<P>>,
+      config.fields?.page,
+      (page) => page.parentId
+    ),
     ...termRepositories(ctx),
     redirects: redirectRepository(ctx, config.siteOrigins),
   };
@@ -355,13 +394,18 @@ type Repository<T, N, C> = ItemRepository<T, N, C> & {
   ): Promise<Resolved<T> | undefined>;
 };
 
-function articleRepository(ctx: Context): ArticleRepository {
+function articleRepository<F extends Fields>(
+  ctx: Context,
+  fields: Parser<F> | undefined
+): ArticleRepository<F> {
   const { names } = ctx;
   const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', TOKEN];
-  const base = repository<Article, NewArticle, ArticleChanges>(
+  const base = repository<Article<F>, NewArticle<F>, ArticleChanges<F>>(
     ctx,
     'article',
-    articleSchema,
+    // The library schema types `fields` loosely; withFields checks them against F.
+    articleSchema as Parser<Article<F>>,
+    fields,
     () => undefined,
     (before, after) => membershipSteps(ctx, before, after)
   );
@@ -369,7 +413,13 @@ function articleRepository(ctx: Context): ArticleRepository {
     ...base,
     resolveSlug: (slug, options) => base.resolveSlug(slug, undefined, options),
     listByTerm: (kind, termId, options = {}) =>
-      listByTerm(ctx, kind, termId, options, (rec) => storedOf(rec, internal) as Stored<Article>),
+      listByTerm(
+        ctx,
+        kind,
+        termId,
+        options,
+        (rec) => storedOf(rec, internal) as Stored<Article<F>>
+      ),
   };
 }
 
@@ -377,6 +427,8 @@ function repository<T extends Item, N extends object, C extends object>(
   ctx: Context,
   kind: ItemKind,
   schema: Parser<T>,
+  /** The host's schema for the item's `fields`. */
+  fields: Parser<unknown> | undefined,
   parentOf: (item: T) => string | undefined,
   /** Writes that go with the item's own, such as an article's memberships; none for pages. */
   linked: (before: T | undefined, after: T | undefined) => Step[] = () => []
@@ -400,7 +452,10 @@ function repository<T extends Item, N extends object, C extends object>(
   }
 
   const stored = (rec: Record<string, unknown>): Stored<T> => storedOf(rec, internal) as Stored<T>;
-  const parse = (value: unknown): StoreResult<T> => parseWith(schema, value);
+  const parse = (value: unknown): StoreResult<T> => {
+    const parsed = parseWith(schema, value);
+    return parsed.ok ? withFields(parsed.value, fields) : parsed;
+  };
 
   /**
    * What is stored at the item's key, store attributes included: the item, its

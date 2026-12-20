@@ -32,6 +32,65 @@ await categories.create({ id: 'c1', slug: 'recipes', name: 'Recipes' });
 const top = await categories.children(undefined); // top-level categories, by name
 ```
 
+## Site fields
+
+An article or page can carry the site's own data in `fields` (see content-core's Site fields). Give
+the store a schema for each kind that uses them: anything with zod's `safeParse`, such as a zod 4
+object schema. The store's article and page types follow from the schemas.
+
+```ts
+import { z } from 'zod';
+
+const recipeSchema = z.object({
+  servings: z.number().int().positive(),
+  steps: z.array(z.string().min(1)).max(50),
+  video: z.url().optional(),
+});
+
+const store = createContentStore({
+  client,
+  tableName,
+  prefix: 'blog',
+  fields: { article: recipeSchema }, // and `page`, if pages use them
+});
+
+const created = await store.articles.create({ ...newArticle, fields: recipe }, now);
+// created.value.item.fields is typed as z.infer<typeof recipeSchema>
+```
+
+- **Checked on write.** `create` and `update` run the item's schema, then the site's. A failure is
+  `invalid`, with issue paths that start with `fields` (`['fields', 'steps', 2]`). The schema's
+  output is stored, and must itself be JSON: a transform to a `Date` is refused.
+- **Refused without a schema.** A store with no schema for the kind returns `invalid` for any item
+  with `fields`, so nothing is stored unchecked.
+- **Replaced whole.** An update with `fields` replaces them; `fields: undefined` removes them. An
+  update without `fields` keeps them, and checks them again, so it fails if the stored `fields` no
+  longer pass the schema.
+- **Not checked on read.** Change a schema compatibly (add optional keys), or migrate the stored
+  items first. A site that wants a guard can `safeParse` what it reads.
+
+`fields` passes through everything that takes an article. For structured data, build your own
+JSON-LD node from it beside content-seo's:
+
+```ts
+import { articleJsonLd, jsonLdScript } from '@bates-solutions/content-seo';
+
+const head = jsonLdScript([
+  articleJsonLd({ site, article, authors }),
+  ...(article.fields
+    ? [
+        {
+          '@context': 'https://schema.org',
+          '@type': 'Recipe',
+          name: article.title,
+          recipeYield: `${String(article.fields.servings)} servings`,
+          recipeInstructions: article.fields.steps.map((text) => ({ '@type': 'HowToStep', text })),
+        },
+      ]
+    : []),
+]);
+```
+
 ## Serving redirects
 
 A host answers a request in this order: a path redirect, then a slug redirect, then the page.
