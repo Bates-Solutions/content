@@ -38,6 +38,13 @@ deno add jsr:@bates-solutions/content-core      # Deno
 | [`@bates-solutions/content-lambda`](packages/content-lambda)     | Handler factories: admin write API, scheduled publish, redirects | Started |
 | [`@bates-solutions/content-tiptap`](packages/content-tiptap)     | TipTap extensions and schema, blocks-to-HTML renderer            | Started |
 
+## Infrastructure
+
+[`terraform/content-table`](terraform/content-table) is a Terraform module for the DynamoDB table
+the store uses, with least-privilege IAM policies for a reader, the admin API, the publish runner
+and the redirect lookup. [`terraform/examples/site`](terraform/examples/site) wires it to the three
+content-lambda handlers.
+
 ## Development
 
 Node 22 or later. npm workspaces, no Nx.
@@ -47,6 +54,9 @@ npm install
 npm run check          # format, lint, typecheck, build, tests, release script tests
 npm test -w packages/content-core
 ```
+
+The Terraform module has its own tests: `terraform init -backend=false && terraform test` in
+`terraform/content-table` (Terraform 1.7 or later, no AWS account needed).
 
 A JSR dry run needs the workspace imports written first (see Releasing), so run it on a copy you
 can throw away, or put the jsr.json files back afterwards:

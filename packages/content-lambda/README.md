@@ -86,6 +86,10 @@ memberships in a transaction, which DynamoDB authorises as `PutItem` per item; p
 changes which terms an article has, so it needs no `UpdateItem` or `DeleteItem`. Add
 `dynamodb:GetItem` when you pass a `published` handler: the runner reads each item back for it.
 
+The repo's [`terraform/content-table`](../../terraform/content-table) module outputs this as
+`publish_runner_policy_json`, and its [example](../../terraform/examples/site) wires the schedule,
+the admin API and the redirect lookup.
+
 ## Admin API
 
 `createAdminApi` is the API an admin screen calls: articles and pages through content-core's schemas
