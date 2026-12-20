@@ -6,8 +6,7 @@
     ".": "./src/index.ts"
   },
   "imports": {
-    "@aws-sdk/lib-dynamodb": "npm:@aws-sdk/lib-dynamodb@^3.0.0",
-    "@bates-solutions/content-core": "jsr:@bates-solutions/content-core@^0.2.1"
+    "@aws-sdk/lib-dynamodb": "npm:@aws-sdk/lib-dynamodb@^3.0.0"
   },
   "exclude": [
     "**/__tests__",

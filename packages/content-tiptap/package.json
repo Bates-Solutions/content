@@ -1,6 +1,6 @@
 {
   "name": "@bates-solutions/content-tiptap",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "description": "TipTap bindings for the Bates Solutions content libraries: editor extensions, and a blocks-to-HTML renderer that runs in any runtime",
   "type": "module",
@@ -15,6 +15,10 @@
     "./render": {
       "types": "./dist/render/index.d.ts",
       "import": "./dist/render/index.js"
+    },
+    "./import": {
+      "types": "./dist/import/index.d.ts",
+      "import": "./dist/import/index.js"
     }
   },
   "scripts": {

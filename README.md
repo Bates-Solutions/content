@@ -51,20 +51,60 @@ Node 22 or later. npm workspaces, no Nx.
 
 ```bash
 npm install
-npm run check          # format, lint, typecheck, build, test
+npm run check          # format, lint, typecheck, build, tests, release script tests
 npm test -w packages/content-core
 ```
 
 The Terraform module has its own tests: `terraform init -backend=false && terraform test` in
 `terraform/content-table` (Terraform 1.7 or later, no AWS account needed).
 
+A JSR dry run needs the workspace imports written first (see Releasing), so run it on a copy you
+can throw away, or put the jsr.json files back afterwards:
+
+```bash
+node scripts/jsr-imports.mjs
+(cd packages/content-seo && npx jsr publish --dry-run --allow-dirty)
+git checkout packages/*/jsr.json
+```
+
 Commits follow [Conventional Commits](https://www.conventionalcommits.org/).
 
-## Publishing
+## Releasing
 
-Each package with a `jsr.json` publishes to JSR. Bump the version in its `jsr.json` and
-`package.json` together in a PR, merge it, then run the Publish workflow (Actions, Publish, Run
-workflow) for that package. CI runs a JSR dry run on every PR.
+[release-please](https://github.com/googleapis/release-please) does it, from the commit messages on
+main; never bump a version or push a tag by hand.
+
+- Commits follow Conventional Commits, scoped to the package (`feat(content-seo): ...`,
+  `fix(content-core): ...`). Until a package reaches 1.0, a `feat` or `fix` is a patch release and
+  a `!` or `BREAKING CHANGE:` a minor one.
+- PRs merge with a merge commit (the repository allows only that). GitHub puts the PR title in
+  the merge commit's message, and release-please reads it as a commit, so **PR titles are plain
+  English with no Conventional Commit type** (`Add HTML import to content-tiptap`, not
+  `feat(content-tiptap): ...`). A typed PR title lists its change twice in the changelog.
+- release-please keeps one release PR open that bumps each changed package's `package.json`,
+  `jsr.json` and `CHANGELOG.md`. A package that depends on a released one is released with it, its
+  `package.json` range raised to the new version. That includes a devDependency: content-seo and
+  content-lambda use content-indexnow in their tests, so a content-indexnow release releases them
+  too. Merging the release PR tags each package
+  `<name>-v<version>`, and the Release workflow publishes it to JSR over GitHub OIDC, with
+  provenance, each dependency before the packages that import it. No token is involved.
+- The committed `jsr.json` files list no imports of other packages in this repo:
+  `scripts/jsr-imports.mjs` writes them from `package.json` just before each publish and each CI
+  dry run, so the two can never disagree. A hand-written one fails the script tests.
+
+A published version is never replaced; a fix ships as the next version. See the header of
+`.github/workflows/release.yml` for the one-off setup and for recovering a failed publish.
+
+### Versioning and 1.0
+
+Every package is 0.x. content-core, content-dynamodb and content-lambda go to 1.0 when:
+
+- the article and page shape has settled, with custom fields and external-link articles in;
+- one site has run them in production for a month without a breaking change;
+- the stored-format upgrade notes cover every step from 0.x to 1.0.
+
+The 1.0 release is a normal PR with a `Release-As: 1.0.0` footer on a commit for each package.
+content-seo, content-tiptap and content-indexnow follow when they meet the same bar.
 
 Made by [Bates Solutions](https://bates-solutions.com/?utm_source=github&utm_medium=readme&utm_campaign=content).
 

@@ -1,0 +1,239 @@
+# Releases with release-please (manifest mode, release-please-config.json), then
+# publishes each released package to JSR over GitHub OIDC (no tokens), with
+# provenance. Runs on GitHub-hosted runners only: this repo is public.
+#
+# Flow: Conventional Commits land on main. release-please keeps one release PR
+# open that bumps each changed package's package.json, jsr.json and CHANGELOG.md;
+# its node-workspace plugin also bumps the packages that depend on a released one,
+# with their package.json ranges. Merging the release PR (with a merge commit)
+# tags each package `<pkg>-v<version>` at the merge commit and creates its GitHub
+# release. `verify` then checks each released package, and `publish` pushes it to
+# JSR, a dependency before the packages that import it.
+#
+# PRs merge with a merge commit (setup step 4 below), whose message carries the
+# PR title. release-please reads that as a commit too, so PR titles are plain
+# English with no Conventional Commit type; only the branch commits are typed.
+# See the README's Releasing section.
+#
+# The committed jsr.json files hold no imports of other workspace packages:
+# scripts/jsr-imports.mjs writes them from package.json just before publishing.
+#
+# scripts/release-plan.mjs decides what to publish: it skips versions JSR already
+# has (so a rerun never republishes) and, with --require-tags, fails unless each
+# package's tag points at the commit being published. JSR versions are immutable,
+# so a version is only ever published from the exact commit it was tagged at.
+#
+# Every job is skipped unless the repository variable RELEASES_ENABLED is 'true'.
+# The release PR only opens on a push to main, so set it before merging the first
+# change to release. Before setting it:
+#   1. each JSR package is linked to Bates-Solutions/content (jsr.io, package
+#      Settings, "GitHub repository"); JSR only accepts OIDC publishes from the
+#      linked repo. All six already are;
+#   2. add a RELEASE_PLEASE_TOKEN secret (a GitHub App token or fine-grained PAT
+#      with contents and pull-requests write). A release PR opened with the default
+#      GITHUB_TOKEN gets no CI run;
+#   3. require the `ci` check on main (repo Settings, Rules, a branch ruleset), so
+#      a release PR with no CI run can't merge untested;
+#   4. allow only merge commits (repo Settings, General, Pull Requests). GitHub
+#      can't pair the "Merge pull request" title with a blank message, so the
+#      default message stays and PR titles carry no type (see above);
+#   5. limit the `jsr` environment to main and `*-v*` tags (repo Settings,
+#      Environments) as a second gate on publishing.
+#
+# Recovery: if a publish fails after the tag was created, run this workflow by hand
+# (workflow_dispatch) from the tag, e.g. `gh workflow run release.yml --ref
+# content-core-v0.2.2`. It then publishes every package whose version at that
+# commit is tagged there and missing from JSR. A fix for the failure itself ships
+# as the next release, never under the already-tagged version.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One release at a time and never cancelled mid-run. A newer run can still replace
+# one that is waiting in the queue; the replaced run's release is then created by
+# the newer run, whose tag check fails (the tag is not at its commit) instead of
+# publishing the wrong code. Recover by dispatching from the tag, as above.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Tags and GitHub releases for a merged release PR. Kept apart from the release
+  # PR update below: a failure there must not stop the publish of releases that
+  # were already tagged (the merged PR is relabelled `autorelease: tagged`, so no
+  # later push would pick them up again).
+  release-please:
+    name: release-please
+    if: vars.RELEASES_ENABLED == 'true' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tags and GitHub releases
+      pull-requests: write # relabels the merged release PR
+    outputs:
+      paths: ${{ steps.release.outputs.paths_released }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-pull-request: true
+
+  # Opens or updates the release PR. After the tagging job, because release-please
+  # won't build a new release PR while a merged one is still untagged.
+  release-pr:
+    name: release PR
+    needs: release-please
+    if: vars.RELEASES_ENABLED == 'true' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the release PR branch
+      pull-requests: write # the release PR
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
+
+  # The install with lifecycle scripts and the checks (eslint, tsc, vitest) run
+  # here, without id-token: write.
+  verify:
+    name: Verify releases
+    needs: release-please
+    if: >-
+      !cancelled() && vars.RELEASES_ENABLED == 'true' &&
+      ((github.event_name == 'push' && needs.release-please.result == 'success' &&
+        needs.release-please.outputs.paths != '' && needs.release-please.outputs.paths != '[]') ||
+       (github.event_name == 'workflow_dispatch' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      sha: ${{ steps.plan.outputs.sha }}
+    # content-dynamodb runs its integration tests against DynamoDB Local, as in
+    # ci.yml. The tests fail, rather than skip, when CI is set and the endpoint is
+    # missing.
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.3.2@sha256:6ada631ec7aa5fc83446855eb17233e3dad184fec47477e8140c6c569cfe0c86
+        ports:
+          - 8000:8000
+    env:
+      DYNAMODB_ENDPOINT: http://localhost:8000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the release tags, for --require-tags
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      # Every package, not only paths_released (which is just the trigger): if a
+      # multi-package release PR's tagging failed partway and "re-run failed
+      # jobs" finished it, paths_released lists only the packages tagged on the
+      # rerun, and the ones tagged first would never be published. Each version
+      # still missing from JSR must be tagged at HEAD, or the run fails.
+      # A hand run from a tag must not publish a commit that never reached main
+      # through a reviewed PR: JSR keeps every version for good.
+      - name: Check the commit is on main
+        run: git merge-base --is-ancestor HEAD origin/main
+
+      - name: Work out what to publish
+        id: plan
+        run: |
+          plan="$(node scripts/release-plan.mjs --all --require-tags)"
+          echo "Publish plan: $plan"
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        if: steps.plan.outputs.plan != '[]'
+        run: npm ci
+
+      # Every workspace builds (content-core first, see the root build script):
+      # dependents build against their dependencies' dist.
+      - name: Lint, typecheck, build and test
+        if: steps.plan.outputs.plan != '[]'
+        env:
+          PLAN: ${{ steps.plan.outputs.plan }}
+        run: |
+          npm run build
+          npm run test:scripts
+          for pkg in $(echo "$PLAN" | jq -r '.[].package'); do
+            echo "::group::$pkg"
+            npm run lint -w "packages/$pkg"
+            npm run typecheck -w "packages/$pkg"
+            npm test -w "packages/$pkg"
+            echo "::endgroup::"
+          done
+
+  # Holds the OIDC token, so it runs as little third-party code as it can: the
+  # pinned jsr CLI, the repo's own scripts (node: built-ins only), and an install
+  # with lifecycle scripts off (jsr publish reads the packages' npm dependencies
+  # from node_modules; no lint, build or test runs here).
+  publish:
+    name: Publish to JSR
+    needs: verify
+    # !cancelled(), not always(): a run cancelled after verify must not publish.
+    # (The bare success() default would skip this job on manual runs, where
+    # release-please, a needs-of-needs, is skipped.)
+    if: >-
+      !cancelled() && needs.verify.result == 'success' && needs.verify.outputs.plan != '[]'
+    runs-on: ubuntu-latest
+    environment: jsr
+    permissions:
+      contents: read
+      id-token: write # OIDC auth to JSR, and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+
+      # Writes each jsr.json's imports of other workspace packages from
+      # package.json, so JSR records them as jsr: dependencies at the ranges
+      # release-please set.
+      - name: Write workspace imports
+        run: node scripts/jsr-imports.mjs
+
+      # In plan order: a dependency before the packages that import it. The plan
+      # is worked out again here so a rerun of this job alone skips what already
+      # went out. --allow-dirty: the step above changed jsr.json files.
+      - name: Publish
+        env:
+          PLAN: ${{ needs.verify.outputs.plan }}
+        run: |
+          paths="$(echo "$PLAN" | jq -c '[.[] | "packages/" + .package]')"
+          plan="$(node scripts/release-plan.mjs --paths "$paths" --require-tags)"
+          for pkg in $(echo "$plan" | jq -r '.[].package'); do
+            name="$(jq -r .name "packages/$pkg/jsr.json")"
+            version="$(jq -r .version "packages/$pkg/jsr.json")"
+            echo "::group::$name@$version"
+            (cd "packages/$pkg" && npx --yes jsr@0.14.3 publish --allow-dirty)
+            echo "::endgroup::"
+            echo "::notice::Published $name@$version to JSR."
+          done
