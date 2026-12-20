@@ -10,10 +10,10 @@
 # release. `verify` then checks each released package, and `publish` pushes it to
 # JSR, a dependency before the packages that import it.
 #
-# PRs merge with a merge commit whose message is blank (setup step 4 below), so
-# the merge commit carries no second copy of the PR title for release-please to
-# read; PR titles keep their Conventional Commit type. See the README's Releasing
-# section.
+# PRs merge with a merge commit (setup step 4 below), whose message carries the
+# PR title. release-please reads that as a commit too, so PR titles are plain
+# English with no Conventional Commit type; only the branch commits are typed.
+# See the README's Releasing section.
 #
 # The committed jsr.json files hold no imports of other workspace packages:
 # scripts/jsr-imports.mjs writes them from package.json just before publishing.
@@ -34,8 +34,9 @@
 #      GITHUB_TOKEN gets no CI run;
 #   3. require the `ci` check on main (repo Settings, Rules, a branch ruleset), so
 #      a release PR with no CI run can't merge untested;
-#   4. allow only merge commits, with a blank default message (repo Settings,
-#      General, Pull Requests), so release-please doesn't list a change twice;
+#   4. allow only merge commits (repo Settings, General, Pull Requests). GitHub
+#      can't pair the "Merge pull request" title with a blank message, so the
+#      default message stays and PR titles carry no type (see above);
 #   5. limit the `jsr` environment to main and `*-v*` tags (repo Settings,
 #      Environments) as a second gate on publishing.
 #

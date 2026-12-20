@@ -67,8 +67,10 @@ main; never bump a version or push a tag by hand.
 - Commits follow Conventional Commits, scoped to the package (`feat(content-seo): ...`,
   `fix(content-core): ...`). Until a package reaches 1.0, a `feat` or `fix` is a patch release and
   a `!` or `BREAKING CHANGE:` a minor one.
-- PRs merge with a merge commit whose message is blank (the repository allows only that), so
-  release-please reads each change once, from the commits. PR titles keep their type.
+- PRs merge with a merge commit (the repository allows only that). GitHub puts the PR title in
+  the merge commit's message, and release-please reads it as a commit, so **PR titles are plain
+  English with no Conventional Commit type** (`Add HTML import to content-tiptap`, not
+  `feat(content-tiptap): ...`). A typed PR title lists its change twice in the changelog.
 - release-please keeps one release PR open that bumps each changed package's `package.json`,
   `jsr.json` and `CHANGELOG.md`. A package that depends on a released one is released with it, its
   `package.json` range raised to the new version. That includes a devDependency: content-seo and
