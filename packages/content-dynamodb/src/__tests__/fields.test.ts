@@ -258,6 +258,46 @@ describe.skipIf(endpoint === undefined)('fields', () => {
     expect(await t.articles.update('a1', 1, { title: 'Renamed' }, T1)).toMatchObject({ ok: true });
   });
 
+  it('refuses a schema that changes its own output, which every update would repeat', async () => {
+    const cents = z.object({ price: z.number().transform((x) => Math.round(x * 100)) });
+    const s = await withAuthor(
+      createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: `scale${String(++n)}`,
+        fields: { article: cents },
+      })
+    );
+    await expect(s.articles.create(article('a1', { price: 12.5 }), T0)).resolves.toEqual({
+      ok: false,
+      error: 'invalid',
+      issues: [
+        {
+          path: ['fields'],
+          message:
+            'the fields schema changes its own output, so every update would change it again',
+        },
+      ],
+    });
+  });
+
+  it('refuses a constructor key instead of failing the write or storing something else', async () => {
+    const s = await withAuthor(
+      createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: `ctor${String(++n)}`,
+        fields: { article: z.custom<Fields>() },
+      })
+    );
+    const fields = JSON.parse('{"constructor": {"name": "String"}}') as Fields;
+    await expect(s.articles.create(article('a1', fields), T0)).resolves.toEqual({
+      ok: false,
+      error: 'invalid',
+      issues: [{ path: ['fields', 'constructor'], message: 'The key constructor is not allowed' }],
+    });
+  });
+
   it('refuses a schema output that would not read back the same', async () => {
     const dated = z.object({ at: z.string() }).transform(({ at }) => ({ at: new Date(at) }));
     const s = createContentStore({

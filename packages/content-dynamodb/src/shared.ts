@@ -30,9 +30,10 @@ export function keyOf(names: KeyNames, key: Key): Record<string, string> {
  * refused: nothing is stored unchecked. The schema's output must be JSON
  * too (a transform to a `Date` would not read back as one); keys left
  * `undefined` are dropped, since DynamoDB can't store them. The schema must
- * also accept its own output, since an update checks the stored fields again:
- * a schema that turns `'12'` into `12` and refuses numbers would otherwise
- * store a value that blocks every later update.
+ * also return its own output unchanged, since an update runs the stored
+ * fields through it again: a schema that turns `'12'` into `12` and refuses
+ * numbers would block every later update, and one that scales a number would
+ * scale it again on every edit.
  */
 export function withFields<T extends { fields?: unknown }>(
   item: T,
@@ -62,6 +63,14 @@ export function withFields<T extends { fields?: unknown }>(
         message: `the fields schema refuses its own output, so later updates would fail: ${message}`,
       }))
     );
+  }
+  if (JSON.stringify(again.data) !== JSON.stringify(stored)) {
+    return invalidFields([
+      {
+        path: [],
+        message: 'the fields schema changes its own output, so every update would change it again',
+      },
+    ]);
   }
   return { ok: true, value: { ...item, fields: stored } };
 }

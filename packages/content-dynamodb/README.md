@@ -61,8 +61,9 @@ const created = await store.articles.create({ ...newArticle, fields: recipe }, n
 - **Checked on write.** `create` and `update` run the item's schema, then the site's. A failure is
   `invalid`, with issue paths that start with `fields` (`['fields', 'steps', 2]`). The schema's
   output is stored, and must itself be JSON: a transform to a `Date` is refused. The schema must
-  also accept its own output, since later updates check the stored value again: a schema that turns
-  `'12'` into `12` needs to take `12` too (`z.union([z.number(), z.string().transform(Number)])`).
+  also return its own output unchanged, since later updates run the stored value through it again:
+  a schema that turns `'12'` into `12` needs to take `12` too
+  (`z.union([z.number(), z.string().transform(Number)])`), and one that scales a number is refused.
 - **Refused without a schema.** A store with no schema for the kind returns `invalid` for any item
   with `fields`, so nothing is stored unchecked.
 - **Replaced whole.** An update with `fields` replaces them; `fields: undefined` removes them. An
