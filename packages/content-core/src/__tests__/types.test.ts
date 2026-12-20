@@ -9,6 +9,7 @@ import { articleSchema, idSchema } from '../schemas.js';
 import type {
   BodyNode,
   ContentStatus,
+  Fields,
   authorSchema,
   bodySchema,
   categorySchema,
@@ -61,6 +62,7 @@ interface Article<B> extends Workflow {
   categoryIds: string[];
   tagIds: string[];
   seo?: Seo | undefined;
+  fields?: Fields | undefined;
 }
 
 interface Page<B> extends Workflow {
@@ -71,6 +73,7 @@ interface Page<B> extends Workflow {
   parentId?: string | undefined;
   order?: number | undefined;
   seo?: Seo | undefined;
+  fields?: Fields | undefined;
 }
 
 interface Category {

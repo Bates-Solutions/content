@@ -100,6 +100,117 @@ export const bodySchema: z.ZodPipe<z.ZodUnknown, BodyRootSchema> = z
   );
 export type Body = z.infer<typeof bodySchema>;
 
+/** A JSON value, as stored in an item's `fields`. */
+export type Json = null | boolean | number | string | Json[] | JsonObject;
+
+/**
+ * A JSON object. A property may be `undefined`, as an optional key in a host's
+ * own type is; the store leaves such keys out when it writes.
+ */
+export interface JsonObject {
+  [key: string]: Json | undefined;
+}
+
+/**
+ * A site's own data on an article or page: a recipe, linked products, extra
+ * images. Its shape is the host's, checked by the schema the host gives the
+ * store; this package checks only that it is JSON within the size and depth caps.
+ */
+export type Fields = JsonObject;
+
+/** Largest `fields` value, in bytes of its JSON. Items are capped at 400 KB with their body. */
+export const MAX_FIELDS_BYTES: number = 32 * 1024;
+
+/** Deepest nesting of objects and arrays in `fields`; the same cap as a body's. */
+export const MAX_FIELDS_DEPTH: number = MAX_BODY_DEPTH;
+
+interface FieldsProblem {
+  path: PropertyKey[];
+  message: string;
+}
+
+function isPlainObject(value: object): boolean {
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * A string's length in UTF-8 bytes, as DynamoDB counts it. Written out because
+ * this package runs anywhere, and not every runtime it targets types
+ * `TextEncoder`. JSON.stringify escapes lone surrogates, so pairs are all
+ * that reach here.
+ */
+function utf8Length(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * What is wrong with a `fields` value, or undefined when it is a JSON object
+ * within the caps. Walks without recursion, so a hostile value fails
+ * validation instead of overflowing the stack, and measures the size only
+ * once the depth is known to be safe for `JSON.stringify`.
+ */
+function fieldsProblem(value: unknown): FieldsProblem | undefined {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Array.isArray(value) ||
+    !isPlainObject(value)
+  ) {
+    return { path: [], message: 'Fields must be a JSON object' };
+  }
+  const stack: [unknown, PropertyKey[]][] = [[value, []]];
+  for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+    const [node, path] = next;
+    if (node === null || typeof node === 'string' || typeof node === 'boolean') continue;
+    if (typeof node === 'number') {
+      if (Number.isFinite(node)) continue;
+      return { path, message: 'Numbers must be finite' };
+    }
+    if (typeof node !== 'object') return { path, message: 'Must be a JSON value' };
+    if (path.length >= MAX_FIELDS_DEPTH) {
+      return { path, message: `Fields are nested deeper than ${String(MAX_FIELDS_DEPTH)} levels` };
+    }
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        // A hole or undefined has no JSON form: JSON.stringify would write null.
+        if (node[i] === undefined) return { path: [...path, i], message: 'Must be a JSON value' };
+        stack.push([node[i], [...path, i]]);
+      }
+      continue;
+    }
+    if (!isPlainObject(node)) return { path, message: 'Must be a JSON value' };
+    for (const [key, child] of Object.entries(node)) {
+      if (child !== undefined) stack.push([child, [...path, key]]);
+    }
+  }
+  if (utf8Length(JSON.stringify(value)) > MAX_FIELDS_BYTES) {
+    return { path: [], message: `Fields are larger than ${String(MAX_FIELDS_BYTES)} bytes` };
+  }
+  return undefined;
+}
+
+/**
+ * An item's `fields`: a JSON object of at most {@link MAX_FIELDS_BYTES}, nested
+ * no deeper than {@link MAX_FIELDS_DEPTH}. Issues carry the path inside it.
+ */
+export const fieldsSchema: z.ZodCustom<Fields, Fields> = z.custom<Fields>().check((ctx) => {
+  const problem = fieldsProblem(ctx.value);
+  if (problem !== undefined) {
+    ctx.issues.push({
+      code: 'custom',
+      message: problem.message,
+      path: problem.path,
+      input: ctx.value,
+    });
+  }
+});
+
 /** Only web URLs: an image URL ends up in `src` and `og:image`, so no `javascript:` or `data:`. */
 const webUrlSchema = z.url({ protocol: /^https?$/ });
 
@@ -108,6 +219,7 @@ type OptionalNumber = z.ZodOptional<z.ZodNumber>;
 type OptionalImage = z.ZodOptional<typeof imageSchema>;
 type OptionalSeo = z.ZodOptional<typeof seoSchema>;
 type OptionalTimestamp = z.ZodOptional<z.ZodISODateTime>;
+type OptionalFields = z.ZodOptional<typeof fieldsSchema>;
 type IdArray = z.ZodArray<z.ZodString>;
 
 /** Most authors one article credits. */
@@ -202,6 +314,8 @@ export const articleSchema: z.ZodObject<
     categoryIds: IdArray;
     tagIds: IdArray;
     seo: OptionalSeo;
+    /** The site's own data, checked by the schema the host gives the store. */
+    fields: OptionalFields;
   } & WorkflowShape
 > = z.object({
   id: idSchema,
@@ -214,9 +328,18 @@ export const articleSchema: z.ZodObject<
   categoryIds: termIds(MAX_ARTICLE_CATEGORIES),
   tagIds: termIds(MAX_ARTICLE_TAGS),
   seo: seoSchema.optional(),
+  fields: fieldsSchema.optional(),
   ...workflowFields,
 });
-export type Article = z.infer<typeof articleSchema>;
+/**
+ * An article. `F` is the type of the host's `fields`, from the schema it gives
+ * the store; an `Article<F>` is still an `Article`, so it passes to anything
+ * that takes one.
+ */
+export type Article<F extends Fields = Fields> = Omit<z.infer<typeof articleSchema>, 'fields'> & {
+  /** The site's own data, checked by the schema the host gives the store. */
+  fields?: F | undefined;
+};
 
 /** A standalone page (About, Contact): no date archive, authors or taxonomy. */
 export const pageSchema: z.ZodObject<
@@ -230,6 +353,8 @@ export const pageSchema: z.ZodObject<
     /** Sort order among siblings, for menus. */
     order: OptionalNumber;
     seo: OptionalSeo;
+    /** The site's own data, checked by the schema the host gives the store. */
+    fields: OptionalFields;
   } & WorkflowShape
 > = z.object({
   id: idSchema,
@@ -239,9 +364,14 @@ export const pageSchema: z.ZodObject<
   parentId: idSchema.optional(),
   order: z.number().int().optional(),
   seo: seoSchema.optional(),
+  fields: fieldsSchema.optional(),
   ...workflowFields,
 });
-export type Page = z.infer<typeof pageSchema>;
+/** A page. `F` is the type of the host's `fields`, as for {@link Article}. */
+export type Page<F extends Fields = Fields> = Omit<z.infer<typeof pageSchema>, 'fields'> & {
+  /** The site's own data, checked by the schema the host gives the store. */
+  fields?: F | undefined;
+};
 
 export const categorySchema: z.ZodObject<{
   id: z.ZodString;
