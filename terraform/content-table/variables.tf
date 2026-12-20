@@ -40,9 +40,10 @@ variable "key_names" {
       [var.key_names.pk, var.key_names.sk, var.key_names.gsi1pk, var.key_names.gsi1sk],
       [
         "articleId", "authorIds", "avatar", "bio", "body", "categoryIds", "createdAt", "description",
-        "excerpt", "featuredImage", "from", "id", "incarnation", "kind", "name", "order", "ownerId",
-        "parentId", "publishedAt", "refVersion", "removed", "retired", "rev", "scheduledFor", "seo",
-        "slug", "status", "tagIds", "title", "to", "updatedAt", "userId", "version",
+        "excerpt", "featuredImage", "fields", "from", "id", "incarnation", "kind", "name", "order",
+        "ownerId", "parentId", "publishedAt", "refVersion", "removed", "retired", "rev",
+        "scheduledFor", "seo", "slug", "status", "tagIds", "title", "to", "updatedAt", "userId",
+        "version",
       ],
     )) == 0
     error_message = "An attribute name can't be an item field (such as id, slug, title or createdAt) or an attribute the store writes (such as kind or rev): content-dynamodb refuses it."

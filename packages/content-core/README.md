@@ -18,7 +18,7 @@ deno add jsr:@bates-solutions/content-core  # Deno
 
 The schemas are [zod](https://zod.dev) 4 objects. Installed from JSR, zod comes in as a regular
 dependency (`^4.0.0`), which npm shares with your app's own zod 4: keep the app on zod 4 so there
-is one copy, and import `z` from it. The schemas keep their zod types, so a host can add fields
+is one copy, and import `z` from it. The schemas keep their zod types, so a host can build on them
 with `.extend()`:
 
 ```ts
@@ -26,6 +26,39 @@ import { articleSchema } from '@bates-solutions/content-core';
 import { z } from 'zod';
 
 const siteArticleSchema = articleSchema.extend({ legacyId: z.string() });
+```
+
+To store data of the site's own with an article or page, use `fields` (below): the storage package
+parses items with the library schemas, so keys added with `.extend()` aren't stored.
+
+## Site fields
+
+Articles and pages have an optional `fields` object for the site's own data: a recipe, linked
+products, extra images. Its shape is the site's, set by a schema the site gives the storage
+package, which checks `fields` on every write. content-core checks only that it is JSON:
+
+- a plain object of strings, numbers, booleans, `null`, arrays and plain objects (no `Date`,
+  `Map`, class instances, `NaN` or `undefined` in an array);
+- numbers DynamoDB stores as written: finite, no larger than `Number.MAX_SAFE_INTEGER`, and 0 or
+  at least `MIN_FIELDS_NUMBER` (1e-130) in size;
+- at most `MAX_FIELDS_BYTES` (32 KiB) as UTF-8 JSON, since a DynamoDB item, body included, is
+  capped at 400 KB;
+- nested at most `MAX_FIELDS_DEPTH` (31) levels, since DynamoDB stores 32 levels of maps and
+  lists and `fields` is one of them;
+- no empty keys, which DynamoDB refuses, and no `constructor` or `__proto__` keys, which the AWS
+  SDK's converter misreads.
+
+A key set to `undefined`, as an optional key in a site's own type can be, is left out when stored.
+
+`Article<F>` and `Page<F>` type `fields` as `F`, the site's own type. `F` must be JSON-shaped, so
+`Article<{ at: Date }>` doesn't compile. An `Article<F>` is still an `Article`, so it passes to
+content-seo, content-tiptap and anything else that takes one.
+
+```ts
+import type { Article } from '@bates-solutions/content-core';
+
+type Recipe = { servings: number; steps: string[] };
+const servings = (article: Article<Recipe>) => article.fields?.servings;
 ```
 
 ## Categories

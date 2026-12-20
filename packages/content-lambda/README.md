@@ -147,6 +147,9 @@ or another server. CORS is left to API Gateway.
   change; `null` clears an optional one. `status`, `scheduledFor`, `publishedAt` and the audit
   times change only through actions, and `id` and `ownerId` never: sending them is 422, as is an
   unknown field.
+- **Site fields.** `fields` is checked by the store's schema for the kind: a value it refuses is
+  422 `invalid` with issue paths under `fields`, and so is any `fields` when the store has no
+  schema. `PATCH` replaces `fields` whole; `null` removes them.
 - **Who may do what.** Actions follow content-core's workflow. Editors change any item; authors
   their own; contributors their own while it is a draft or in review. An item that is published or
   scheduled must be unpublished or unscheduled before it is removed (409 `live`); then editors
@@ -308,7 +311,9 @@ table.
 The handlers take `PublishEvents`, an object with optional `published`, `unpublished` and
 `urlChanged` handlers. Each receives a `ContentItem`, `{ kind: 'article', item }` or
 `{ kind: 'page', item }`, so one handler can build the URL for both. The runner fires `published`;
-the admin API fires all three.
+the admin API fires all three. With `fields` schemas on the store, `createAdminApi` and
+`createPublishRunner` infer them, and handlers get `ContentItem<A, P>`: `item.fields` has the
+site's types.
 
 A handler that throws or rejects is logged and never fails the write that raised it. The shape
 matches content-indexnow's hook, so it passes straight in:

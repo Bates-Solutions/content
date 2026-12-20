@@ -1,3 +1,4 @@
+import type { Fields } from '@bates-solutions/content-core';
 import type { ContentStore } from '@bates-solutions/content-dynamodb';
 import { type Clock, systemClock } from './clock.js';
 import {
@@ -9,11 +10,12 @@ import {
   settle,
 } from './events.js';
 
-export interface PublishRunnerOptions {
+/** `A` and `P` are the types of articles' and pages' `fields`, from the store. */
+export interface PublishRunnerOptions<A extends Fields = Fields, P extends Fields = Fields> {
   /** The site's store. Only its articles and pages are used. */
-  store: Pick<ContentStore, 'articles' | 'pages'>;
+  store: Pick<ContentStore<A, P>, 'articles' | 'pages'>;
   /** Called for each item the run publishes. */
-  events?: PublishEvents | undefined;
+  events?: PublishEvents<ContentItem<A, P>> | undefined;
   clock?: Clock | undefined;
   /** Items per store call, 1 to 100. Default 100. */
   limit?: number | undefined;
@@ -101,8 +103,8 @@ interface Drained {
  * bad item; and when a store call itself threw. Either way, whatever the run
  * did publish is announced first.
  */
-export function createPublishRunner(
-  options: PublishRunnerOptions
+export function createPublishRunner<A extends Fields = Fields, P extends Fields = Fields>(
+  options: PublishRunnerOptions<A, P>
 ): (event?: unknown, context?: InvocationContext) => Promise<PublishRunResult> {
   const limit = count('limit', options.limit, MAX_LIMIT, MAX_LIMIT);
   const maxRounds = count('maxRounds', options.maxRounds, 10, 1000);
@@ -112,7 +114,9 @@ export function createPublishRunner(
   }
   const clock = options.clock ?? systemClock;
   const log = options.log ?? (() => undefined);
-  const { store, events } = options;
+  // Items are read back as stored, with `fields` the store checked against A and P.
+  const store = options.store as Pick<ContentStore, 'articles' | 'pages'>;
+  const events = options.events as PublishEvents | undefined;
 
   async function drain(repo: Repo, now: string, outOfTime: () => boolean): Promise<Drained> {
     const drained: Drained = { published: [], failed: new Map() };

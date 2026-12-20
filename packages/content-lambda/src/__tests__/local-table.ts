@@ -1,8 +1,10 @@
 import { CreateTableCommand, DeleteTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import type { Fields } from '@bates-solutions/content-core';
 import {
   type ContentStore,
   DEFAULT_KEY_NAMES,
+  type FieldsSchemas,
   createContentStore,
 } from '@bates-solutions/content-dynamodb';
 
@@ -13,13 +15,18 @@ if (endpoint === undefined && process.env['CI'] !== undefined) {
   throw new Error('DYNAMODB_ENDPOINT is not set: CI must run the DynamoDB integration tests');
 }
 
-export interface LocalStore {
-  store: ContentStore;
+export interface LocalStore<A extends Fields = Fields, P extends Fields = Fields> {
+  store: ContentStore<A, P>;
   drop(): Promise<void>;
 }
 
-/** A store on a fresh table in DynamoDB Local, with author `au-1`. Call `drop` when done. */
-export async function createLocalStore(): Promise<LocalStore> {
+/**
+ * A store on a fresh table in DynamoDB Local, with author `au-1` and the given
+ * `fields` schemas. Call `drop` when done.
+ */
+export async function createLocalStore<A extends Fields = Fields, P extends Fields = Fields>(
+  fields?: FieldsSchemas<A, P>
+): Promise<LocalStore<A, P>> {
   const names = DEFAULT_KEY_NAMES;
   const tableName = `content-lambda-test-${crypto.randomUUID()}`;
   const raw = new DynamoDBClient({
@@ -55,6 +62,7 @@ export async function createLocalStore(): Promise<LocalStore> {
     client: DynamoDBDocumentClient.from(raw),
     tableName,
     prefix: 'site',
+    ...(fields === undefined ? {} : { fields }),
   });
   await store.authors.create({ id: 'au-1', slug: 'au-1', name: 'Author' });
   return {

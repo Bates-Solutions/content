@@ -1,6 +1,6 @@
 // Helpers the article, page and term repositories share. Not exported from the package.
 import { BatchGetCommand, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-import { requireUtcTimestamp } from '@bates-solutions/content-core';
+import { fieldsSchema, requireUtcTimestamp } from '@bates-solutions/content-core';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Key, KeyNames } from './keys.js';
 import type { Issue, StoreError, StoreResult, TermRef } from './store.js';
@@ -22,6 +22,65 @@ export interface Parser<T> {
 /** A key in the host's attribute names. */
 export function keyOf(names: KeyNames, key: Key): Record<string, string> {
   return { [names.pk]: key.pk, [names.sk]: key.sk };
+}
+
+/**
+ * Checks an item's `fields` with the host's schema, after the item's own
+ * schema has checked they are JSON. Without a host schema, `fields` are
+ * refused: nothing is stored unchecked. The schema's output must be JSON
+ * too (a transform to a `Date` would not read back as one); keys left
+ * `undefined` are dropped, since DynamoDB can't store them. The schema must
+ * also return its own output unchanged, since an update runs the stored
+ * fields through it again: a schema that turns `'12'` into `12` and refuses
+ * numbers would block every later update, and one that scales a number would
+ * scale it again on every edit.
+ */
+export function withFields<T extends { fields?: unknown }>(
+  item: T,
+  parser: Parser<unknown> | undefined
+): StoreResult<T> {
+  if (item.fields === undefined) return { ok: true, value: item };
+  if (parser === undefined) {
+    return invalidFields([{ path: [], message: 'no fields schema is configured' }]);
+  }
+  const parsed = parser.safeParse(item.fields);
+  if (!parsed.success) return invalidFields(parsed.error.issues);
+  const checked = fieldsSchema.safeParse(parsed.data);
+  if (!checked.success) {
+    return invalidFields(
+      checked.error.issues.map(({ path, message }) => ({
+        path,
+        message: `the fields schema returned a value that isn't stored as is: ${message}`,
+      }))
+    );
+  }
+  const stored: unknown = JSON.parse(JSON.stringify(checked.data));
+  const again = parser.safeParse(stored);
+  if (!again.success) {
+    return invalidFields(
+      again.error.issues.map(({ path, message }) => ({
+        path,
+        message: `the fields schema refuses its own output, so later updates would fail: ${message}`,
+      }))
+    );
+  }
+  if (JSON.stringify(again.data) !== JSON.stringify(stored)) {
+    return invalidFields([
+      {
+        path: [],
+        message: 'the fields schema changes its own output, so every update would change it again',
+      },
+    ]);
+  }
+  return { ok: true, value: { ...item, fields: stored } };
+}
+
+function invalidFields(issues: readonly Issue[]): StoreResult<never> {
+  return {
+    ok: false,
+    error: 'invalid',
+    issues: issues.map(({ path, message }) => ({ path: ['fields', ...path], message })),
+  };
 }
 
 /** Parses with the schema, dropping undefined fields so they are never written. */

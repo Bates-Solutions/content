@@ -1,4 +1,4 @@
-import { type Actor, EDITORIAL_ROLES } from '@bates-solutions/content-core';
+import { type Actor, EDITORIAL_ROLES, type Fields } from '@bates-solutions/content-core';
 import type { ContentStore } from '@bates-solutions/content-dynamodb';
 import { type Clock, systemClock } from '../clock.js';
 import { type ContentItem, type Log, type PublishEvents, describeError } from '../events.js';
@@ -18,22 +18,23 @@ import { itemRoutes } from './items.js';
 import { redirectRoutes } from './redirects.js';
 import { termRoutes } from './terms.js';
 
-export interface AdminApiOptions {
-  /** The site's store. */
-  store: ContentStore;
+/** `A` and `P` are the types of articles' and pages' `fields`, from the store. */
+export interface AdminApiOptions<A extends Fields = Fields, P extends Fields = Fields> {
+  /** The site's store. Its `fields` schemas check `fields` in request bodies. */
+  store: ContentStore<A, P>;
   /**
    * Who is asking, from a request the host has already authenticated (such as
    * the claims a JWT authorizer verified). Undefined is 401.
    */
   actor: (request: AdminRequest) => Actor | undefined | Promise<Actor | undefined>;
   /** Fired after writes that change what the public sees. */
-  events?: PublishEvents | undefined;
+  events?: PublishEvents<ContentItem<A, P>> | undefined;
   /**
    * An item's public URL. With it and a `urlChanged` handler, a live item
    * whose slug (or a page's parent) changes fires `urlChanged` with its old
    * URL; otherwise it fires `published`.
    */
-  urlFor?: ((item: ContentItem) => string) | undefined;
+  urlFor?: ((item: ContentItem<A, P>) => string) | undefined;
   clock?: Clock | undefined;
   /** A prefix the API is mounted under, such as `/admin`. Default none. */
   basePath?: string | undefined;
@@ -59,7 +60,9 @@ const DEFAULT_MAX_BODY = 1024 * 1024;
  * redirects are editors' to change. Every write passes the stored revision, so
  * a stale one is 409 and never overwrites.
  */
-export function createAdminApi(options: AdminApiOptions): AdminApi {
+export function createAdminApi<A extends Fields = Fields, P extends Fields = Fields>(
+  options: AdminApiOptions<A, P>
+): AdminApi {
   const clock = options.clock ?? systemClock;
   const log = options.log ?? (() => undefined);
   const basePath = (options.basePath ?? '').replace(/\/+$/, '');
@@ -70,9 +73,13 @@ export function createAdminApi(options: AdminApiOptions): AdminApi {
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw new RangeError('content-lambda: maxBodyBytes must be a whole number from 1 up');
   }
-  const { store } = options;
+  // The routes work on items as stored, whose `fields` the store has checked
+  // against A and P: the handlers get the items they were typed for.
+  const store = options.store as ContentStore;
+  const events = options.events as PublishEvents | undefined;
+  const urlFor = options.urlFor as ((item: ContentItem) => string) | undefined;
   const route = createRouter<RequestContext>([
-    ...itemRoutes({ store, events: options.events, urlFor: options.urlFor, maxBodyBytes, log }),
+    ...itemRoutes({ store, events, urlFor, maxBodyBytes, log }),
     ...termRoutes({ store, maxBodyBytes }),
     ...redirectRoutes({ store, maxBodyBytes }),
   ]);

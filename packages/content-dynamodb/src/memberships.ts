@@ -126,13 +126,13 @@ export function membershipSteps(
  * index is eventually consistent, so an article unpublished, removed or taken
  * off the term a moment ago is left out rather than shown.
  */
-export async function listByTerm(
+export async function listByTerm<T extends Article>(
   ctx: Context,
   kind: TermKind,
   termId: string,
   options: ListOptions,
-  stored: (rec: Record<string, unknown>) => Stored<Article>
-): Promise<ListPage<Article>> {
+  stored: (rec: Record<string, unknown>) => Stored<T>
+): Promise<ListPage<T>> {
   const { client, table, prefix, names } = ctx;
   const partition = archivePartition(prefix, kind, termId);
   const field = FIELD_OF[kind];
@@ -165,7 +165,7 @@ export async function listByTerm(
     ids.map((id) => keyFor(names, itemKey(prefix, 'article', id)))
   );
   for (const rec of recs) if (!isRemoved(rec)) found.set(String(rec['id']), rec);
-  const items: Stored<Article>[] = [];
+  const items: Stored<T>[] = [];
   for (const id of ids) {
     const rec = found.get(id);
     if (rec === undefined) continue;
@@ -175,7 +175,7 @@ export async function listByTerm(
       items.push(article);
     }
   }
-  const page: ListPage<Article> = { items };
+  const page: ListPage<T> = { items };
   if (out.LastEvaluatedKey !== undefined) page.cursor = encodeCursor(out.LastEvaluatedKey);
   return page;
 }
