@@ -57,7 +57,9 @@ const LOCATION = /^[\x21-\x7e]+$/;
  *    to the target, so links with tracking parameters still redirect;
  * 3. with `routes`, an article or page the path names by a slug it has moved
  *    away from, as 301 to its current URL (the query carried over too). A
- *    page's path moves when its slug or any ancestor's does.
+ *    page's path moves when its slug or any ancestor's does. A published link
+ *    article (content-core's `externalUrl`) has no page, so its slug, current
+ *    or old, is 302 to the outside URL, without the query.
  *
  * A path that isn't on the site (see content-core's `normalizePath`) is
  * undefined. A query that can't be normalized (broken percent-encoding, or
@@ -104,26 +106,25 @@ export async function lookupRedirect(
   const routes = options.routes;
   const match = routes?.match(bare);
   if (routes === undefined || match === undefined) return undefined;
-  const location =
-    match.kind === 'article'
-      ? await movedArticle(store, routes, match.slug, read)
-      : await movedPage(store, routes, match.slugs, read);
+  let location: string | undefined;
+  if (match.kind === 'article') {
+    const found = isValidSlug(match.slug)
+      ? await store.articles.resolveSlug(match.slug, read)
+      : undefined;
+    // A link article has no page: send readers on to the outside article. The
+    // site's own query (campaign tags and the like) is not passed to another site.
+    if (found?.item.status === 'published' && found.item.externalUrl !== undefined) {
+      return { status: 302, location: new URL(found.item.externalUrl).href, source: 'article' };
+    }
+    location = found?.moved === true ? routes.article(found.item) : undefined;
+  } else {
+    location = await movedPage(store, routes, match.slugs, read);
+  }
   // An item that still reads as being at this path (a stale eventually
   // consistent read) would redirect to itself. A path URL is compared in its
   // normalized form, so a trailing slash or other spelling doesn't hide it.
   if (location === undefined || (normalizePath(location) ?? location) === bare) return undefined;
   return { status: 301, location: withQuery(safe(location), query), source: match.kind };
-}
-
-async function movedArticle(
-  store: ContentStore,
-  routes: ContentRoutes,
-  slug: string,
-  read: ReadOptions
-): Promise<string | undefined> {
-  if (!isValidSlug(slug)) return undefined;
-  const found = await store.articles.resolveSlug(slug, read);
-  return found?.moved === true ? routes.article(found.item) : undefined;
 }
 
 async function movedPage(

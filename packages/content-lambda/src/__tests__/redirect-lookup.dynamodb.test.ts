@@ -26,7 +26,13 @@ function ok<T>(result: { ok: true; value: T } | { ok: false; error: string }): T
   return result.value;
 }
 
-async function publishArticle(store: ContentStore, id: string, slug: string): Promise<void> {
+async function publishArticle(
+  store: ContentStore,
+  id: string,
+  slug: string,
+  externalUrl?: string,
+  publish = true
+): Promise<void> {
   const created = ok(
     await store.articles.create(
       {
@@ -38,11 +44,12 @@ async function publishArticle(store: ContentStore, id: string, slug: string): Pr
         categoryIds: [],
         tagIds: [],
         ownerId: 'au-1',
+        ...(externalUrl === undefined ? {} : { externalUrl }),
       },
       T0
     )
   );
-  ok(await store.articles.act(id, created.rev, { type: 'publish' }, editor, T0));
+  if (publish) ok(await store.articles.act(id, created.rev, { type: 'publish' }, editor, T0));
 }
 
 async function publishPage(
@@ -151,6 +158,24 @@ describe.skipIf(endpoint === undefined)('redirect lookup (DynamoDB Local)', () =
     const rev = (await store.pages.get('p6'))?.rev ?? 0;
     ok(await store.pages.update('p6', rev, { parentId: 'p7' }, T0));
     expect((await get('/press')).statusCode).toBe(404);
+  });
+
+  it('sends a link article, at its slug now or before, 302 to the outside URL', async () => {
+    const { store } = local;
+    await publishArticle(store, 'l1', 'press', 'https://news.example.com/story?id=7');
+    const rev = (await store.articles.get('l1'))?.rev ?? 0;
+    ok(await store.articles.update('l1', rev, { slug: 'press-2' }, T0));
+
+    for (const path of ['/blog/press', '/blog/press-2']) {
+      const answer = await get(path, 'utm_source=feed');
+      expect(answer.statusCode).toBe(302);
+      expect(answer.headers['location']).toBe('https://news.example.com/story?id=7');
+    }
+  });
+
+  it('does not reveal a draft link article', async () => {
+    await publishArticle(local.store, 'l2', 'secret', 'https://news.example.com/secret', false);
+    expect((await get('/blog/secret')).statusCode).toBe(404);
   });
 
   it('does not redirect from an old slug once the item is unpublished', async () => {
