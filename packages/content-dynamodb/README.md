@@ -104,8 +104,9 @@ current or old, is 302 to `externalUrl`.
 
 ```ts
 const article = await store.articles.resolveSlug(slug);
-if (article?.item.externalUrl !== undefined) {
-  return { status: 302, location: article.item.externalUrl };
+if (article?.item.status === 'published' && article.item.externalUrl !== undefined) {
+  // new URL makes the Location header ASCII: externalUrl is stored as typed.
+  return { status: 302, location: new URL(article.item.externalUrl).href };
 }
 ```
 

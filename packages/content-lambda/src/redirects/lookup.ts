@@ -28,7 +28,10 @@ export interface RedirectAnswer {
   status: RedirectStatus;
   /** A path on the site or an absolute URL, for the `Location` header. */
   location: string;
-  /** A stored redirect, or an article or page that moved away from the path. */
+  /**
+   * A stored redirect, an article or page that moved away from the path, or a
+   * link article sent on to its outside URL.
+   */
   source: 'redirect' | 'article' | 'page';
 }
 
