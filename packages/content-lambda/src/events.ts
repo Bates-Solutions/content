@@ -1,7 +1,11 @@
-import type { Article, Page } from '@bates-solutions/content-core';
+import type { Article, Fields, Page } from '@bates-solutions/content-core';
 
-/** An article or a page, tagged so a hook can build the right URL. */
-export type ContentItem = { kind: 'article'; item: Article } | { kind: 'page'; item: Page };
+/**
+ * An article or a page, tagged so a hook can build the right URL. `A` and `P`
+ * are the types of their `fields`, as in the store.
+ */
+export type ContentItem<A extends Fields = Fields, P extends Fields = Fields> =
+  { kind: 'article'; item: Article<A> } | { kind: 'page'; item: Page<P> };
 
 /**
  * What happens to a live item, for post-publish work: search engine pings,
