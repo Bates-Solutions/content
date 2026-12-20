@@ -62,6 +62,7 @@ interface Article<B> extends Workflow {
   categoryIds: string[];
   tagIds: string[];
   seo?: Seo | undefined;
+  externalUrl?: string | undefined;
   fields?: Fields | undefined;
 }
 

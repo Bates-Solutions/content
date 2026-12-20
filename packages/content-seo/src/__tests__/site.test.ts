@@ -93,6 +93,10 @@ describe('isListed', () => {
   it('leaves out noindex items', () => {
     expect(isListed(article('a', { seo: { noindex: true } }))).toBe(false);
   });
+
+  it('leaves out a link article, which has no page', () => {
+    expect(isListed(article('a', { externalUrl: 'https://news.example.com/a' }))).toBe(false);
+  });
 });
 
 describe('fallbacks', () => {

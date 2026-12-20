@@ -125,7 +125,7 @@ describe('renderRss', () => {
     expect(channel.lastBuildDate).toBe('Tue, 01 Dec 2026 10:00:00 GMT');
   });
 
-  it('leaves out articles that are not published, and noindex ones', () => {
+  it('leaves out articles that are not published, noindex ones and link articles', () => {
     const { items } = parse(
       renderRss({
         site: site(),
@@ -136,6 +136,7 @@ describe('renderRss', () => {
           article('scheduled', { status: 'scheduled' }),
           article('archived', { status: 'archived' }),
           article('hidden', { seo: { noindex: true } }),
+          article('link', { externalUrl: 'https://news.example.com/link' }),
           article('shown'),
         ],
       })

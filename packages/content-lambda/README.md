@@ -251,7 +251,8 @@ A path is answered in this order:
 3. An article or page the path names by a slug it has moved away from, as 301 to its current URL,
    with the query. A nested page's path moves when its own slug, an ancestor's slug or its parent
    changes. Only published items, under published ancestors, are redirected to, so an old slug
-   never reveals a draft.
+   never reveals a draft. A published link article (content-core's `externalUrl`) has no page, so
+   its slug, current or old, is 302 to the outside URL, without the query.
 4. Otherwise 404, or the host's `notFound` response.
 
 Paths are normalized first, as content-core's `normalizePath` does: a trailing slash, `.` and
@@ -332,6 +333,11 @@ const events = createIndexNowHook<ContentItem>(
 
 export const handler = createPublishRunner({ store, events });
 ```
+
+Events fire for link articles too (`externalUrl`, see content-core), since the list and archive
+pages they show on change. A link article has no page, so keep it away from IndexNow: wrap the hook's
+handlers so they return early when content-core's `hasPage(content.item)` is false (pass the item,
+not the `{ kind, item }` wrapper).
 
 Use your own handlers for other work, such as purging a CDN path or triggering a static rebuild.
 

@@ -31,6 +31,20 @@ const siteArticleSchema = articleSchema.extend({ legacyId: z.string() });
 To store data of the site's own with an article or page, use `fields` (below): the storage package
 parses items with the library schemas, so keys added with `.extend()` aren't stored.
 
+## Link articles
+
+An article with `externalUrl` is a link to an outside article, such as a press mention. It shows in
+lists and archives like any article, but has no page of its own: `hasPage(article)` is false, and
+content-seo leaves it out of sitemaps, RSS and `feedArticles`. The URL must be absolute and https.
+Its `body` is still required but is never rendered, so an empty doc
+(`{ type: 'doc', content: [] }`) will do. Pages have no `externalUrl`.
+
+```ts
+import { hasPage } from '@bates-solutions/content-core';
+
+const href = hasPage(article) ? `/blog/${article.slug}` : article.externalUrl;
+```
+
 ## Site fields
 
 Articles and pages have an optional `fields` object for the site's own data: a recipe, linked

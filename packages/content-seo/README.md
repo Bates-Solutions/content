@@ -51,7 +51,10 @@ fallbacks every generator shares: the item's SEO override, then its own field, t
 ## Sitemaps
 
 `sitemapEntries` turns content into entries: every listed article and page, and the archive of
-every category, tag and author a published article references directly. Articles and pages take
+every category, tag and author a published article references directly. Listed means published,
+not `seo.noindex`, and with a page of its own: a link article (`externalUrl`, see content-core) is
+left out of sitemaps, RSS and `feedArticles`, but still dates the archives it shows on. Don't call
+`headMeta` or `articleJsonLd` for a link article; `headMeta` would mark it `noindex`. Articles and pages take
 `lastmod` from `updatedAt`; an archive takes the newest `updatedAt` of its published articles. Pass
 every page, published or not, so nested URLs can be built; a page or category whose parent chain is
 broken is left out. Empty archives are left out unless you pass `includeEmptyTerms: true`.
