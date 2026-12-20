@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from 'vitest';
 import { GetCommand } from '@aws-sdk/lib-dynamodb';
 import { z } from 'zod';
-import type { Fields } from '@bates-solutions/content-core';
+import { MAX_FIELDS_DEPTH, type Fields } from '@bates-solutions/content-core';
 import type { ContentStore, NewArticle, NewPage } from '../index.js';
 import { createContentStore } from '../index.js';
 import { itemKey } from '../keys.js';
@@ -178,6 +178,80 @@ describe.skipIf(endpoint === undefined)('fields', () => {
       error: 'invalid',
       issues: [{ path: ['fields', 'tiny'] }],
     });
+  });
+
+  it('stores fields nested as deep as DynamoDB allows, and refuses one level more', async () => {
+    const open = z.record(z.string(), z.unknown());
+    const s = await withAuthor(
+      createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: `deep${String(++n)}`,
+        fields: { article: open },
+      })
+    );
+    const nest = (depth: number): Fields => {
+      let value: Fields = { leaf: 'x' };
+      for (let i = 1; i < depth; i++) value = { a: value };
+      return value;
+    };
+    const deepest = nest(MAX_FIELDS_DEPTH);
+    expect(await s.articles.create(article('a1', deepest), T0)).toMatchObject({ ok: true });
+    expect((await s.articles.get('a1'))?.item.fields).toEqual(deepest);
+    await expect(
+      s.articles.create(article('a2', nest(MAX_FIELDS_DEPTH + 1)), T0)
+    ).resolves.toMatchObject({ ok: false, error: 'invalid' });
+  });
+
+  it('refuses an empty key instead of failing the write', async () => {
+    const s = await withAuthor(
+      createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: `empty${String(++n)}`,
+        fields: { article: z.record(z.string(), z.number()) },
+      })
+    );
+    await expect(s.articles.create(article('a1', { '': 1 }), T0)).resolves.toEqual({
+      ok: false,
+      error: 'invalid',
+      issues: [{ path: ['fields', ''], message: 'Keys must not be empty' }],
+    });
+  });
+
+  it('refuses a schema that refuses its own output, which would block later updates', async () => {
+    const priced = z.object({ price: z.string().transform(Number) });
+    const s = await withAuthor(
+      createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: `own${String(++n)}`,
+        fields: { article: priced },
+      })
+    );
+    const result = await s.articles.create(article('a1', { price: '12' }), T0);
+    expect(result).toMatchObject({
+      ok: false,
+      error: 'invalid',
+      issues: [{ path: ['fields', 'price'] }],
+    });
+    const message = !result.ok && result.error === 'invalid' ? result.issues[0]?.message : '';
+    expect(message).toMatch(/^the fields schema refuses its own output/);
+    // A schema that takes both forms stores the output and updates cleanly.
+    const both = z.object({ price: z.union([z.number(), z.string().transform(Number)]) });
+    const t = await withAuthor(
+      createContentStore({
+        client: documentClient(),
+        tableName,
+        prefix: `own${String(++n)}`,
+        fields: { article: both },
+      })
+    );
+    expect(await t.articles.create(article('a1', { price: '12' }), T0)).toMatchObject({
+      ok: true,
+      value: { item: { fields: { price: 12 } } },
+    });
+    expect(await t.articles.update('a1', 1, { title: 'Renamed' }, T1)).toMatchObject({ ok: true });
   });
 
   it('refuses a schema output that would not read back the same', async () => {

@@ -29,7 +29,10 @@ export function keyOf(names: KeyNames, key: Key): Record<string, string> {
  * schema has checked they are JSON. Without a host schema, `fields` are
  * refused: nothing is stored unchecked. The schema's output must be JSON
  * too (a transform to a `Date` would not read back as one); keys left
- * `undefined` are dropped, since DynamoDB can't store them.
+ * `undefined` are dropped, since DynamoDB can't store them. The schema must
+ * also accept its own output, since an update checks the stored fields again:
+ * a schema that turns `'12'` into `12` and refuses numbers would otherwise
+ * store a value that blocks every later update.
  */
 export function withFields<T extends { fields?: unknown }>(
   item: T,
@@ -50,10 +53,17 @@ export function withFields<T extends { fields?: unknown }>(
       }))
     );
   }
-  return {
-    ok: true,
-    value: { ...item, fields: JSON.parse(JSON.stringify(checked.data)) as unknown },
-  };
+  const stored: unknown = JSON.parse(JSON.stringify(checked.data));
+  const again = parser.safeParse(stored);
+  if (!again.success) {
+    return invalidFields(
+      again.error.issues.map(({ path, message }) => ({
+        path,
+        message: `the fields schema refuses its own output, so later updates would fail: ${message}`,
+      }))
+    );
+  }
+  return { ok: true, value: { ...item, fields: stored } };
 }
 
 function invalidFields(issues: readonly Issue[]): StoreResult<never> {
