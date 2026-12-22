@@ -73,6 +73,23 @@ export default defineConfig(
       ],
     },
   },
+  // content-seo and content-lambda test against content-indexnow without listing
+  // it: release-please releases a package with every release of a devDependency.
+  // The workspace symlink and the vitest alias resolve it.
+  {
+    files: ['packages/content-seo/**/__tests__/**', 'packages/content-lambda/**/__tests__/**'],
+    rules: {
+      'import-x/no-extraneous-dependencies': [
+        'error',
+        {
+          devDependencies: true,
+          peerDependencies: true,
+          optionalDependencies: false,
+          whitelist: ['@bates-solutions/content-indexnow'],
+        },
+      ],
+    },
+  },
   {
     languageOptions: {
       parserOptions: {

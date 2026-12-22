@@ -83,10 +83,11 @@ main; never bump a version or push a tag by hand.
   `feat(content-tiptap): ...`). A typed PR title lists its change twice in the changelog.
 - release-please keeps one release PR open that bumps each changed package's `package.json`,
   `jsr.json` and `CHANGELOG.md`. A package that depends on a released one is released with it, its
-  `package.json` range raised to the new version. That includes a devDependency: content-seo and
-  content-lambda use content-indexnow in their tests, so a content-indexnow release releases them
-  too. Merging the release PR tags each package
-  `<name>-v<version>`, and the Release workflow publishes it to JSR over GitHub OIDC, with
+  `package.json` range raised to the new version. That includes a devDependency, so a package that
+  only tests against another one doesn't list it: content-seo and content-lambda import
+  content-indexnow in their tests through the workspace, and `eslint.config.js` allows that import
+  in tests only. Merging the release PR tags each package `<name>-v<version>`, and the Release
+  workflow publishes it to JSR over GitHub OIDC, with
   provenance, each dependency before the packages that import it. No token is involved.
 - The committed `jsr.json` files list no imports of other packages in this repo:
   `scripts/jsr-imports.mjs` writes them from `package.json` just before each publish and each CI
