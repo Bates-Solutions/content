@@ -221,7 +221,9 @@ describe('renderSitemap', () => {
     expect(() => renderSitemap(entries.slice(1))).not.toThrow();
   });
 
-  it('refuses a sitemap over 50 MiB, which chunkSitemap splits', () => {
+  // Builds two 26 MiB URLs and renders them three times: about 4 s on a CI
+  // runner, so the default 5 s timeout fails it on a slow run.
+  it('refuses a sitemap over 50 MiB, which chunkSitemap splits', { timeout: 30_000 }, () => {
     const big = [0, 1].map((i) => ({
       loc: `${ORIGIN}/${String(i)}${'a'.repeat(26 * 1024 * 1024)}`,
     }));
