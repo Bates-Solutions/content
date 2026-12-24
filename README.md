@@ -43,7 +43,8 @@ deno add jsr:@bates-solutions/content-core      # Deno
 [`terraform/content-table`](terraform/content-table) is a Terraform module for the DynamoDB table
 the store uses, with least-privilege IAM policies for a reader, the admin API, the publish runner
 and the redirect lookup. [`terraform/examples/site`](terraform/examples/site) wires it to the three
-content-lambda handlers.
+content-lambda handlers. The module is released with the packages, as tags
+`content-table-v<version>`; see its README for pinning it.
 
 ## Development
 
@@ -89,6 +90,10 @@ main; never bump a version or push a tag by hand.
   in tests only. Merging the release PR tags each package `<name>-v<version>`, and the Release
   workflow publishes it to JSR over GitHub OIDC, with
   provenance, each dependency before the packages that import it. No token is involved.
+- The Terraform module in `terraform/content-table` is a release-please component too, named
+  `content-table` (`feat(content-table): ...`). Its release is a tag `content-table-v<version>`
+  and a GitHub release, with no JSR publish; release-please also updates the version in its
+  README's example. It depends on no package, so it never releases with one.
 - The committed `jsr.json` files list no imports of other packages in this repo:
   `scripts/jsr-imports.mjs` writes them from `package.json` just before each publish and each CI
   dry run, so the two can never disagree. A hand-written one fails the script tests.
