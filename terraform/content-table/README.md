@@ -100,9 +100,15 @@ starts with `<prefix>#`:
 "Condition": { "ForAllValues:StringLike": { "dynamodb:LeadingKeys": ["blog#*"] } }
 ```
 
-Every key and index partition the store writes starts that way. This has not yet been checked
-against AWS for index queries and transactions, so test it in a sandbox account before relying on
-it to keep sites apart.
+Every key and index partition the store writes starts that way. This was checked against AWS on
+2026-12-24, with `content-table-v0.1.0`. Each of the four policies ran in Lambda against a real table,
+using the store and content-lambda's handlers. On its own prefix, every call was allowed: gets,
+batch reads, index queries, and the transactions behind create, update, publish and the publish
+runner. On another prefix, every call was refused, including a look-alike prefix (`blogx` against
+`blog`).
+
+The prefix keeps sites apart, not processes within a site. A policy with `PutItem`, such as the
+publish runner's, can write any item under its own prefix.
 
 ## Wiring the functions
 
