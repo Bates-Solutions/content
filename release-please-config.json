@@ -132,6 +132,17 @@
           "jsonpath": "$.version"
         }
       ]
+    },
+    "terraform/content-table": {
+      "component": "content-table",
+      "release-type": "simple",
+      "initial-version": "0.1.0",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "README.md"
+        }
+      ]
     }
   }
 }

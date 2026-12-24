@@ -10,6 +10,10 @@
 # release. `verify` then checks each released package, and `publish` pushes it to
 # JSR, a dependency before the packages that import it.
 #
+# terraform/content-table is a release-please component as well (release-type
+# simple): its release is the tag `content-table-v<version>` and a GitHub release.
+# Nothing publishes it, and release-plan.mjs only reads packages/.
+#
 # PRs merge with a merge commit (setup step 4 below), whose message carries the
 # PR title. release-please reads that as a commit too, so PR titles are plain
 # English with no Conventional Commit type; only the branch commits are typed.

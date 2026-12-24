@@ -348,8 +348,16 @@ describe('the committed versions', () => {
 
   it('cover every package in the release-please config and manifest', () => {
     // A package missing from either is never released, and nothing else says so.
-    assert.deepEqual(Object.keys(config.packages).sort(), [...dirs].sort());
-    assert.deepEqual(Object.keys(manifest).sort(), [...dirs].sort());
+    // terraform/content-table is the one entry outside packages/, released as a tag.
+    const inPackages = (keys) => keys.filter((key) => key.startsWith('packages/')).sort();
+    assert.deepEqual(inPackages(Object.keys(config.packages)), [...dirs].sort());
+    assert.deepEqual(inPackages(Object.keys(manifest)), [...dirs].sort());
+  });
+
+  it('release the Terraform module as a tag only', () => {
+    const others = Object.keys(config.packages).filter((key) => !key.startsWith('packages/'));
+    assert.deepEqual(others, ['terraform/content-table']);
+    assert.equal(config.packages['terraform/content-table']['release-type'], 'simple');
   });
 
   for (const pkg of readdirSync(join(root, 'packages'))) {

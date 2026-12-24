@@ -7,7 +7,7 @@ wire them.
 
 ```hcl
 module "content" {
-  source = "git::https://github.com/Bates-Solutions/content.git//terraform/content-table?ref=<commit>"
+  source = "git::https://github.com/Bates-Solutions/content.git//terraform/content-table?ref=content-table-v0.1.0" # x-release-please-version
 
   name = "blog-content"
 }
@@ -19,7 +19,9 @@ resource "aws_iam_role_policy" "admin_table" {
 }
 ```
 
-Pin `ref` to a commit (or, once the module has release tags, a tag), so a change here never reaches the site unannounced.
+Pin `ref` to a release tag, `content-table-v<version>`, so a change here never reaches the site
+unannounced. The example above shows the latest release, and release-please writes each
+release's changes to CHANGELOG.md next to this file.
 
 Requires Terraform 1.7 or later and the AWS provider 6.37 or later.
 
