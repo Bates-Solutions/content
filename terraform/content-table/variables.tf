@@ -102,7 +102,7 @@ variable "kms_key_arn" {
 }
 
 variable "prefix" {
-  description = "The site's content-dynamodb prefix. When set, every policy is limited to keys starting with `<prefix>#`. Not yet verified against AWS: see the README."
+  description = "The site's content-dynamodb prefix. When set, every policy is limited to keys starting with `<prefix>#`: see the README."
   type        = string
   default     = null
 
