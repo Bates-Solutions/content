@@ -13,7 +13,7 @@
       "type": "node-workspace"
     }
   ],
-  "pull-request-header": "Merging this PR tags each package below and publishes it to JSR.",
+  "pull-request-header": "Merging this PR tags each package below and publishes the ones under packages/ to JSR.",
   "changelog-sections": [
     {
       "type": "feat",
