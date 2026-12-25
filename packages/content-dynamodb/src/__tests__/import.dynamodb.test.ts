@@ -173,6 +173,20 @@ describe.skipIf(endpoint === undefined)('importing (DynamoDB Local)', () => {
     });
     expect(await s.articles.get('f1')).toBeUndefined();
     await expect(s.articles.importItem(post('f2'), 'today')).rejects.toThrow(RangeError);
+
+    const edited = await s.articles.importItem(
+      post('f3', { createdAt: future, updatedAt: future }),
+      NOW
+    );
+    expect(edited).toStrictEqual({
+      ok: false,
+      error: 'invalid',
+      issues: [
+        { path: ['createdAt'], message: "createdAt can't be after now" },
+        { path: ['updatedAt'], message: "updatedAt can't be after now" },
+      ],
+    });
+    expect(await s.articles.get('f3')).toBeUndefined();
   });
 
   it('refuses a taken slug, a missing term and a state the workflow could not reach', async () => {

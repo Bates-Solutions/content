@@ -211,7 +211,8 @@ export interface ItemRepository<T, N, C> {
    * does. Times are stored in UTC. The workflow fields must be a state the
    * workflow could reach by `now` (content-core's `checkWorkflowState`), or the
    * result is `invalid`: a `publishedAt` after `now` is refused, so import a
-   * post still to come as `scheduled`. A `scheduled` item whose time has passed
+   * post still to come as `scheduled`. A `createdAt` or `updatedAt` after `now`
+   * is `invalid` too. A `scheduled` item whose time has passed
    * is published by the next `publishDue`.
    *
    * An import never overwrites, and never brings back what was removed: an id
@@ -614,9 +615,16 @@ function repository<T extends Item, N extends object, C extends object>(
       }
       const parsed = parse({ ...input, ...times });
       if (!parsed.ok) return parsed;
-      const issues = checkWorkflowState(workflowOf(parsed.value), at);
+      const item = parsed.value;
+      // Audit times after now would show in sitemaps and article metadata as edits to come.
+      const issues: Issue[] = [
+        ...(['createdAt', 'updatedAt'] as const)
+          .filter((field) => item[field] > at)
+          .map((field) => ({ path: [field], message: `${field} can't be after now` })),
+        ...checkWorkflowState(workflowOf(item), at),
+      ];
       if (issues.length > 0) return { ok: false, error: 'invalid', issues };
-      return insert(parsed.value, false);
+      return insert(item, false);
     },
 
     get,

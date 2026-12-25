@@ -244,9 +244,10 @@ A site moving its posts in from elsewhere keeps their dates and old URLs:
    - The workflow fields must be a state the workflow could reach (content-core's
      `checkWorkflowState`): a `published` item needs `publishedAt`, a `scheduled` one needs
      `scheduledFor`, no other status has a `scheduledFor`, and no `publishedAt` is after `now`
-     (import a post still to come as `scheduled`). Anything else is `invalid`.
+     (import a post still to come as `scheduled`). Anything else is `invalid`, as is a `createdAt`
+     or `updatedAt` after `now`.
    - A `scheduled` item whose time has passed is published by the next `publishDue`, dated at its
-     scheduled time.
+     scheduled time, or at its earlier `publishedAt` if it has one (as after an unpublish).
    - `importItems(store.articles, items, now)` (or `store.pages`) imports a list, 4 at a time by
      default (`concurrency`, 1 to 25), and reports each item as `created`, `skipped` (the id is
      already there), `failed` (with the store's error, such as `slug_taken`, `term_missing` or

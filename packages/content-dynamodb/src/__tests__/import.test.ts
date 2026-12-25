@@ -70,6 +70,12 @@ describe('importItems', () => {
     }
   });
 
+  it('refuses a now without an offset before writing anything', async () => {
+    const repo = fake();
+    await expect(importItems(repo, [{ id: 'a' }], '2026-12-24T12:00')).rejects.toThrow(RangeError);
+    expect(repo.calls).toStrictEqual([]);
+  });
+
   it('returns nothing for no items, and reports an item with no id', async () => {
     expect(await importItems(fake(), [], NOW)).toStrictEqual([]);
     const repo: Importer<unknown> = {

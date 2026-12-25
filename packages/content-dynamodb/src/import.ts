@@ -1,3 +1,4 @@
+import { requireUtcTimestamp } from '@bates-solutions/content-core';
 import type { Stored, StoreResult } from './store.js';
 
 /** What {@link importItems} needs: `store.articles` or `store.pages`. */
@@ -31,7 +32,8 @@ const MAX_CONCURRENCY = 25;
  * each one. It never stops part-way: an item that fails or throws is
  * reported, and the rest are still written. Run it again after fixing the
  * failures: items already imported, and items removed since, come back
- * `skipped`. `now` is passed to each `importItem`.
+ * `skipped`. `now` is passed to each `importItem`. A bad `now` or `concurrency`
+ * throws a RangeError before anything is written.
  *
  * Articles may only reference terms that exist, so import authors, categories
  * and tags first.
@@ -46,6 +48,8 @@ export async function importItems<T>(
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_CONCURRENCY) {
     throw new RangeError(`concurrency must be a whole number from 1 to ${String(MAX_CONCURRENCY)}`);
   }
+  // Checked before any write, so a bad `now` isn't reported as every item throwing.
+  requireUtcTimestamp(now, 'now');
   const outcomes = new Array<ImportOutcome<T>>(items.length);
   let next = 0;
   async function worker(): Promise<void> {
