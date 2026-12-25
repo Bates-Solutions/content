@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor } from '@bates-solutions/content-core';
 import type { ContentStore, NewArticle } from '../index.js';
-import { createContentStore } from '../index.js';
+import { createContentStore, importItems } from '../index.js';
 import { createTable, documentClient, endpoint } from './table.js';
 
 const editor: Actor = { authorId: 'a1', role: 'editor' };
@@ -135,12 +135,22 @@ describe.skipIf(endpoint === undefined)('README examples', () => {
     const edited = '2025-06-01T09:00:00.000Z';
     const now = '2026-12-01T10:00:00.000Z';
 
-    // Oldest slug first, publish at the original date, then each later slug.
-    let r = await articles.create(post('p1', 'events'), published);
-    if (!r.ok) throw new Error(r.error);
-    r = await articles.act('p1', r.value.rev, { type: 'publish' }, editor, published);
-    if (!r.ok) throw new Error(r.error);
-    r = await articles.update('p1', r.value.rev, { slug: 'summer-events-2025' }, edited);
+    // Imported as it stood, with its oldest slug, then moved to each later slug.
+    const imported = { ...post('p1', 'events'), status: 'published' as const };
+    const dated = {
+      ...imported,
+      createdAt: published,
+      updatedAt: published,
+      publishedAt: published,
+    };
+    const [outcome] = await importItems(articles, [dated]);
+    if (outcome?.result !== 'created') throw new Error(outcome?.result);
+    const r = await articles.update(
+      'p1',
+      outcome.value.rev,
+      { slug: 'summer-events-2025' },
+      edited
+    );
     if (!r.ok) throw new Error(r.error);
 
     expect(r.value.item.publishedAt).toBe(published);
@@ -158,11 +168,8 @@ describe.skipIf(endpoint === undefined)('README examples', () => {
     const first = await redirects.put(link, now);
     expect(first.ok && first.value.item).toMatchObject({ ...link, status: 301 });
 
-    // Running the import again finds the item, and stores the redirect unchanged.
-    expect(await articles.create(post('p1', 'events'), published)).toEqual({
-      ok: false,
-      error: 'exists',
-    });
+    // Running the import again skips the item, and stores the redirect unchanged.
+    expect(await importItems(articles, [dated])).toMatchObject([{ id: 'p1', result: 'skipped' }]);
     const again = await redirects.put(link, now);
     expect(again.ok && again.value.item).toMatchObject({ ...link, status: 301 });
 

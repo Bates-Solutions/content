@@ -237,31 +237,70 @@ A site moving its posts in from elsewhere keeps their dates and old URLs:
 
 1. **Terms first**, parents before children: authors, then categories from the top down, then
    tags. Keep the old ids if they are stable; ids are never shown in URLs.
-2. **Each article**, with its original dates as `now`:
-   - `create` it with its **oldest** slug, dated at its first publication.
-   - If it was published, `act` it with `{ type: 'publish' }` and the same date as `now`: that
-     becomes its `publishedAt`, and archives sort by it.
-   - `update` it to each later slug in turn, dated at its last edit. Each step keeps the slug
-     before it as a retired claim, so `resolveSlug` on any old slug returns the article with
-     `moved: true`. A draft's old slugs resolve to nothing until it is published.
-3. **Other old URLs** become path redirects: a different URL shape (`/news/2019/05/x`), a query
+2. **Articles and pages** go in with `importItem`, which writes an item as it stood: in any
+   status, with its own `createdAt`, `updatedAt`, `publishedAt` and `scheduledFor`, and its slug
+   claim and term memberships, in one transaction. Times in any offset are stored in UTC. It skips
+   the workflow's role checks, so keep it to migration scripts.
+   - The workflow fields must be a state the workflow could reach (content-core's
+     `checkWorkflowState`): a `published` item needs `publishedAt`, a `scheduled` one needs
+     `scheduledFor`, and no other status has a `scheduledFor`. Anything else is `invalid`.
+   - A `scheduled` item whose time has passed is published by the next `publishDue`, dated at its
+     scheduled time.
+   - `importItems(store.articles, items)` (or `store.pages`) imports a list, 4 at a time by
+     default (`concurrency`, 1 to 25), and reports each item as `created`, `skipped` (the id is
+     already there), `failed` (with the store's error, such as `slug_taken`, `term_missing` or
+     `invalid` and its issues) or `threw`. It never stops part-way.
+3. **Old slugs**: import the item with its **oldest** slug, then `update` it to each later slug in
+   turn, dated at its last edit. Each step keeps the slug before it as a retired claim, so
+   `resolveSlug` on any old slug returns the item with `moved: true` while it is published.
+4. **Other old URLs** become path redirects: a different URL shape (`/news/2019/05/x`), a query
    link (`/?p=123`), or a post that was merged into another. Point each at the item's current URL,
    never at one of its old slugs: the slug redirect would send it back, and the browser loops.
-4. **Run it again safely.** `create` returns `exists` for an id already imported, and a second
-   `put` of the same redirect stores it unchanged. Re-read before retrying a step that returned
-   `conflict`.
+5. **Run it again safely.** `importItem` never overwrites: an id already there is `exists`, which
+   `importItems` reports as `skipped`. A second `put` of the same redirect stores it unchanged.
+
+With content-tiptap's `htmlToBody` (see its "Importing HTML") converting each post's HTML, and
+posts that lost something held back for a look:
 
 ```ts
-let r = await articles.create({ ...post, slug: 'events' }, firstPublished);
-if (!r.ok) throw new Error(r.error);
-r = await articles.act(post.id, r.value.rev, { type: 'publish' }, importer, firstPublished);
-if (!r.ok) throw new Error(r.error);
-r = await articles.update(post.id, r.value.rev, { slug: 'summer-events-2025' }, lastEdited);
+import { importItems } from '@bates-solutions/content-dynamodb';
+import { htmlToBody } from '@bates-solutions/content-tiptap/import';
 
-await redirects.put({ from: '/?p=123', to: '/blog/summer-events-2025' }, now);
+const ready = [];
+for (const old of oldPosts) {
+  const { body, warnings } = htmlToBody(old.html, { parser });
+  if (warnings.length > 0) {
+    console.warn(
+      old.slug,
+      warnings.map((w) => w.message)
+    );
+    continue;
+  }
+  ready.push({
+    id: old.id,
+    slug: old.slug,
+    title: old.title,
+    body,
+    authorIds: [old.authorId],
+    categoryIds: old.categoryIds,
+    tagIds: old.tagIds,
+    ownerId: old.authorId,
+    status: 'published' as const,
+    createdAt: old.created,
+    updatedAt: old.modified,
+    publishedAt: old.published,
+  });
+}
+
+for (const outcome of await importItems(store.articles, ready)) {
+  if (outcome.result === 'failed') console.error(outcome.id, outcome.failure);
+  if (outcome.result === 'threw') console.error(outcome.id, outcome.error);
+}
+
+await store.redirects.put({ from: '/?p=123', to: '/blog/summer-events-2025' }, now);
 ```
 
-`importer` is an `Actor` with the `editor` role, which may publish anyone's article.
+An import needs the same permissions as any writer (see Permissions).
 
 ## The table
 
