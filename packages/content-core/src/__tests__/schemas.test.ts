@@ -131,6 +131,10 @@ describe('seo.canonical', () => {
     ['javascript:alert(1)', false],
     [`https://example.com/${'a'.repeat(2000)}`, false],
     ['https://example.com/posts/hello#top', false],
+    ['https://news.example.com/a b', false],
+    ['https://news.example.com/a"><b>x</b>', false],
+    ['https://news.example.com\\story', false],
+    ['https://news.example.com/a%20b?q=1&r=%22', true],
   ])('%s valid: %s', (canonical, valid) => {
     expect(articleSchema.safeParse({ ...article, seo: { canonical } }).success).toBe(valid);
   });

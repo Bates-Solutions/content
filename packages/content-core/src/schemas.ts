@@ -311,7 +311,8 @@ export type Image = z.infer<typeof imageSchema>;
  * Per-item overrides for the page title, meta description, social image and
  * canonical URL. `canonical` is for a copy whose original lives elsewhere,
  * such as a syndicated post: an absolute https URL with no fragment, on this
- * site or another.
+ * site or another, with spaces, quotes, `<`, `>`, `\` and the like
+ * percent-encoded.
  * A link article (`externalUrl`) has no page, so its `canonical` is unused.
  */
 export const seoSchema: z.ZodObject<{
@@ -325,7 +326,11 @@ export const seoSchema: z.ZodObject<{
   description: z.string().max(500).optional(),
   image: imageSchema.optional(),
   noindex: z.boolean().optional(),
-  canonical: httpsUrlSchema.regex(/^[^#]*$/, { error: 'Must not have a fragment' }).optional(),
+  canonical: httpsUrlSchema
+    .regex(/^[^\s"<>\\^`{|}#]*$/, {
+      error: 'Must have no fragment and no space or other character a URL must encode',
+    })
+    .optional(),
 });
 export type Seo = z.infer<typeof seoSchema>;
 

@@ -48,8 +48,8 @@ const href = hasPage(article) ? `/blog/${article.slug}` : article.externalUrl;
 ## Canonical override
 
 `seo.canonical` names an article's or page's canonical URL when it isn't the item's own page,
-such as a post syndicated from another site. It must be absolute and https with no fragment, and may
-point at this site or another. content-seo uses it for the canonical link, `og:url` and JSON-LD, and leaves the
+such as a post syndicated from another site. It must be absolute and https with no fragment, with spaces and
+quotes percent-encoded, and may point at this site or another. content-seo uses it for the canonical link, `og:url` and JSON-LD, and leaves the
 item out of sitemaps; feeds still carry it. A link article has no page, so its `canonical` is unused.
 
 ## Site fields
