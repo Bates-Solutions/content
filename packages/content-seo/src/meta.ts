@@ -4,7 +4,15 @@ import {
   type Page,
   requireUtcTimestamp,
 } from '@bates-solutions/content-core';
-import { type SiteConfig, isListed, seoDescription, seoImage, seoTitle, siteUrl } from './site.js';
+import {
+  type SiteConfig,
+  canonicalUrl,
+  isListed,
+  seoDescription,
+  seoImage,
+  seoTitle,
+  siteUrl,
+} from './site.js';
 
 /** One `<meta>` tag: Open Graph uses `property`, Twitter and the rest use `name`. */
 export type MetaTag = { property: string; content: string } | { name: string; content: string };
@@ -13,7 +21,7 @@ export type MetaTag = { property: string; content: string } | { name: string; co
 export interface HeadMeta {
   /** For `<title>`. */
   title: string;
-  /** For `<link rel="canonical">`. */
+  /** For `<link rel="canonical">`: the item's `seo.canonical` when set, else `url`. */
   canonical: string;
   /** For `<meta name="description">`, when there is one. */
   description?: string;
@@ -25,7 +33,10 @@ export interface HeadMeta {
 
 interface Common {
   site: SiteConfig;
-  /** The page's canonical URL; it must pass `siteUrl`. */
+  /**
+   * The page's own URL; it must pass `siteUrl`. It is the canonical URL
+   * unless an article or page sets `seo.canonical`.
+   */
   url: string;
 }
 
@@ -65,11 +76,14 @@ const named = (name: string, content: string): MetaTag => ({ name, content });
  * Open Graph and Twitter tags. Fields come from the shared fallbacks (the
  * item's SEO override, then its own field, then the site default). An article
  * or page that isn't listed (not published, or `seo.noindex`) gets
- * `robots: 'noindex'`, so previews stay out of search.
+ * `robots: 'noindex'`, so previews stay out of search. An article or page with
+ * `seo.canonical` uses it for the canonical link and `og:url`; it stays
+ * indexable, as search engines expect of a syndicated copy.
  */
 export function headMeta(input: HeadMetaInput): HeadMeta {
   const { site } = input;
-  const canonical = siteUrl(site, input.url);
+  const canonical =
+    input.kind === 'website' ? siteUrl(site, input.url) : canonicalUrl(site, input.item, input.url);
 
   let title: string;
   let description: string | undefined;

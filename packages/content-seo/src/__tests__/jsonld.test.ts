@@ -310,3 +310,27 @@ describe('breadcrumbs', () => {
     expect(names).toEqual(['Category news', 'Category local', 'Post']);
   });
 });
+
+describe('articleJsonLd with seo.canonical', () => {
+  it('uses the override as url and mainEntityOfPage', () => {
+    const value = articleJsonLd({
+      site: site(),
+      article: article('syn', { seo: { canonical: 'https://news.example.com/story' } }),
+    });
+    expect(value['url']).toBe('https://news.example.com/story');
+    expect(value['mainEntityOfPage']).toStrictEqual({
+      '@type': 'WebPage',
+      '@id': 'https://news.example.com/story',
+    });
+  });
+
+  it('still checks the page URL when an override is set', () => {
+    expect(() =>
+      articleJsonLd({
+        site: site(),
+        article: article('syn', { seo: { canonical: 'https://news.example.com/story' } }),
+        url: 'https://elsewhere.example.com/posts/syn',
+      })
+    ).toThrow(RangeError);
+  });
+});

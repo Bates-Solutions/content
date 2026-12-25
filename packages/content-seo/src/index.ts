@@ -1,9 +1,12 @@
 export {
+  type CanonicalSource,
   type Listable,
   type SeoSource,
   type SiteConfig,
   type SiteUrls,
+  canonicalUrl,
   isListed,
+  isOwnCanonical,
   seoDescription,
   seoImage,
   seoTitle,

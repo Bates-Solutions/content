@@ -179,12 +179,19 @@ For a page pass `kind: 'page'`; for the home page, an archive or anything else, 
 with an optional `title` and `description` (the site's otherwise), and `noindex: true` for a page
 such as internal search results. `url` must pass the same canonical check as every builder result.
 
+An article or page with `seo.canonical` (see content-core), such as a syndicated post, uses it for
+`head.canonical` and `og:url` instead of `url`, which is still checked. The item stays indexable,
+and `sitemapEntries` leaves it out unless the override is its own URL, since a sitemap lists only
+canonical URLs; it still dates its archives, and feeds keep it for readers. `canonicalUrl` and
+`isOwnCanonical` apply these rules if you build a head or sitemap yourself.
+
 ## JSON-LD
 
 `articleJsonLd` describes an article as `BlogPosting` (or `Article` or `NewsArticle` via `type`):
 headline from the title fallback, cut to 110 characters; description and image from the fallbacks;
 `datePublished` and `dateModified` in UTC; authors as `Person`, with `url` when the site has author
-pages; the site as publisher, with `logo`; and the article's page as `mainEntityOfPage`.
+pages; the site as publisher, with `logo`; and the article's canonical URL (its `seo.canonical`,
+else its page) as `url` and `mainEntityOfPage`.
 `webSiteJsonLd` describes the site for the home page. Timestamps need an offset, as for feeds.
 
 `breadcrumbJsonLd` turns a trail, root first and ending with the current page, into a

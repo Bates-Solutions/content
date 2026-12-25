@@ -356,3 +356,15 @@ describe('renderRss', () => {
     expect(parse(xml).items.map((i) => i.title)).toEqual(['Article a', 'Article b']);
   });
 });
+
+describe('renderRss with seo.canonical', () => {
+  it('keeps a syndicated article, linked to its page on this site', () => {
+    const xml = renderRss({
+      site: site(),
+      feed,
+      articles: [article('syn', { seo: { canonical: 'https://news.example.com/story' } })],
+    });
+    const { items } = parse(xml);
+    expect(items.map((i) => i.link)).toEqual([`${ORIGIN}/posts/syn`]);
+  });
+});

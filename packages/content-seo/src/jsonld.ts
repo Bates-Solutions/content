@@ -7,7 +7,14 @@ import {
   categoryAncestors,
   requireUtcTimestamp,
 } from '@bates-solutions/content-core';
-import { type SiteConfig, seoDescription, seoImage, seoTitle, siteUrl } from './site.js';
+import {
+  type SiteConfig,
+  canonicalUrl,
+  seoDescription,
+  seoImage,
+  seoTitle,
+  siteUrl,
+} from './site.js';
 
 /** A JSON-LD node: plain data, ready for {@link jsonLdScript}. */
 export type JsonLd = Record<string, unknown>;
@@ -79,8 +86,8 @@ function publisher(site: SiteConfig): JsonLd {
 /**
  * An article's JSON-LD: headline, description and image from the shared
  * fallbacks, authors as `Person` (with `url` when the site has author pages),
- * dates in UTC, the site as publisher, and the article's page as
- * `mainEntityOfPage`. Dates without an offset throw a `RangeError`.
+ * dates in UTC, the site as publisher, and the article's canonical URL (its
+ * `seo.canonical`, else its page) as `url` and `mainEntityOfPage`. Dates without an offset throw a `RangeError`.
  */
 export function articleJsonLd(options: ArticleJsonLdOptions): JsonLd {
   const { site, article } = options;
@@ -89,7 +96,7 @@ export function articleJsonLd(options: ArticleJsonLdOptions): JsonLd {
   if (given === undefined) {
     throw new TypeError('articleJsonLd needs a url or site.urls.article');
   }
-  const url = siteUrl(site, given);
+  const url = canonicalUrl(site, article, given);
   const byId = new Map((options.authors ?? []).map((a) => [a.id, a]));
   const authorUrl = site.urls.author;
   const authors = article.authorIds.flatMap((id) => {

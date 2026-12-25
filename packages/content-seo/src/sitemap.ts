@@ -1,5 +1,5 @@
 import type { Article, Author, Category, Page, Tag } from '@bates-solutions/content-core';
-import { type SiteConfig, isListed, siteUrl } from './site.js';
+import { type SiteConfig, isListed, isOwnCanonical, siteUrl } from './site.js';
 import { XML_DECLARATION, escapeXml, textElement, utf8Length } from './xml.js';
 
 /** Most URLs one sitemap file may list (sitemaps.org). */
@@ -35,8 +35,11 @@ export interface SitemapSources {
 
 /**
  * The sitemap entries for a site's content: every listed article and page
- * (published, not `noindex`) and the archive of every term a published article
- * references directly, for each kind the site has a URL builder for.
+ * (published, not `noindex`) whose canonical URL is its own page, and the
+ * archive of every term a published article references directly, for each
+ * kind the site has a URL builder for. An item whose `seo.canonical` names
+ * another URL, on this site or another, is left out: a sitemap lists only
+ * canonical URLs. It still counts toward its terms' archives.
  *
  * Articles and pages take `lastmod` from `updatedAt`; a term archive takes the
  * newest `updatedAt` among its published articles. A page or category whose
@@ -59,7 +62,9 @@ export function sitemapEntries(site: SiteConfig, sources: SitemapSources): Sitem
   const articles = sources.articles ?? [];
   if (urls.article !== undefined) {
     for (const article of articles) {
-      if (isListed(article)) add(urls.article(article), article.updatedAt);
+      if (!isListed(article)) continue;
+      const url = urls.article(article);
+      if (isOwnCanonical(article, siteUrl(site, url))) add(url, article.updatedAt);
     }
   }
 
@@ -69,7 +74,9 @@ export function sitemapEntries(site: SiteConfig, sources: SitemapSources): Sitem
     for (const page of pages) {
       if (!isListed(page)) continue;
       const ancestors = ancestorsOf(byId, page);
-      if (ancestors !== undefined) add(urls.page(page, ancestors), page.updatedAt);
+      if (ancestors === undefined) continue;
+      const url = urls.page(page, ancestors);
+      if (isOwnCanonical(page, siteUrl(site, url))) add(url, page.updatedAt);
     }
   }
 
