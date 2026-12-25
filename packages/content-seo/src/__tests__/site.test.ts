@@ -148,6 +148,12 @@ describe('canonicalUrl', () => {
     ).toBe('https://news.example.com/story');
   });
 
+  it('gives the page URL for an override naming it in another spelling', () => {
+    const url = 'https://example.com/posts/a';
+    const item = article('a', { seo: { canonical: 'HTTPS://Example.com:443/posts/a' } });
+    expect(canonicalUrl(site, item, url)).toBe(url);
+  });
+
   it('checks the page URL even with an override', () => {
     expect(() =>
       canonicalUrl(

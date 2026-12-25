@@ -133,7 +133,9 @@ export interface CanonicalSource {
  * An item's canonical URL: its `seo.canonical` override when set, else `url`
  * (its page on this site). `url` is checked with {@link siteUrl} either way,
  * so a bad page URL throws even when the override hides it. The override is
- * not held to the site's origin: pointing elsewhere is what it is for.
+ * not held to the site's origin: pointing elsewhere is what it is for. An
+ * override naming the item's own page in another spelling (see
+ * {@link isOwnCanonical}) gives `url`, so the head and the sitemap agree.
  */
 export function canonicalUrl(
   site: Pick<SiteConfig, 'origin'>,
@@ -141,7 +143,8 @@ export function canonicalUrl(
   url: string
 ): string {
   const own = siteUrl(site, url);
-  return item.seo?.canonical ?? own;
+  const canonical = item.seo?.canonical;
+  return canonical === undefined || isOwnCanonical(item, own) ? own : canonical;
 }
 
 /**
