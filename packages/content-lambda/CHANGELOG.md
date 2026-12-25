@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.4](https://github.com/Bates-Solutions/content/compare/content-lambda-v0.1.3...content-lambda-v0.1.4) (2026-12-25)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @bates-solutions/content-core bumped from ^0.2.4 to ^0.2.5
+    * @bates-solutions/content-dynamodb bumped from ^0.6.5 to ^0.6.6
+
 ## [0.1.3](https://github.com/Bates-Solutions/content/compare/content-lambda-v0.1.2...content-lambda-v0.1.3) (2026-12-25)
 
 
