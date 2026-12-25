@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.4](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.3...content-core-v0.2.4) (2026-12-25)
+
+
+### Features
+
+* **content-core:** add checkWorkflowState for workflow fields written by an import ([f05ccec](https://github.com/Bates-Solutions/content/commit/f05ccec1cdad49222bf2c8617334a34e0f6c4098))
+
+
+### Bug Fixes
+
+* **content-core:** let checkWorkflowState refuse a publishedAt after now ([452f0c3](https://github.com/Bates-Solutions/content/commit/452f0c3e43eed01010075135d5987c0b75697edb))
+
 ## [0.2.3](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.2...content-core-v0.2.3) (2026-12-20)
 
 
