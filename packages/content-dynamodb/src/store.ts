@@ -5,10 +5,12 @@ import {
   articleSchema,
   authorSchema,
   categorySchema,
+  checkWorkflowState,
   pageSchema,
   redirectSchema,
   tagSchema,
   publishIfDue,
+  toUtcTimestamp,
   transition,
 } from '@bates-solutions/content-core';
 import type {
@@ -202,6 +204,24 @@ export interface ListPage<T> {
 export interface ItemRepository<T, N, C> {
   /** Writes a new draft and claims its slug, in one transaction. */
   create(input: N, now: string): Promise<StoreResult<Stored<T>>>;
+  /**
+   * For moving content in from another system: writes a complete item as
+   * given, in any status, with its own `createdAt`, `updatedAt`, `publishedAt`
+   * and `scheduledFor`, and claims its slug, in one transaction as `create`
+   * does. Times are stored in UTC. The workflow fields must be a state the
+   * workflow could reach by `now` (content-core's `checkWorkflowState`), or the
+   * result is `invalid`: a `publishedAt` after `now` is refused, so import a
+   * post still to come as `scheduled`. A `createdAt` or `updatedAt` after `now`
+   * is `invalid` too. A `scheduled` item whose time has passed
+   * is published by the next `publishDue`.
+   *
+   * An import never overwrites, and never brings back what was removed: an id
+   * held by an item, or by one removed since, is `exists`. A re-run skips what
+   * already landed, and leaves out what was deleted after it did.
+   *
+   * Not for everyday writes: it skips the workflow's role checks.
+   */
+  importItem(item: T, now: string): Promise<StoreResult<Stored<T>>>;
   /** Read by id, strongly consistent unless `options.consistent` is false. */
   get(id: string, options?: ReadOptions): Promise<Stored<T> | undefined>;
   /** Changes content fields; moves the slug claim when the slug (or a page's parent) changes. */
@@ -385,6 +405,9 @@ type Item = Article | Page;
 
 const MANAGED: readonly Managed[] = [...WORKFLOW_FIELDS, 'createdAt', 'updatedAt'];
 
+/** The item times an import may carry in any offset; they are stored in UTC. */
+const TIMES = ['createdAt', 'updatedAt', 'publishedAt', 'scheduledFor'] as const;
+
 type Repository<T, N, C> = ItemRepository<T, N, C> & {
   getBySlug(slug: string, parentId?: string): Promise<Stored<T> | undefined>;
   resolveSlug(
@@ -537,6 +560,36 @@ function repository<T extends Item, N extends object, C extends object>(
     return { ok: true, value: { ...found, token: tokenOf(rec) } };
   }
 
+  /**
+   * Writes a new item and claims its slug, in one transaction. `reuse` lets a
+   * removed item's id be taken again, as `create` does; an import doesn't.
+   */
+  async function insert(item: T, reuse: boolean): Promise<StoreResult<Stored<T>>> {
+    const prior = await read(item.id);
+    if ((reuse ? live(prior) : prior) !== undefined) return fail('exists');
+    // An id used before carries on from the removed item's revisions.
+    const { condition, rev } = vacant(names, prior);
+    const token = newToken();
+    const result = await transact(client, [
+      {
+        write: { Put: { TableName: table, Item: record(item, rev, token), ...condition } },
+        onFail: 'exists',
+      },
+      {
+        write: {
+          Put: {
+            TableName: table,
+            Item: claimRecord(names, claimKey(item), item.id, token),
+            ...claimable(names),
+          },
+        },
+        onFail: 'slug_taken',
+      },
+      ...linked(undefined, item),
+    ]);
+    return result.ok ? { ok: true, value: { item, rev } } : result;
+  }
+
   return {
     async create(input, now) {
       const at = utc(now);
@@ -548,31 +601,30 @@ function repository<T extends Item, N extends object, C extends object>(
         scheduledFor: undefined,
         publishedAt: undefined,
       });
+      return parsed.ok ? insert(parsed.value, true) : parsed;
+    },
+
+    async importItem(input, now) {
+      const at = utc(now);
+      // Stored times are UTC, as the store's own writes are, so they sort as text.
+      const times: Record<string, unknown> = {};
+      for (const field of TIMES) {
+        const value: unknown = (input as Record<string, unknown> | null)?.[field];
+        const at = typeof value === 'string' ? toUtcTimestamp(value) : undefined;
+        if (at !== undefined) times[field] = at;
+      }
+      const parsed = parse({ ...input, ...times });
       if (!parsed.ok) return parsed;
       const item = parsed.value;
-      const prior = await read(item.id);
-      if (live(prior) !== undefined) return fail('exists');
-      // An id used before carries on from the removed item's revisions.
-      const { condition, rev } = vacant(names, prior);
-      const token = newToken();
-      const result = await transact(client, [
-        {
-          write: { Put: { TableName: table, Item: record(item, rev, token), ...condition } },
-          onFail: 'exists',
-        },
-        {
-          write: {
-            Put: {
-              TableName: table,
-              Item: claimRecord(names, claimKey(item), item.id, token),
-              ...claimable(names),
-            },
-          },
-          onFail: 'slug_taken',
-        },
-        ...linked(undefined, item),
-      ]);
-      return result.ok ? { ok: true, value: { item, rev } } : result;
+      // Audit times after now would show in sitemaps and article metadata as edits to come.
+      const issues: Issue[] = [
+        ...(['createdAt', 'updatedAt'] as const)
+          .filter((field) => item[field] > at)
+          .map((field) => ({ path: [field], message: `${field} can't be after now` })),
+        ...checkWorkflowState(workflowOf(item), at),
+      ];
+      if (issues.length > 0) return { ok: false, error: 'invalid', issues };
+      return insert(item, false);
     },
 
     get,

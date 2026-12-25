@@ -145,6 +145,21 @@ sitePath('https://other.example/x', 'https://example.com'); // undefined: keep t
 Slug changes need no stored redirect: the storage package keeps a retired slug pointing at its
 item, and the host redirects to the item's current URL.
 
+## Imported workflow fields
+
+`transition` is the only way an item's `status`, `scheduledFor` and `publishedAt` change in
+everyday use. An import writes them directly, so `checkWorkflowState(state, now?)` checks they are
+a state the workflow could have reached, and returns an issue for each way they aren't:
+
+- a `published` item needs `publishedAt`;
+- a `scheduled` item needs `scheduledFor`, and a `publishedAt` from an earlier publish can't be
+  after it;
+- no other status has a `scheduledFor`;
+- with `now`, no `publishedAt` is after it: an item still to come is `scheduled`.
+
+A `draft`, `in_review` or `archived` item may keep a `publishedAt`, as it does after an unpublish
+or an archive. content-dynamodb's `importItem` runs this check.
+
 ## Timestamps
 
 Stored times are ISO 8601 strings in UTC, so they sort as strings. `toUtcTimestamp` converts a time

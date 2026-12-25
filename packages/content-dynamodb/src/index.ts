@@ -39,3 +39,5 @@ export type {
 } from './redirects.js';
 export { DEFAULT_KEY_NAMES } from './keys.js';
 export type { KeyNames, TermKind } from './keys.js';
+export { importItems } from './import.js';
+export type { ImportFailure, ImportOptions, ImportOutcome, Importer } from './import.js';

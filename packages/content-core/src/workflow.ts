@@ -160,6 +160,60 @@ export function publishIfDue(state: WorkflowState, now: string): WorkflowState |
   };
 }
 
+/** A way a set of workflow fields can't be reached through {@link transition}. */
+export interface WorkflowStateIssue {
+  path: ['publishedAt' | 'scheduledFor'];
+  message: string;
+}
+
+/**
+ * Checks that workflow fields written directly, as by an import, are a state
+ * the workflow could have reached:
+ *
+ * - `published` has a `publishedAt`;
+ * - `scheduled` has a `scheduledFor`, and any `publishedAt` (from an earlier
+ *   publish) is no later than it;
+ * - no other status has a `scheduledFor`;
+ * - with `now`, no `publishedAt` is after it: an item still to come is
+ *   `scheduled`, not published ahead of time.
+ *
+ * A `draft`, `in_review` or `archived` item may keep a `publishedAt`, as after
+ * an unpublish or an archive. Timestamps that don't parse are left to the
+ * item's schema. `now` must be an ISO timestamp with an offset, or it throws a
+ * RangeError. Returns no issues for a valid state.
+ */
+export function checkWorkflowState(state: WorkflowState, now?: string): WorkflowStateIssue[] {
+  const nowUtc = now === undefined ? undefined : requireUtcTimestamp(now, 'now');
+  const issues: WorkflowStateIssue[] = [];
+  if (state.status === 'published' && state.publishedAt === undefined) {
+    issues.push({ path: ['publishedAt'], message: 'A published item needs publishedAt' });
+  }
+  if (state.status === 'scheduled') {
+    if (state.scheduledFor === undefined) {
+      issues.push({ path: ['scheduledFor'], message: 'A scheduled item needs scheduledFor' });
+    } else if (state.publishedAt !== undefined) {
+      const due = toUtcTimestamp(state.scheduledFor);
+      const published = toUtcTimestamp(state.publishedAt);
+      if (due !== undefined && published !== undefined && published > due) {
+        issues.push({
+          path: ['publishedAt'],
+          message: "A scheduled item's publishedAt can't be after its scheduledFor",
+        });
+      }
+    }
+  } else if (state.scheduledFor !== undefined) {
+    issues.push({ path: ['scheduledFor'], message: 'Only a scheduled item has scheduledFor' });
+  }
+  const published = state.publishedAt === undefined ? undefined : toUtcTimestamp(state.publishedAt);
+  if (nowUtc !== undefined && published !== undefined && published > nowUtc) {
+    issues.push({
+      path: ['publishedAt'],
+      message: "publishedAt can't be after now: import an item still to come as scheduled",
+    });
+  }
+  return issues;
+}
+
 function ok(state: WorkflowState): WorkflowResult {
   return { ok: true, state };
 }
