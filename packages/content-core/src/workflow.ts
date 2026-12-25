@@ -160,6 +160,49 @@ export function publishIfDue(state: WorkflowState, now: string): WorkflowState |
   };
 }
 
+/** A way a set of workflow fields can't be reached through {@link transition}. */
+export interface WorkflowStateIssue {
+  path: ['publishedAt' | 'scheduledFor'];
+  message: string;
+}
+
+/**
+ * Checks that workflow fields written directly, as by an import, are a state
+ * the workflow could have reached:
+ *
+ * - `published` has a `publishedAt`;
+ * - `scheduled` has a `scheduledFor`, and any `publishedAt` (from an earlier
+ *   publish) is no later than it;
+ * - no other status has a `scheduledFor`.
+ *
+ * A `draft`, `in_review` or `archived` item may keep a `publishedAt`, as after
+ * an unpublish or an archive. Timestamps that don't parse are left to the
+ * item's schema. Returns no issues for a valid state.
+ */
+export function checkWorkflowState(state: WorkflowState): WorkflowStateIssue[] {
+  const issues: WorkflowStateIssue[] = [];
+  if (state.status === 'published' && state.publishedAt === undefined) {
+    issues.push({ path: ['publishedAt'], message: 'A published item needs publishedAt' });
+  }
+  if (state.status === 'scheduled') {
+    if (state.scheduledFor === undefined) {
+      issues.push({ path: ['scheduledFor'], message: 'A scheduled item needs scheduledFor' });
+    } else if (state.publishedAt !== undefined) {
+      const due = toUtcTimestamp(state.scheduledFor);
+      const published = toUtcTimestamp(state.publishedAt);
+      if (due !== undefined && published !== undefined && published > due) {
+        issues.push({
+          path: ['publishedAt'],
+          message: "A scheduled item's publishedAt can't be after its scheduledFor",
+        });
+      }
+    }
+  } else if (state.scheduledFor !== undefined) {
+    issues.push({ path: ['scheduledFor'], message: 'Only a scheduled item has scheduledFor' });
+  }
+  return issues;
+}
+
 function ok(state: WorkflowState): WorkflowResult {
   return { ok: true, state };
 }

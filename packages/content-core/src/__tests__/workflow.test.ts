@@ -3,6 +3,7 @@ import {
   type Actor,
   type WorkflowState,
   availableActions,
+  checkWorkflowState,
   publishIfDue,
   transition,
 } from '../workflow.js';
@@ -166,5 +167,77 @@ describe('publishIfDue', () => {
 
   it('throws on an invalid now instead of publishing everything', () => {
     expect(() => publishIfDue(scheduled, 'not a date')).toThrow(RangeError);
+  });
+});
+
+describe('checkWorkflowState', () => {
+  const owner = { ownerId: 'a-1' };
+
+  it('accepts every state the workflow can reach', () => {
+    const reachable: WorkflowState[] = [
+      { ...owner, status: 'draft' },
+      { ...owner, status: 'draft', publishedAt: NOW },
+      { ...owner, status: 'in_review' },
+      { ...owner, status: 'in_review', publishedAt: NOW },
+      { ...owner, status: 'scheduled', scheduledFor: LATER },
+      { ...owner, status: 'scheduled', scheduledFor: LATER, publishedAt: NOW },
+      { ...owner, status: 'scheduled', scheduledFor: NOW, publishedAt: NOW },
+      { ...owner, status: 'published', publishedAt: NOW },
+      { ...owner, status: 'archived' },
+      { ...owner, status: 'archived', publishedAt: NOW },
+    ];
+    for (const state of reachable) expect(checkWorkflowState(state)).toStrictEqual([]);
+  });
+
+  it('needs publishedAt on a published item', () => {
+    expect(checkWorkflowState({ ...owner, status: 'published' })).toStrictEqual([
+      { path: ['publishedAt'], message: 'A published item needs publishedAt' },
+    ]);
+  });
+
+  it('needs scheduledFor on a scheduled item', () => {
+    expect(checkWorkflowState({ ...owner, status: 'scheduled' })).toStrictEqual([
+      { path: ['scheduledFor'], message: 'A scheduled item needs scheduledFor' },
+    ]);
+  });
+
+  it('refuses scheduledFor on any other status', () => {
+    for (const status of ['draft', 'in_review', 'published', 'archived'] as const) {
+      const state: WorkflowState = { ...owner, status, scheduledFor: LATER, publishedAt: NOW };
+      expect(checkWorkflowState(state)).toStrictEqual([
+        { path: ['scheduledFor'], message: 'Only a scheduled item has scheduledFor' },
+      ]);
+    }
+  });
+
+  it('refuses a scheduled item published after its scheduled time, comparing in UTC', () => {
+    expect(
+      checkWorkflowState({ ...owner, status: 'scheduled', scheduledFor: NOW, publishedAt: LATER })
+    ).toStrictEqual([
+      {
+        path: ['publishedAt'],
+        message: "A scheduled item's publishedAt can't be after its scheduledFor",
+      },
+    ]);
+    // 13:00+02:00 is 11:00Z, before NOW (12:00Z), though it sorts after it as text.
+    expect(
+      checkWorkflowState({
+        ...owner,
+        status: 'scheduled',
+        scheduledFor: NOW,
+        publishedAt: '2026-12-09T13:00:00+02:00',
+      })
+    ).toStrictEqual([]);
+  });
+
+  it('leaves timestamps that do not parse to the schema', () => {
+    expect(
+      checkWorkflowState({
+        ...owner,
+        status: 'scheduled',
+        scheduledFor: 'soon',
+        publishedAt: LATER,
+      })
+    ).toStrictEqual([]);
   });
 });
