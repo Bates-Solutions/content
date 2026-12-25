@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.5](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.4...content-core-v0.2.5) (2026-12-25)
+
+
+### Features
+
+* **content-core:** add seo.canonical for a copy whose original lives elsewhere ([23f7880](https://github.com/Bates-Solutions/content/commit/23f7880e38107dca54d863b72a3e418a9b445e8b))
+
+
+### Bug Fixes
+
+* **content-core:** refuse a fragment in seo.canonical, and move its README section below the link-article example ([9febe13](https://github.com/Bates-Solutions/content/commit/9febe13746dd6892c33c0a15f68458b77d230fa5))
+* **content-core:** refuse raw spaces, quotes and other characters a URL must encode in seo.canonical ([3cc33ec](https://github.com/Bates-Solutions/content/commit/3cc33ec6dd0ea429643a80d8b9e2554367e95ce5))
+
 ## [0.2.4](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.3...content-core-v0.2.4) (2026-12-25)
 
 

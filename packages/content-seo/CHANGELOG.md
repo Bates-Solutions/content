@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.5](https://github.com/Bates-Solutions/content/compare/content-seo-v0.3.4...content-seo-v0.3.5) (2026-12-25)
+
+
+### Features
+
+* **content-seo:** use seo.canonical in head meta and JSON-LD, and leave such items out of the sitemap ([b6dca02](https://github.com/Bates-Solutions/content/commit/b6dca029125e086a3a21d198a51118bffc7d0ca9))
+
+
+### Bug Fixes
+
+* **content-seo:** give the page URL when seo.canonical names the page in another spelling ([9fdf7a5](https://github.com/Bates-Solutions/content/commit/9fdf7a5af118a5b8c2d28ccf5d78912bdaecb0f5))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @bates-solutions/content-core bumped from ^0.2.4 to ^0.2.5
+
 ## [0.3.4](https://github.com/Bates-Solutions/content/compare/content-seo-v0.3.3...content-seo-v0.3.4) (2026-12-25)
 
 

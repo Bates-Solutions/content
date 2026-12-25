@@ -1,6 +1,6 @@
 {
   "name": "@bates-solutions/content-seo",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "description": "SEO output for the Bates Solutions content libraries: sitemaps, robots.txt, RSS feeds, head meta and JSON-LD from content items, in any runtime",
   "type": "module",
@@ -34,7 +34,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@bates-solutions/content-core": "^0.2.4"
+    "@bates-solutions/content-core": "^0.2.5"
   },
   "devDependencies": {
     "fast-xml-parser": "^5.12.1",
