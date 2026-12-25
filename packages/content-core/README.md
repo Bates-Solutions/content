@@ -39,18 +39,18 @@ content-seo leaves it out of sitemaps, RSS and `feedArticles`. The URL must be a
 Its `body` is still required but is never rendered, so an empty doc
 (`{ type: 'doc', content: [] }`) will do. Pages have no `externalUrl`.
 
-## Canonical override
-
-`seo.canonical` names an article's or page's canonical URL when it isn't the item's own page,
-such as a post syndicated from another site. It must be absolute and https, and may point at this
-site or another. content-seo uses it for the canonical link, `og:url` and JSON-LD, and leaves the
-item out of sitemaps; feeds still carry it. A link article has no page, so its `canonical` is unused.
-
 ```ts
 import { hasPage } from '@bates-solutions/content-core';
 
 const href = hasPage(article) ? `/blog/${article.slug}` : article.externalUrl;
 ```
+
+## Canonical override
+
+`seo.canonical` names an article's or page's canonical URL when it isn't the item's own page,
+such as a post syndicated from another site. It must be absolute and https with no fragment, and may
+point at this site or another. content-seo uses it for the canonical link, `og:url` and JSON-LD, and leaves the
+item out of sitemaps; feeds still carry it. A link article has no page, so its `canonical` is unused.
 
 ## Site fields
 

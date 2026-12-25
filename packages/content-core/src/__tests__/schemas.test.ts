@@ -130,6 +130,7 @@ describe('seo.canonical', () => {
     ['/posts/local', false],
     ['javascript:alert(1)', false],
     [`https://example.com/${'a'.repeat(2000)}`, false],
+    ['https://example.com/posts/hello#top', false],
   ])('%s valid: %s', (canonical, valid) => {
     expect(articleSchema.safeParse({ ...article, seo: { canonical } }).success).toBe(valid);
   });
@@ -139,6 +140,13 @@ describe('seo.canonical', () => {
     expect(articleSchema.parse({ ...article, seo }).seo).toStrictEqual(seo);
     const { authorIds: _a, categoryIds: _c, tagIds: _t, ...rest } = article;
     expect(pageSchema.parse({ ...rest, seo }).seo).toStrictEqual(seo);
+  });
+});
+
+describe('fragments', () => {
+  it('stay allowed in externalUrl', () => {
+    const externalUrl = 'https://news.example.com/story#part';
+    expect(articleSchema.safeParse({ ...article, externalUrl }).success).toBe(true);
   });
 });
 
