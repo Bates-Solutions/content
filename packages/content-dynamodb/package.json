@@ -1,6 +1,6 @@
 {
   "name": "@bates-solutions/content-dynamodb",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "private": true,
   "description": "DynamoDB storage for the Bates Solutions content libraries: articles, pages and taxonomy terms in the host's own table, one site per key prefix",
   "type": "module",
@@ -34,7 +34,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@bates-solutions/content-core": "^0.2.3"
+    "@bates-solutions/content-core": "^0.2.4"
   },
   "peerDependencies": {
     "@aws-sdk/client-dynamodb": "^3.0.0",

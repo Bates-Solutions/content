@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.6.5](https://github.com/Bates-Solutions/content/compare/content-dynamodb-v0.6.4...content-dynamodb-v0.6.5) (2026-12-25)
+
+
+### Features
+
+* **content-dynamodb:** add importItem on articles and pages, and importItems for a list ([1f75e99](https://github.com/Bates-Solutions/content/commit/1f75e997de09069504b9f5762392452e2ab6389f))
+
+
+### Bug Fixes
+
+* **content-dynamodb:** refuse import audit times after now, and check now before any write ([cadfe68](https://github.com/Bates-Solutions/content/commit/cadfe68c268667a4cfa8d5a13eb8cdb9ef995d18))
+* **content-dynamodb:** take now in importItem, refuse removed ids, and catch htmlToBody errors in the recipe ([314bfbd](https://github.com/Bates-Solutions/content/commit/314bfbd68a8d674d07970b35c354357d0108476e))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @bates-solutions/content-core bumped from ^0.2.3 to ^0.2.4
+
 ## [0.6.4](https://github.com/Bates-Solutions/content/compare/content-dynamodb-v0.6.3...content-dynamodb-v0.6.4) (2026-12-20)
 
 

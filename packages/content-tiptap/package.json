@@ -1,6 +1,6 @@
 {
   "name": "@bates-solutions/content-tiptap",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "TipTap bindings for the Bates Solutions content libraries: editor extensions, and a blocks-to-HTML renderer that runs in any runtime",
   "type": "module",
@@ -42,7 +42,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@bates-solutions/content-core": "^0.2.3"
+    "@bates-solutions/content-core": "^0.2.4"
   },
   "peerDependencies": {
     "@tiptap/core": "^3.32.3",
