@@ -247,11 +247,13 @@ export const fieldsSchema: z.ZodCustom<Fields, Fields> = z.custom<Fields>().chec
 const webUrlSchema = z.url({ protocol: /^https?$/ });
 
 /**
- * An outside article a link article points to: https only, since readers are
- * sent there. zod accepts `https:host` and `https:/path` for a custom protocol
- * rule, which a browser reads as paths on the site, so `https://` is checked too.
+ * An absolute https URL that leaves the site: a link article's `externalUrl`
+ * or an SEO canonical override. https only, since readers and search engines
+ * are sent there. zod accepts `https:host` and `https:/path` for a custom
+ * protocol rule, which a browser reads as paths on the site, so `https://` is
+ * checked too.
  */
-const externalUrlSchema = z
+const httpsUrlSchema = z
   .url({ protocol: /^https$/, abort: true })
   .max(2000)
   .regex(/^https:\/\//i, { error: 'Must start with https://' });
@@ -305,17 +307,30 @@ export const imageSchema: z.ZodObject<{
 });
 export type Image = z.infer<typeof imageSchema>;
 
-/** Per-item overrides for the page title, meta description and social image. */
+/**
+ * Per-item overrides for the page title, meta description, social image and
+ * canonical URL. `canonical` is for a copy whose original lives elsewhere,
+ * such as a syndicated post: an absolute https URL with no fragment, on this
+ * site or another, with spaces, quotes, `<`, `>`, `\` and the like
+ * percent-encoded.
+ * A link article (`externalUrl`) has no page, so its `canonical` is unused.
+ */
 export const seoSchema: z.ZodObject<{
   title: OptionalString;
   description: OptionalString;
   image: OptionalImage;
   noindex: z.ZodOptional<z.ZodBoolean>;
+  canonical: OptionalUrl;
 }> = z.object({
   title: z.string().max(200).optional(),
   description: z.string().max(500).optional(),
   image: imageSchema.optional(),
   noindex: z.boolean().optional(),
+  canonical: httpsUrlSchema
+    .regex(/^[^\s"<>\\^`{|}#]*$/, {
+      error: 'Must have no fragment and no space or other character a URL must encode',
+    })
+    .optional(),
 });
 export type Seo = z.infer<typeof seoSchema>;
 
@@ -376,7 +391,7 @@ export const articleSchema: z.ZodObject<
   categoryIds: termIds(MAX_ARTICLE_CATEGORIES),
   tagIds: termIds(MAX_ARTICLE_TAGS),
   seo: seoSchema.optional(),
-  externalUrl: externalUrlSchema.optional(),
+  externalUrl: httpsUrlSchema.optional(),
   fields: fieldsSchema.optional(),
   ...workflowFields,
 });

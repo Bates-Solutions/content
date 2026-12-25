@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { isListed, seoDescription, seoImage, seoTitle, siteUrl } from '../site.js';
+import {
+  canonicalUrl,
+  isListed,
+  isOwnCanonical,
+  seoDescription,
+  seoImage,
+  seoTitle,
+  siteUrl,
+} from '../site.js';
 import { article } from './fixtures.js';
 
 const site = { origin: 'https://example.com' };
@@ -124,5 +132,73 @@ describe('fallbacks', () => {
     expect(seoImage(plain, defaults)).toBe(image);
     expect(seoImage(bare, defaults)).toBe(siteImage);
     expect(seoImage(bare, {})).toBeUndefined();
+  });
+});
+
+describe('canonicalUrl', () => {
+  it('is the override when set, else the page URL', () => {
+    const url = 'https://example.com/posts/a';
+    expect(canonicalUrl(site, article('a'), url)).toBe(url);
+    expect(
+      canonicalUrl(
+        site,
+        article('a', { seo: { canonical: 'https://news.example.com/story' } }),
+        url
+      )
+    ).toBe('https://news.example.com/story');
+  });
+
+  it('gives the page URL for an override naming it in another spelling', () => {
+    const url = 'https://example.com/posts/a';
+    const item = article('a', { seo: { canonical: 'HTTPS://Example.com:443/posts/a' } });
+    expect(canonicalUrl(site, item, url)).toBe(url);
+  });
+
+  it('checks the page URL even with an override', () => {
+    expect(() =>
+      canonicalUrl(
+        site,
+        article('a', { seo: { canonical: 'https://news.example.com/story' } }),
+        'https://other.example/a'
+      )
+    ).toThrow(RangeError);
+  });
+});
+
+describe('isOwnCanonical on a home page', () => {
+  it('treats an empty path as /', () => {
+    const item = article('a', { seo: { canonical: 'https://Example.com' } });
+    expect(isOwnCanonical(item, 'https://example.com/')).toBe(true);
+    expect(
+      isOwnCanonical(
+        article('a', { seo: { canonical: 'https://example.com?x' } }),
+        'https://example.com/?x'
+      )
+    ).toBe(true);
+  });
+});
+
+describe('isOwnCanonical', () => {
+  it('is false when neither URL is absolute', () => {
+    expect(isOwnCanonical(article('a', { seo: { canonical: 'not a url' } }), 'not a url')).toBe(
+      false
+    );
+  });
+
+  const url = 'https://example.com/posts/a';
+  it.each([
+    [undefined, true],
+    ['https://example.com/posts/a', true],
+    ['HTTPS://EXAMPLE.com/posts/a', true],
+    ['https://example.com:443/posts/a', true],
+    ['https://example.com/Posts/a', false],
+    ['https://example.com/posts/a?x=1', false],
+    ['https://example.com/posts/b', false],
+    ['https://example.com/posts/a/', false],
+    ['https://news.example.com/story', false],
+    ['not a url', false],
+  ])('%s: %s', (canonical, own) => {
+    const item = canonical === undefined ? article('a') : article('a', { seo: { canonical } });
+    expect(isOwnCanonical(item, url)).toBe(own);
   });
 });

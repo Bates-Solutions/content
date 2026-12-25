@@ -34,6 +34,7 @@ interface Seo {
   description?: string | undefined;
   image?: Image | undefined;
   noindex?: boolean | undefined;
+  canonical?: string | undefined;
 }
 
 interface Body {

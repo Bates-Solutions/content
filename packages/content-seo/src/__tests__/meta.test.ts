@@ -178,3 +178,40 @@ describe('headMeta', () => {
     ).toThrow(RangeError);
   });
 });
+
+describe('headMeta with seo.canonical', () => {
+  it('uses an article override for the canonical link and og:url, and stays indexable', () => {
+    const head = headMeta({
+      site: site(),
+      kind: 'article',
+      item: article('syn', { seo: { canonical: 'https://news.example.com/story' } }),
+      url: `${ORIGIN}/posts/syn`,
+    });
+    expect(head.canonical).toBe('https://news.example.com/story');
+    expect(lines(head.meta)).toContain('og:url=https://news.example.com/story');
+    expect(lines(head.meta)).not.toContain(`og:url=${ORIGIN}/posts/syn`);
+    expect(head).not.toHaveProperty('robots');
+  });
+
+  it('uses a page override too', () => {
+    const head = headMeta({
+      site: site(),
+      kind: 'page',
+      item: page('about', { seo: { canonical: `${ORIGIN}/company` } }),
+      url: `${ORIGIN}/about`,
+    });
+    expect(head.canonical).toBe(`${ORIGIN}/company`);
+    expect(lines(head.meta)).toContain(`og:url=${ORIGIN}/company`);
+  });
+
+  it('still checks the page URL when an override is set', () => {
+    expect(() =>
+      headMeta({
+        site: site(),
+        kind: 'article',
+        item: article('syn', { seo: { canonical: 'https://news.example.com/story' } }),
+        url: 'https://elsewhere.example.com/posts/syn',
+      })
+    ).toThrow(RangeError);
+  });
+});

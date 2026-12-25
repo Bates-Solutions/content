@@ -309,3 +309,47 @@ describe('renderSitemapIndex', () => {
     expect(() => renderSitemapIndex(files.slice(1))).not.toThrow();
   });
 });
+
+describe('sitemapEntries with seo.canonical', () => {
+  it('leaves out an article whose canonical is on another site', () => {
+    const entries = sitemapEntries(site(), {
+      articles: [
+        article('syn', { seo: { canonical: 'https://news.example.com/story' } }),
+        article('own'),
+      ],
+    });
+    expect(locs(entries)).toStrictEqual([`${ORIGIN}/posts/own`]);
+  });
+
+  it('leaves out an item whose canonical is another page on this site', () => {
+    const entries = sitemapEntries(site(), {
+      articles: [article('copy', { seo: { canonical: `${ORIGIN}/posts/original` } })],
+      pages: [page('about', { seo: { canonical: `${ORIGIN}/company` } })],
+    });
+    expect(locs(entries)).toStrictEqual([]);
+  });
+
+  it('keeps an item whose canonical is its own URL, however it is spelled', () => {
+    const entries = sitemapEntries(site(), {
+      articles: [article('self', { seo: { canonical: 'HTTPS://Example.com/posts/self' } })],
+      pages: [page('about', { seo: { canonical: `${ORIGIN}/about` } })],
+    });
+    expect(locs(entries)).toStrictEqual([`${ORIGIN}/posts/self`, `${ORIGIN}/about`]);
+  });
+
+  it('still counts a syndicated article toward its term archives', () => {
+    const entries = sitemapEntries(site(), {
+      articles: [
+        article('syn', {
+          tagIds: ['t1'],
+          updatedAt: '2026-12-05T00:00:00.000Z',
+          seo: { canonical: 'https://news.example.com/story' },
+        }),
+      ],
+      tags: [tag('t1')],
+    });
+    expect(entries).toStrictEqual([
+      { loc: `${ORIGIN}/tag/t1`, lastmod: '2026-12-05T00:00:00.000Z' },
+    ]);
+  });
+});

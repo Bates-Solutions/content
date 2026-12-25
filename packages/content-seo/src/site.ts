@@ -116,12 +116,64 @@ export interface Listable {
 }
 
 /**
- * True when an item belongs in sitemaps and feeds: published, not marked
- * `seo.noindex`, and with a page of its own (not a link article; see
- * content-core's `hasPage`).
+ * True when an item belongs in feeds: published, not marked `seo.noindex`,
+ * and with a page of its own (not a link article; see content-core's
+ * `hasPage`). A sitemap also needs {@link isOwnCanonical}.
  */
 export function isListed(item: Listable): boolean {
   return item.status === 'published' && item.seo?.noindex !== true && hasPage(item);
+}
+
+/** The part of an article or page the canonical override reads. */
+export interface CanonicalSource {
+  seo?: Seo | undefined;
+}
+
+/**
+ * An item's canonical URL: its `seo.canonical` override when set, else `url`
+ * (its page on this site). `url` is checked with {@link siteUrl} either way,
+ * so a bad page URL throws even when the override hides it. The override is
+ * not held to the site's origin: pointing elsewhere is what it is for. An
+ * override naming the item's own page in another spelling (see
+ * {@link isOwnCanonical}) gives `url`, so the head and the sitemap agree.
+ */
+export function canonicalUrl(
+  site: Pick<SiteConfig, 'origin'>,
+  item: CanonicalSource,
+  url: string
+): string {
+  const own = siteUrl(site, url);
+  const canonical = item.seo?.canonical;
+  return canonical === undefined || isOwnCanonical(item, own) ? own : canonical;
+}
+
+/**
+ * True when an item's canonical URL is its own page, `url`: no override, or
+ * one naming the same URL. The scheme and host are compared ignoring case and
+ * an explicit `:443`, and an empty path counts as `/`, so
+ * `HTTPS://Example.com` matches `https://example.com/`; the path and query
+ * must match exactly. Only such items belong in a sitemap.
+ */
+export function isOwnCanonical(item: CanonicalSource, url: string): boolean {
+  const canonical = item.seo?.canonical;
+  if (canonical === undefined) return true;
+  const a = comparable(canonical);
+  return a !== undefined && a === comparable(url);
+}
+
+/** Scheme and authority of an absolute URL, then everything after them. */
+const URL_PARTS = /^([a-z][a-z\d+.-]*:\/\/[^/?#]*)(.*)$/is;
+
+/**
+ * A URL with its scheme and host lower-cased, a default https port dropped
+ * and an empty path written as `/`; undefined when it isn't absolute.
+ * Hand-rolled rather than `new URL`, which content-seo can't assume exists.
+ */
+function comparable(url: string): string | undefined {
+  const [, authority = '', rest = ''] = URL_PARTS.exec(url) ?? [];
+  if (authority === '') return undefined;
+  const origin = authority.toLowerCase().replace(/^(https:\/\/[^/]*):443$/, '$1');
+  return origin + (rest === '' || !rest.startsWith('/') ? `/${rest}` : rest);
 }
 
 /** The fields the title, description and image fallbacks read. */

@@ -120,3 +120,11 @@ describe('feedArticles', () => {
     }
   );
 });
+
+describe('feedArticles with seo.canonical', () => {
+  it('keeps syndicated articles: feeds are for readers', async () => {
+    const syndicated = article('syn', { seo: { canonical: 'https://news.example.com/story' } });
+    const result = await feedArticles(source([[syndicated]]));
+    expect(ids(result)).toEqual(['syn']);
+  });
+});
