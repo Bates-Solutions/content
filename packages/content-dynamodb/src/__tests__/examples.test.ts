@@ -143,7 +143,7 @@ describe.skipIf(endpoint === undefined)('README examples', () => {
       updatedAt: published,
       publishedAt: published,
     };
-    const [outcome] = await importItems(articles, [dated]);
+    const [outcome] = await importItems(articles, [dated], now);
     if (outcome?.result !== 'created') throw new Error(outcome?.result);
     const r = await articles.update(
       'p1',
@@ -169,7 +169,9 @@ describe.skipIf(endpoint === undefined)('README examples', () => {
     expect(first.ok && first.value.item).toMatchObject({ ...link, status: 301 });
 
     // Running the import again skips the item, and stores the redirect unchanged.
-    expect(await importItems(articles, [dated])).toMatchObject([{ id: 'p1', result: 'skipped' }]);
+    expect(await importItems(articles, [dated], now)).toMatchObject([
+      { id: 'p1', result: 'skipped' },
+    ]);
     const again = await redirects.put(link, now);
     expect(again.ok && again.value.item).toMatchObject({ ...link, status: 301 });
 

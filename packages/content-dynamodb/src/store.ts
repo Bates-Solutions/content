@@ -209,14 +209,18 @@ export interface ItemRepository<T, N, C> {
    * given, in any status, with its own `createdAt`, `updatedAt`, `publishedAt`
    * and `scheduledFor`, and claims its slug, in one transaction as `create`
    * does. Times are stored in UTC. The workflow fields must be a state the
-   * workflow could reach (content-core's `checkWorkflowState`), or the result
-   * is `invalid`. A live item with the id is `exists`: an import never
-   * overwrites, so a re-run skips what already landed. A `scheduled` item
-   * whose time has passed is published by the next `publishDue`.
+   * workflow could reach by `now` (content-core's `checkWorkflowState`), or the
+   * result is `invalid`: a `publishedAt` after `now` is refused, so import a
+   * post still to come as `scheduled`. A `scheduled` item whose time has passed
+   * is published by the next `publishDue`.
+   *
+   * An import never overwrites, and never brings back what was removed: an id
+   * held by an item, or by one removed since, is `exists`. A re-run skips what
+   * already landed, and leaves out what was deleted after it did.
    *
    * Not for everyday writes: it skips the workflow's role checks.
    */
-  importItem(item: T): Promise<StoreResult<Stored<T>>>;
+  importItem(item: T, now: string): Promise<StoreResult<Stored<T>>>;
   /** Read by id, strongly consistent unless `options.consistent` is false. */
   get(id: string, options?: ReadOptions): Promise<Stored<T> | undefined>;
   /** Changes content fields; moves the slug claim when the slug (or a page's parent) changes. */
@@ -555,10 +559,13 @@ function repository<T extends Item, N extends object, C extends object>(
     return { ok: true, value: { ...found, token: tokenOf(rec) } };
   }
 
-  /** Writes a new item and claims its slug, in one transaction. */
-  async function insert(item: T): Promise<StoreResult<Stored<T>>> {
+  /**
+   * Writes a new item and claims its slug, in one transaction. `reuse` lets a
+   * removed item's id be taken again, as `create` does; an import doesn't.
+   */
+  async function insert(item: T, reuse: boolean): Promise<StoreResult<Stored<T>>> {
     const prior = await read(item.id);
-    if (live(prior) !== undefined) return fail('exists');
+    if ((reuse ? live(prior) : prior) !== undefined) return fail('exists');
     // An id used before carries on from the removed item's revisions.
     const { condition, rev } = vacant(names, prior);
     const token = newToken();
@@ -593,10 +600,11 @@ function repository<T extends Item, N extends object, C extends object>(
         scheduledFor: undefined,
         publishedAt: undefined,
       });
-      return parsed.ok ? insert(parsed.value) : parsed;
+      return parsed.ok ? insert(parsed.value, true) : parsed;
     },
 
-    async importItem(input) {
+    async importItem(input, now) {
+      const at = utc(now);
       // Stored times are UTC, as the store's own writes are, so they sort as text.
       const times: Record<string, unknown> = {};
       for (const field of TIMES) {
@@ -606,9 +614,9 @@ function repository<T extends Item, N extends object, C extends object>(
       }
       const parsed = parse({ ...input, ...times });
       if (!parsed.ok) return parsed;
-      const issues = checkWorkflowState(workflowOf(parsed.value));
+      const issues = checkWorkflowState(workflowOf(parsed.value), at);
       if (issues.length > 0) return { ok: false, error: 'invalid', issues };
-      return insert(parsed.value);
+      return insert(parsed.value, false);
     },
 
     get,

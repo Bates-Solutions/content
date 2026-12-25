@@ -2,7 +2,7 @@ import type { Stored, StoreResult } from './store.js';
 
 /** What {@link importItems} needs: `store.articles` or `store.pages`. */
 export interface Importer<T> {
-  importItem(item: T): Promise<StoreResult<Stored<T>>>;
+  importItem(item: T, now: string): Promise<StoreResult<Stored<T>>>;
 }
 
 export interface ImportOptions {
@@ -16,7 +16,7 @@ export type ImportFailure<T> = Exclude<StoreResult<Stored<T>>, { ok: true }>;
 /** What happened to one item, in the order the items were given. */
 export type ImportOutcome<T> =
   | { index: number; id: string | undefined; result: 'created'; value: Stored<T> }
-  /** An item with the id was already there (`exists`), so it was left as it is. */
+  /** The id was taken (`exists`), by an item or by one removed since, so nothing was written. */
   | { index: number; id: string | undefined; result: 'skipped' }
   /** The store refused the item: `invalid`, `slug_taken`, `term_missing` and so on. */
   | { index: number; id: string | undefined; result: 'failed'; failure: ImportFailure<T> }
@@ -30,7 +30,8 @@ const MAX_CONCURRENCY = 25;
  * Imports items through `repository.importItem`, a few at a time, and reports
  * each one. It never stops part-way: an item that fails or throws is
  * reported, and the rest are still written. Run it again after fixing the
- * failures: items already imported come back `skipped`.
+ * failures: items already imported, and items removed since, come back
+ * `skipped`. `now` is passed to each `importItem`.
  *
  * Articles may only reference terms that exist, so import authors, categories
  * and tags first.
@@ -38,6 +39,7 @@ const MAX_CONCURRENCY = 25;
 export async function importItems<T>(
   repository: Importer<T>,
   items: readonly T[],
+  now: string,
   options: ImportOptions = {}
 ): Promise<ImportOutcome<T>[]> {
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
@@ -52,7 +54,7 @@ export async function importItems<T>(
       const item = items[index] as T;
       const id = idOf(item);
       try {
-        const written = await repository.importItem(item);
+        const written = await repository.importItem(item, now);
         outcomes[index] = written.ok
           ? { index, id, result: 'created', value: written.value }
           : written.error === 'exists'

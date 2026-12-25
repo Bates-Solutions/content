@@ -237,16 +237,17 @@ A site moving its posts in from elsewhere keeps their dates and old URLs:
 
 1. **Terms first**, parents before children: authors, then categories from the top down, then
    tags. Keep the old ids if they are stable; ids are never shown in URLs.
-2. **Articles and pages** go in with `importItem`, which writes an item as it stood: in any
-   status, with its own `createdAt`, `updatedAt`, `publishedAt` and `scheduledFor`, and its slug
+2. **Articles and pages** go in with `importItem(item, now)`, which writes an item as it stood: in
+   any status, with its own `createdAt`, `updatedAt`, `publishedAt` and `scheduledFor`, and its slug
    claim and term memberships, in one transaction. Times in any offset are stored in UTC. It skips
    the workflow's role checks, so keep it to migration scripts.
    - The workflow fields must be a state the workflow could reach (content-core's
      `checkWorkflowState`): a `published` item needs `publishedAt`, a `scheduled` one needs
-     `scheduledFor`, and no other status has a `scheduledFor`. Anything else is `invalid`.
+     `scheduledFor`, no other status has a `scheduledFor`, and no `publishedAt` is after `now`
+     (import a post still to come as `scheduled`). Anything else is `invalid`.
    - A `scheduled` item whose time has passed is published by the next `publishDue`, dated at its
      scheduled time.
-   - `importItems(store.articles, items)` (or `store.pages`) imports a list, 4 at a time by
+   - `importItems(store.articles, items, now)` (or `store.pages`) imports a list, 4 at a time by
      default (`concurrency`, 1 to 25), and reports each item as `created`, `skipped` (the id is
      already there), `failed` (with the store's error, such as `slug_taken`, `term_missing` or
      `invalid` and its issues) or `threw`. It never stops part-way.
@@ -256,8 +257,9 @@ A site moving its posts in from elsewhere keeps their dates and old URLs:
 4. **Other old URLs** become path redirects: a different URL shape (`/news/2019/05/x`), a query
    link (`/?p=123`), or a post that was merged into another. Point each at the item's current URL,
    never at one of its old slugs: the slug redirect would send it back, and the browser loops.
-5. **Run it again safely.** `importItem` never overwrites: an id already there is `exists`, which
-   `importItems` reports as `skipped`. A second `put` of the same redirect stores it unchanged.
+5. **Run it again safely.** `importItem` never overwrites, and never brings back an item removed
+   since an earlier run: an id taken by either is `exists`, which `importItems` reports as
+   `skipped`. A second `put` of the same redirect stores it unchanged.
 
 With content-tiptap's `htmlToBody` (see its "Importing HTML") converting each post's HTML, and
 posts that lost something held back for a look:
@@ -266,9 +268,18 @@ posts that lost something held back for a look:
 import { importItems } from '@bates-solutions/content-dynamodb';
 import { htmlToBody } from '@bates-solutions/content-tiptap/import';
 
+const now = new Date().toISOString();
 const ready = [];
 for (const old of oldPosts) {
-  const { body, warnings } = htmlToBody(old.html, { parser });
+  let converted;
+  try {
+    converted = htmlToBody(old.html, { parser });
+  } catch (error) {
+    // A TypeError: HTML no body can hold. Hold the post back rather than stop the import.
+    console.error(old.slug, error);
+    continue;
+  }
+  const { body, warnings } = converted;
   if (warnings.length > 0) {
     console.warn(
       old.slug,
@@ -292,7 +303,7 @@ for (const old of oldPosts) {
   });
 }
 
-for (const outcome of await importItems(store.articles, ready)) {
+for (const outcome of await importItems(store.articles, ready, now)) {
   if (outcome.result === 'failed') console.error(outcome.id, outcome.failure);
   if (outcome.result === 'threw') console.error(outcome.id, outcome.error);
 }
