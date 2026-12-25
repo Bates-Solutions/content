@@ -241,3 +241,38 @@ describe('checkWorkflowState', () => {
     ).toStrictEqual([]);
   });
 });
+
+describe('checkWorkflowState with now', () => {
+  const owner = { ownerId: 'a-1' };
+  const future = "publishedAt can't be after now: import an item still to come as scheduled";
+
+  it('refuses a publishedAt after now, on any status', () => {
+    for (const status of ['draft', 'published', 'archived'] as const) {
+      expect(checkWorkflowState({ ...owner, status, publishedAt: LATER }, NOW)).toStrictEqual([
+        { path: ['publishedAt'], message: future },
+      ]);
+    }
+  });
+
+  it('accepts a publishedAt at or before now, and a scheduledFor after it', () => {
+    expect(
+      checkWorkflowState({ ...owner, status: 'published', publishedAt: NOW }, NOW)
+    ).toStrictEqual([]);
+    expect(
+      checkWorkflowState({ ...owner, status: 'scheduled', scheduledFor: LATER }, NOW)
+    ).toStrictEqual([]);
+  });
+
+  it('compares in UTC, and throws on a now without an offset', () => {
+    // 13:00+02:00 is 11:00Z, before NOW (12:00Z).
+    expect(
+      checkWorkflowState(
+        { ...owner, status: 'published', publishedAt: '2026-12-09T13:00:00+02:00' },
+        NOW
+      )
+    ).toStrictEqual([]);
+    expect(() =>
+      checkWorkflowState({ ...owner, status: 'published', publishedAt: NOW }, '2026-12-09T12:00')
+    ).toThrow(RangeError);
+  });
+});
