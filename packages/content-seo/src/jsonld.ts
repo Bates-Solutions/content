@@ -87,7 +87,8 @@ function publisher(site: SiteConfig): JsonLd {
  * An article's JSON-LD: headline, description and image from the shared
  * fallbacks, authors as `Person` (with `url` when the site has author pages),
  * dates in UTC, the site as publisher, and the article's canonical URL (its
- * `seo.canonical`, else its page) as `url` and `mainEntityOfPage`. Dates without an offset throw a `RangeError`.
+ * `seo.canonical` unless it names its own page, else that page) as `url` and
+ * `mainEntityOfPage`. Dates without an offset throw a `RangeError`.
  */
 export function articleJsonLd(options: ArticleJsonLdOptions): JsonLd {
   const { site, article } = options;

@@ -45,7 +45,7 @@ const site: SiteConfig = {
 
 `ancestors` are an item's parents, root first, for nested paths such as `/about/team`.
 
-An item is **listed** (in sitemaps and feeds) when it is published and not marked `seo.noindex`. `isListed` applies that rule; `seoTitle`, `seoDescription` and `seoImage` apply the
+An item is **listed** (in feeds, and in sitemaps when its canonical URL is its own page) when it is published and not marked `seo.noindex`. `isListed` applies that rule; `seoTitle`, `seoDescription` and `seoImage` apply the
 fallbacks every generator shares: the item's SEO override, then its own field, then the site default.
 
 ## Sitemaps

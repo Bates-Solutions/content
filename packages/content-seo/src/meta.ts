@@ -21,7 +21,7 @@ export type MetaTag = { property: string; content: string } | { name: string; co
 export interface HeadMeta {
   /** For `<title>`. */
   title: string;
-  /** For `<link rel="canonical">`: the item's `seo.canonical` when set, else `url`. */
+  /** For `<link rel="canonical">`: see `canonicalUrl` (the override, else `url`). */
   canonical: string;
   /** For `<meta name="description">`, when there is one. */
   description?: string;

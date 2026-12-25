@@ -116,9 +116,9 @@ export interface Listable {
 }
 
 /**
- * True when an item belongs in sitemaps and feeds: published, not marked
- * `seo.noindex`, and with a page of its own (not a link article; see
- * content-core's `hasPage`).
+ * True when an item belongs in feeds: published, not marked `seo.noindex`,
+ * and with a page of its own (not a link article; see content-core's
+ * `hasPage`). A sitemap also needs {@link isOwnCanonical}.
  */
 export function isListed(item: Listable): boolean {
   return item.status === 'published' && item.seo?.noindex !== true && hasPage(item);
