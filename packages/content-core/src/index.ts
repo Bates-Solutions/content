@@ -21,6 +21,6 @@ export {
   categoryAncestors,
   checkCategoryParent,
 } from './taxonomy.js';
-export { MAX_SLUG_LENGTH, isValidSlug, slugify } from './slug.js';
+export { MAX_SLUG_LENGTH, type SlugifyOptions, isValidSlug, slugify } from './slug.js';
 export * from './workflow.js';
 export { requireUtcTimestamp, toUtcTimestamp } from './time.js';
