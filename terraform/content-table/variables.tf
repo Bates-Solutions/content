@@ -40,7 +40,7 @@ variable "key_names" {
       [var.key_names.pk, var.key_names.sk, var.key_names.gsi1pk, var.key_names.gsi1sk],
       [
         "articleId", "authorIds", "avatar", "bio", "body", "categoryIds", "createdAt", "description",
-        "excerpt", "externalUrl", "featuredImage", "fields", "from", "id", "incarnation", "kind",
+        "excerpt", "externalUrl", "featuredImage", "fields", "from", "id", "incarnation", "keptRevs", "kind",
         "name", "order",
         "ownerId", "parentId", "publishedAt", "refVersion", "removed", "retired", "rev",
         "scheduledFor", "seo", "slug", "status", "tagIds", "title", "to", "updatedAt", "userId",
