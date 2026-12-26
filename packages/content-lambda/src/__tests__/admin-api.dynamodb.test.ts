@@ -116,6 +116,51 @@ describe.skipIf(endpoint === undefined)('admin API (DynamoDB Local)', () => {
     expect(events).toEqual(['published article:post:published', 'unpublished article:post:draft']);
   });
 
+  it('pages a list of several statuses and an author list with their cursors', async () => {
+    for (const [i, id] of ['l1', 'l2', 'l3'].entries()) {
+      const created = await call('ed', 'POST', '/articles', {
+        id,
+        slug: id,
+        title: id,
+        body,
+        authorIds: ['au-1'],
+        categoryIds: [],
+        tagIds: [],
+      });
+      if (i === 1) {
+        await call('ed', 'POST', `/articles/${id}/actions`, {
+          rev: created.rev,
+          action: { type: 'submit' },
+        });
+      }
+    }
+    async function every(query: Record<string, string>): Promise<string[]> {
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const response = await api.handle({
+          method: 'GET',
+          path: '/articles',
+          query: { ...query, limit: '1', ...(cursor === undefined ? {} : { cursor }) },
+          headers: { 'x-actor': 'ed' },
+          body: undefined,
+        });
+        expect(response.status).toBe(200);
+        const page = JSON.parse(response.body ?? '{}') as {
+          items: { item: { id: string } }[];
+          cursor?: string;
+        };
+        seen.push(...page.items.map((entry) => entry.item.id));
+        cursor = page.cursor;
+      } while (cursor !== undefined && seen.length < 10);
+      return seen;
+    }
+    expect((await every({ status: 'draft,in_review' })).filter((id) => id.startsWith('l'))).toEqual(
+      ['l3', 'l2', 'l1']
+    );
+    expect(await every({ author: 'au-1', status: 'draft' })).toEqual(['l3', 'l1']);
+  });
+
   it('refuses a stale rev on update, and a term that does not exist', async () => {
     const created = await call('ed', 'POST', '/pages', {
       id: 'about',

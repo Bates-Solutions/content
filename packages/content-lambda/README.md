@@ -142,7 +142,7 @@ or another server. CORS is left to API Gateway.
 
 - **Lists.** `status` is one status or a comma list, merged newest first (a lone `scheduled` is
   soonest first). `author` lists the articles of that author, in every status unless `status`
-  narrows them; pages have no authors (400). Either `status` or `author` is required, and an
+  narrows them, always newest first, `scheduled` included; pages have no authors (400). Either `status` or `author` is required, and an
   unknown status is 400.
 - **Revisions.** Every write sends the `rev` it read, in the body (the query for `DELETE`) or as
   `If-Match`. A stale one is 409 and never overwrites; a missing one is 428.
