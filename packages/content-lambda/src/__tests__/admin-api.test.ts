@@ -685,9 +685,9 @@ describe('createAdminApi: history', () => {
       400
     );
 
+    // If-Match alone, with no body.
     const restored = await call('au', 'POST', path, undefined, {
       headers: { 'if-match': `"${String(now)}"` },
-      body: '{}',
     });
     expect(restored.status).toBe(200);
     expect(restored.body).toMatchObject({ rev: now + 1, item: { title: 'a1', status: 'draft' } });

@@ -163,7 +163,7 @@ or another server. CORS is left to API Gateway.
   remove any item, and authors and contributors only their own drafts.
 - **History.** Each `PATCH` keeps the version it replaces (see content-dynamodb's "Item
   history"). Anyone signed in may list and read versions, as with items. A restore is a content
-  change: the body's `rev` (or `If-Match`) is the item's current revision, only those who may edit
+  change: the body's `rev` (or `If-Match`, with no body needed) is the item's current revision, only those who may edit
   the item may do it, and it is refused as a `PATCH` would be. A version not kept is 404, and a
   path `{rev}` that isn't a whole number from 1 is 400.
 - **Events.** `publish` fires `published`; `unpublish`, or `archive` from published, fires

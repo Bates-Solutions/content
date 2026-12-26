@@ -294,7 +294,11 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
   ): Promise<AdminResponse> {
     const from = versionOf(param);
     if (from === undefined) return problem(400, 'bad_request', 'rev must be a whole number');
-    const body = readJsonObject(request, maxBodyBytes);
+    // The body is optional: `If-Match` alone carries the rev.
+    const body =
+      (request.body ?? '') === ''
+        ? { ok: true as const, value: {} as Record<string, unknown> }
+        : readJsonObject(request, maxBodyBytes);
     if (!body.ok) return body.response;
     const rev = revisionOf(request, body.value['rev']);
     if (typeof rev !== 'number') return rev;
