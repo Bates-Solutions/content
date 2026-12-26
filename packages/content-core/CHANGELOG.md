@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.6](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.5...content-core-v0.2.6) (2026-12-26)
+
+
+### Features
+
+* **content-core:** let slugify take a fallback and a host transliterator for titles with no Latin letters ([9d4bb19](https://github.com/Bates-Solutions/content/commit/9d4bb190dbc3ce120d361c3ba420e55e01822942))
+
+### Upgrading
+
+* **content-core:** `slugify` now takes options as its second argument, so `titles.map(slugify)` no longer type-checks (`map` passes the index there). Write `titles.map((title) => slugify(title))`.
+
 ## [0.2.5](https://github.com/Bates-Solutions/content/compare/content-core-v0.2.4...content-core-v0.2.5) (2026-12-25)
 
 
