@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.6](https://github.com/Bates-Solutions/content/compare/content-lambda-v0.1.5...content-lambda-v0.1.6) (2026-12-26)
+
+
+### Features
+
+* **content-lambda:** take a comma list of statuses and an author on the admin list route ([aa3db44](https://github.com/Bates-Solutions/content/commit/aa3db44865c654a49d494351c7a457ab802e1fa9))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @bates-solutions/content-dynamodb bumped from ^0.6.7 to ^0.6.8
+
 ## [0.1.5](https://github.com/Bates-Solutions/content/compare/content-lambda-v0.1.4...content-lambda-v0.1.5) (2026-12-26)
 
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.8](https://github.com/Bates-Solutions/content/compare/content-dynamodb-v0.6.7...content-dynamodb-v0.6.8) (2026-12-26)
+
+
+### Features
+
+* **content-dynamodb:** list several statuses at once and an author's articles in any status ([30b1903](https://github.com/Bates-Solutions/content/commit/30b1903ccd373038aaffeb2f15fe4a8bfae9fbc9))
+
+
+### Upgrading
+
+* **content-dynamodb:** author index entries are now kept in every status. Once every writer runs 0.6.8, call `store.articles.reindexAuthorMemberships()` once, and again while `conflicts` is not empty, so `listByAuthor` finds articles saved by 0.6.7 or earlier. Saving an unpublished article now also writes one index entry per author, in a transaction.
+
 ## [0.6.7](https://github.com/Bates-Solutions/content/compare/content-dynamodb-v0.6.6...content-dynamodb-v0.6.7) (2026-12-26)
 
 
