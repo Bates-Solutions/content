@@ -819,7 +819,7 @@ function repository<T extends Item, N extends object, C extends object>(
     },
 
     async history(id, options = {}) {
-      const rec = live(await read(id, false));
+      const rec = live(await read(id));
       return rec === undefined ? { items: [] } : historyPage(ctx, kind, id, tokenOf(rec), options);
     },
 

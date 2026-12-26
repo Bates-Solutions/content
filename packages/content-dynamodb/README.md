@@ -529,6 +529,15 @@ see content-lambda's "Scheduled publishing".
 The repo's [`terraform/content-table`](../../terraform/content-table) module creates the table and
 outputs an IAM policy for each of these processes.
 
+## Upgrading to item history
+
+History is on by default, and only this version keeps the list of kept versions (`keptRevs`) on
+each item. A writer still on an earlier version that edits an item drops that list, and the
+versions it named are then never pruned or removed. So deploy with `history: { keep: 0 }` first,
+and turn history on once every process that writes the table (admin API, publish runner, import
+tools) runs this version. A reader on an earlier version shows `keptRevs` as an extra field on
+items with history.
+
 ## Upgrading from 0.6.7 or earlier
 
 Author lists need an index entry for each author of an unpublished article, which 0.6.7 and

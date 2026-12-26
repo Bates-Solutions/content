@@ -149,6 +149,7 @@ export async function historyPage(
       },
       ExpressionAttributeValues: { ':pk': partition, ...same.values },
       ScanIndexForward: false,
+      ConsistentRead: true,
       Limit: limitOf(options.limit, 20),
       ExclusiveStartKey: start,
     })
