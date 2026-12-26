@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.7](https://github.com/Bates-Solutions/content/compare/content-dynamodb-v0.6.6...content-dynamodb-v0.6.7) (2026-12-26)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @bates-solutions/content-core bumped from ^0.2.5 to ^0.2.6
+
 ## [0.6.6](https://github.com/Bates-Solutions/content/compare/content-dynamodb-v0.6.5...content-dynamodb-v0.6.6) (2026-12-25)
 
 

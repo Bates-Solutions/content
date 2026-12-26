@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.6](https://github.com/Bates-Solutions/content/compare/content-seo-v0.3.5...content-seo-v0.3.6) (2026-12-26)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @bates-solutions/content-core bumped from ^0.2.5 to ^0.2.6
+
 ## [0.3.5](https://github.com/Bates-Solutions/content/compare/content-seo-v0.3.4...content-seo-v0.3.5) (2026-12-25)
 
 
