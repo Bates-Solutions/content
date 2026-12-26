@@ -53,6 +53,37 @@ async function act(
   expect(result.ok).toBe(true);
 }
 
+/**
+ * A store on `prefix` whose client runs `between` before each of its first
+ * `times` transactions: another writer landing between a read and a write.
+ */
+function racing(prefix: string, between: () => Promise<unknown>, times = 1): ContentStore {
+  const real = documentClient();
+  let left = times;
+  const client = {
+    send: async (command: unknown) => {
+      if (left > 0 && command instanceof TransactWriteCommand) {
+        left -= 1;
+        await between();
+      }
+      return real.send(command as PutCommand);
+    },
+  } as unknown as DynamoDBDocumentClient;
+  return createContentStore({ client, tableName, prefix });
+}
+
+/** Removes the index keys from an article's author entry, as 0.6.7 and earlier wrote it. */
+async function unindex(prefix: string, id: string): Promise<void> {
+  const names = DEFAULT_KEY_NAMES;
+  const key = membershipKey(prefix, 'author', 'au-1', id);
+  await documentClient().send(
+    new PutCommand({
+      TableName: tableName,
+      Item: { [names.pk]: key.pk, [names.sk]: key.sk, kind: 'membership', articleId: id },
+    })
+  );
+}
+
 /** Every id of a list, read `limit` at a time, with the pages' sizes. */
 async function all(
   read: (cursor: string | undefined) => Promise<ListPage<{ id: string }>>
@@ -301,38 +332,68 @@ describe.skipIf(endpoint === undefined)(
         const s = await store(prefix);
         await s.articles.create(article('s3'), T1);
         await act(s, 's3', { type: 'schedule', at: LATER }, T2);
-        const names = DEFAULT_KEY_NAMES;
-        const key = membershipKey(prefix, 'author', 'au-1', 's3');
-        await documentClient().send(
-          new PutCommand({
-            TableName: tableName,
-            Item: { [names.pk]: key.pk, [names.sk]: key.sk, kind: 'membership', articleId: 's3' },
-          })
-        );
+        await unindex(prefix, 's3');
         // Another editor changes the title just before the reindex writes.
-        const real = documentClient();
-        let between: (() => Promise<unknown>) | undefined = async () => {
+        const edit = async () => {
           const current = await s.articles.get('s3');
           expect(
             (await s.articles.update('s3', current?.rev ?? 0, { title: 'Edited' }, T3)).ok
           ).toBe(true);
         };
-        const client = {
-          send: async (command: unknown) => {
-            if (between !== undefined && command instanceof TransactWriteCommand) {
-              const run = between;
-              between = undefined;
-              await run();
-            }
-            return real.send(command as PutCommand);
-          },
-        } as unknown as DynamoDBDocumentClient;
-        const racing = createContentStore({ client, tableName, prefix });
-        expect(await racing.articles.reindexAuthorMemberships()).toEqual({
+        expect(await racing(prefix, edit).articles.reindexAuthorMemberships()).toEqual({
           updated: 1,
           conflicts: [],
         });
         expect(ids(await s.articles.listByAuthor('au-1'))).toEqual(['s3']);
+      });
+
+      it('reports an article that changes before every try, and gets it on the next run', async () => {
+        const prefix = `lists${String(++n)}`;
+        const s = await store(prefix);
+        await s.articles.create(article('s3'), T1);
+        await act(s, 's3', { type: 'schedule', at: LATER }, T2);
+        await unindex(prefix, 's3');
+        let edits = 0;
+        const edit = async () => {
+          const current = await s.articles.get('s3');
+          edits += 1;
+          await s.articles.update('s3', current?.rev ?? 0, { title: `Edit ${String(edits)}` }, T3);
+        };
+        expect(await racing(prefix, edit, 3).articles.reindexAuthorMemberships()).toEqual({
+          updated: 0,
+          conflicts: ['s3'],
+        });
+        expect(ids(await s.articles.listByAuthor('au-1'))).toEqual([]);
+        expect(await s.articles.reindexAuthorMemberships()).toEqual({ updated: 1, conflicts: [] });
+        expect(ids(await s.articles.listByAuthor('au-1'))).toEqual(['s3']);
+      });
+
+      it('skips an article removed or published before its write', async () => {
+        const prefix = `lists${String(++n)}`;
+        const s = await store(prefix);
+        await s.articles.create(article('d0'), T0);
+        await unindex(prefix, 'd0');
+        const remove = async () => {
+          const current = await s.articles.get('d0');
+          expect((await s.articles.remove('d0', current?.rev ?? 0)).ok).toBe(true);
+        };
+        expect(await racing(prefix, remove).articles.reindexAuthorMemberships()).toEqual({
+          updated: 0,
+          conflicts: [],
+        });
+        expect(ids(await s.articles.listByAuthor('au-1'))).toEqual([]);
+
+        await s.articles.create(article('s3'), T1);
+        await act(s, 's3', { type: 'schedule', at: LATER }, T2);
+        await unindex(prefix, 's3');
+        const publish = () => act(s, 's3', { type: 'publish' }, T3);
+        expect(await racing(prefix, publish).articles.reindexAuthorMemberships()).toEqual({
+          updated: 0,
+          conflicts: [],
+        });
+        expect(ids(await s.articles.listByAuthor('au-1', { statuses: ['published'] }))).toEqual([
+          's3',
+        ]);
       });
     });
   }
