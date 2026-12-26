@@ -213,7 +213,7 @@ export interface AuthorListOptions extends ListOptions {
 export interface ReindexResult {
   /** Articles whose author memberships were rewritten. */
   updated: number;
-  /** Ids of articles saved while it ran: their save wrote the entries, so they were skipped. */
+  /** Ids of articles that changed on every try while it ran: run it again for them. */
   conflicts: string[];
 }
 

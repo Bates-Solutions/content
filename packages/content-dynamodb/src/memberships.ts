@@ -1,4 +1,4 @@
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { Article, ContentStatus } from '@bates-solutions/content-core';
 import {
   archivePartition,
@@ -245,12 +245,19 @@ export async function listByAuthor<T extends Article>(
 /** The statuses whose author memberships were not indexed before every status was. */
 const UNINDEXED: readonly ContentStatus[] = ['draft', 'in_review', 'scheduled', 'archived'];
 
+/** How often the reindex tries an article that keeps changing under it. */
+const REINDEX_TRIES = 3;
+
 /**
  * Writes the by-author index entries of unpublished articles saved before
  * author memberships were indexed in every status. Each article's memberships
- * are rewritten in a transaction that checks the article's revision, so an
- * article saved meanwhile is left alone (its save wrote them) and reported in
- * `conflicts`; running it again is safe.
+ * are rewritten in a transaction that checks the article's revision. An
+ * article saved meanwhile is read again and retried: its save need not have
+ * written the entries, since a save leaves them alone when their keys don't
+ * change (a scheduled or archived article's title edit, say). One removed or
+ * published meanwhile is skipped, as its save handled the entries. Ids still
+ * changing after {@link REINDEX_TRIES} tries are reported in `conflicts`;
+ * running it again is safe.
  */
 export async function reindexAuthorMemberships(ctx: Context): Promise<ReindexResult> {
   const { client, table, prefix, names } = ctx;
@@ -270,31 +277,45 @@ export async function reindexAuthorMemberships(ctx: Context): Promise<ReindexRes
         })
       );
       for (const rec of out.Items ?? []) {
-        const article = rec as unknown as Article;
-        if (article.authorIds.length === 0) continue;
-        const written = await transact(client, [
-          {
-            write: {
-              ConditionCheck: {
-                TableName: table,
-                Key: keyFor(names, itemKey(prefix, 'article', article.id)),
-                ...revIs(Number(rec['rev'])),
-              },
-            },
-            onFail: 'conflict',
-          },
-          ...article.authorIds.map((authorId): Step => ({
-            write: {
-              Put: { TableName: table, Item: membership(ctx, article, 'author', authorId) },
-            },
-            onFail: 'conflict',
-          })),
-        ]);
-        if (written.ok) result.updated += 1;
-        else result.conflicts.push(article.id);
+        const id = String(rec['id']);
+        const outcome = await reindexOne(ctx, id, rec);
+        if (outcome === 'updated') result.updated += 1;
+        else if (outcome === 'conflict') result.conflicts.push(id);
       }
       start = out.LastEvaluatedKey;
     } while (start !== undefined);
   }
   return result;
+}
+
+/** One article's author entries, retried with a fresh read while it keeps changing. */
+async function reindexOne(
+  ctx: Context,
+  id: string,
+  first: Record<string, unknown>
+): Promise<'updated' | 'skipped' | 'conflict'> {
+  const { client, table, prefix, names } = ctx;
+  const key = keyFor(names, itemKey(prefix, 'article', id));
+  let rec: Record<string, unknown> | undefined = first;
+  for (let tries = 0; tries < REINDEX_TRIES; tries += 1) {
+    if (rec === undefined || isRemoved(rec)) return 'skipped';
+    const article = rec as unknown as Article;
+    if (article.status === 'published' || article.authorIds.length === 0) return 'skipped';
+    const written = await transact(client, [
+      {
+        write: { ConditionCheck: { TableName: table, Key: key, ...revIs(Number(rec['rev'])) } },
+        onFail: 'conflict',
+      },
+      ...article.authorIds.map((authorId): Step => ({
+        write: { Put: { TableName: table, Item: membership(ctx, article, 'author', authorId) } },
+        onFail: 'conflict',
+      })),
+    ]);
+    if (written.ok) return 'updated';
+    const out = await client.send(
+      new GetCommand({ TableName: table, Key: key, ConsistentRead: true })
+    );
+    rec = out.Item;
+  }
+  return 'conflict';
 }

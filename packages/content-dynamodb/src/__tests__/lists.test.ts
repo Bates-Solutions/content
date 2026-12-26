@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { Actor, ContentStatus } from '@bates-solutions/content-core';
 import type { ContentStore, ListPage, NewArticle } from '../index.js';
 import { createContentStore } from '../index.js';
@@ -294,6 +294,45 @@ describe.skipIf(endpoint === undefined)(
         // Running it again changes nothing.
         expect(await s.articles.reindexAuthorMemberships()).toEqual({ updated: 3, conflicts: [] });
         expect(ids(await s.articles.listByAuthor('au-1'))).toEqual(['s3', 'p2', 'r1', 'd0']);
+      });
+
+      it('retries a scheduled article edited while it runs, whose save left its entry alone', async () => {
+        const prefix = `lists${String(++n)}`;
+        const s = await store(prefix);
+        await s.articles.create(article('s3'), T1);
+        await act(s, 's3', { type: 'schedule', at: LATER }, T2);
+        const names = DEFAULT_KEY_NAMES;
+        const key = membershipKey(prefix, 'author', 'au-1', 's3');
+        await documentClient().send(
+          new PutCommand({
+            TableName: tableName,
+            Item: { [names.pk]: key.pk, [names.sk]: key.sk, kind: 'membership', articleId: 's3' },
+          })
+        );
+        // Another editor changes the title just before the reindex writes.
+        const real = documentClient();
+        let between: (() => Promise<unknown>) | undefined = async () => {
+          const current = await s.articles.get('s3');
+          expect(
+            (await s.articles.update('s3', current?.rev ?? 0, { title: 'Edited' }, T3)).ok
+          ).toBe(true);
+        };
+        const client = {
+          send: async (command: unknown) => {
+            if (between !== undefined && command instanceof TransactWriteCommand) {
+              const run = between;
+              between = undefined;
+              await run();
+            }
+            return real.send(command as PutCommand);
+          },
+        } as unknown as DynamoDBDocumentClient;
+        const racing = createContentStore({ client, tableName, prefix });
+        expect(await racing.articles.reindexAuthorMemberships()).toEqual({
+          updated: 1,
+          conflicts: [],
+        });
+        expect(ids(await s.articles.listByAuthor('au-1'))).toEqual(['s3']);
       });
     });
   }

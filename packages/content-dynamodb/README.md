@@ -498,9 +498,10 @@ outputs an IAM policy for each of these processes.
 Author lists need an index entry for each author of an unpublished article, which 0.6.7 and
 earlier didn't write. After every writer runs the new version, call
 `store.articles.reindexAuthorMemberships()` once. It walks the draft, in-review, scheduled and
-archived articles and writes their author entries, each article checked against its `rev`, and
-returns `{ updated, conflicts }`: the ids in `conflicts` changed while it ran and were indexed by
-that save. Running it again is safe. Until it has run, `listByAuthor` misses those articles.
+archived articles and writes their author entries, each article checked against its `rev` and
+read again when a save lands meanwhile. It returns `{ updated, conflicts }`: the ids in
+`conflicts` kept changing through every retry, so run it again until `conflicts` is empty.
+Running it again is safe. Until it has run, `listByAuthor` misses those articles.
 
 ## Upgrading from 0.2 to 0.6
 
