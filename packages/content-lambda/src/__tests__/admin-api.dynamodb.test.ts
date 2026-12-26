@@ -188,4 +188,38 @@ describe.skipIf(endpoint === undefined)('admin API (DynamoDB Local)', () => {
     });
     expect(missing).toMatchObject({ status: 422, error: 'term_missing' });
   });
+
+  it('lists, reads and restores a page version through the store', async () => {
+    const created = await call('ed', 'POST', '/pages', {
+      id: 'team',
+      slug: 'team',
+      title: 'Team',
+      body,
+    });
+    const edited = await call('ed', 'PATCH', '/pages/team', {
+      rev: created.rev,
+      title: 'Our team',
+    });
+    const listed = await call('co', 'GET', '/pages/team/history');
+    expect(listed).toMatchObject({ status: 200, items: [{ rev: created.rev, title: 'Team' }] });
+    const version = await call('co', 'GET', `/pages/team/history/${String(created.rev)}`);
+    expect(version).toMatchObject({ status: 200, rev: created.rev, item: { title: 'Team' } });
+
+    const restored = await call(
+      'ed',
+      'POST',
+      `/pages/team/history/${String(created.rev)}/restore`,
+      {
+        rev: edited.rev,
+      }
+    );
+    expect(restored).toMatchObject({ status: 200, rev: edited.rev + 1, item: { title: 'Team' } });
+    const after = await call('ed', 'GET', '/pages/team/history');
+    expect(after).toMatchObject({
+      items: [
+        { rev: edited.rev, title: 'Our team' },
+        { rev: created.rev, title: 'Team' },
+      ],
+    });
+  });
 });

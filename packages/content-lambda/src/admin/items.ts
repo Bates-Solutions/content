@@ -88,7 +88,10 @@ export function canRemove(actor: Actor, item: Item): boolean {
   return actor.authorId === item.ownerId && item.status === 'draft';
 }
 
-/** The article and page routes: `/{articles|pages}`, `/{kind}/:id` and `/{kind}/:id/actions`. */
+/**
+ * The article and page routes: `/{articles|pages}`, `/{kind}/:id`,
+ * `/{kind}/:id/actions` and the kept versions under `/{kind}/:id/history`.
+ */
 export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] {
   const { store, events, urlFor, maxBodyBytes, log } = options;
   const kinds = [
@@ -123,6 +126,23 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
         method: 'POST',
         pattern: `${one}/actions`,
         handle: (request, { id }, context) => act(repo, tag, id as string, request, context),
+      },
+      {
+        method: 'GET',
+        pattern: `${one}/history`,
+        handle: (request, { id }) =>
+          listPage(request, (options) => repo.history(id as string, options)),
+      },
+      {
+        method: 'GET',
+        pattern: `${one}/history/:rev`,
+        handle: (_request, { id, rev }) => version(repo, id as string, rev as string),
+      },
+      {
+        method: 'POST',
+        pattern: `${one}/history/:rev/restore`,
+        handle: (request, { id, rev }, context) =>
+          restore(repo, tag, id as string, rev as string, request, context),
       },
     ] satisfies Route<RequestContext>[];
   });
@@ -229,17 +249,61 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     if (!canEdit(actor, before.item)) return storeError({ ok: false, error: 'forbidden' });
     const result = await repo.update(id, rev, changes, now);
     if (!result.ok) return storeError(result);
+    await announceEdit(tag, before.item, result.value.item);
+    return json(200, result.value);
+  }
 
-    const after = result.value.item;
-    // An update never changes status, so this is a change to a live item.
-    if (after.status === 'published') {
-      const previousUrl = movedFrom(before.item, after) ? oldUrl(tag(before.item)) : undefined;
-      if (previousUrl !== undefined && events?.urlChanged !== undefined) {
-        await fireEvent('urlChanged', events.urlChanged, [[tag(after), previousUrl]], log);
-      } else {
-        await fireEvent('published', events?.published, [[tag(after)]], log);
-      }
+  /**
+   * The events for a content change to a published item: `urlChanged` when
+   * it moved and the host gives `urlFor`, else `published`. A content change
+   * never changes status, so an item that isn't published has none.
+   */
+  async function announceEdit(
+    tag: (item: Item) => ContentItem,
+    before: Item,
+    after: Item
+  ): Promise<void> {
+    if (after.status !== 'published') return;
+    const previousUrl = movedFrom(before, after) ? oldUrl(tag(before)) : undefined;
+    if (previousUrl !== undefined && events?.urlChanged !== undefined) {
+      await fireEvent('urlChanged', events.urlChanged, [[tag(after), previousUrl]], log);
+    } else {
+      await fireEvent('published', events?.published, [[tag(after)]], log);
     }
+  }
+
+  async function version(repo: Repo, id: string, param: string): Promise<AdminResponse> {
+    const from = versionOf(param);
+    if (from === undefined) return problem(400, 'bad_request', 'rev must be a whole number');
+    const found = await repo.historyAt(id, from);
+    return found === undefined ? storeError({ ok: false, error: 'not_found' }) : json(200, found);
+  }
+
+  /**
+   * Writes the version kept at the path's rev back over the item, for anyone
+   * who may edit it. The body's `rev` (or `If-Match`) is the item's current
+   * revision, as for an update.
+   */
+  async function restore(
+    repo: Repo,
+    tag: (item: Item) => ContentItem,
+    id: string,
+    param: string,
+    request: AdminRequest,
+    { actor, now }: RequestContext
+  ): Promise<AdminResponse> {
+    const from = versionOf(param);
+    if (from === undefined) return problem(400, 'bad_request', 'rev must be a whole number');
+    const body = readJsonObject(request, maxBodyBytes);
+    if (!body.ok) return body.response;
+    const rev = revisionOf(request, body.value['rev']);
+    if (typeof rev !== 'number') return rev;
+    const before = await current(repo, id, rev);
+    if (!before.ok) return before.response;
+    if (!canEdit(actor, before.item)) return storeError({ ok: false, error: 'forbidden' });
+    const result = await repo.restore(id, rev, from, now);
+    if (!result.ok) return storeError(result);
+    await announceEdit(tag, before.item, result.value.item);
     return json(200, result.value);
   }
 
@@ -322,6 +386,12 @@ async function current(
   if (found.rev !== rev)
     return { ok: false, response: storeError({ ok: false, error: 'conflict' }) };
   return { ok: true, item: found.item };
+}
+
+/** A version's rev from the path: a whole number from 1. */
+function versionOf(param: string): number | undefined {
+  const rev = /^\d+$/.test(param) ? Number(param) : 0;
+  return Number.isSafeInteger(rev) && rev >= 1 ? rev : undefined;
 }
 
 function actionOf(value: unknown): WorkflowAction | undefined {

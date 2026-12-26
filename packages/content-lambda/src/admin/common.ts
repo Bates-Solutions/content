@@ -1,5 +1,5 @@
 import type { Actor } from '@bates-solutions/content-core';
-import type { Issue, ListOptions, ListPage } from '@bates-solutions/content-dynamodb';
+import type { Issue, ListOptions } from '@bates-solutions/content-dynamodb';
 import { storeError } from '../errors.js';
 import { type AdminRequest, type AdminResponse, json, problem } from '../http.js';
 
@@ -14,9 +14,9 @@ export interface RequestContext {
  * store refuses a cursor from another list, or a garbled one, with a
  * RangeError: that is 400.
  */
-export async function listPage<T>(
+export async function listPage(
   request: AdminRequest,
-  read: (options: ListOptions) => Promise<ListPage<T>>
+  read: (options: ListOptions) => Promise<{ items: readonly unknown[]; cursor?: string }>
 ): Promise<AdminResponse> {
   const { limit, cursor } = request.query;
   const options: ListOptions = {};
