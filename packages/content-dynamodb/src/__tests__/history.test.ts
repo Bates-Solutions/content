@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { z } from 'zod';
 import type { Actor, Fields } from '@bates-solutions/content-core';
 import type { ContentStore, NewArticle, NewPage } from '../index.js';
@@ -147,6 +147,39 @@ describe.skipIf(endpoint === undefined)('item history (DynamoDB Local)', () => {
     expect((await s.articles.history('a1')).items.map((e) => e.rev)).toEqual([...revs].reverse());
   });
 
+  it('keeps the last versions when workflow actions move the rev between edits', async () => {
+    const prefix = `history${String(++n)}`;
+    const s = await store(2, prefix);
+    await s.articles.create(article('a1'), T0);
+    await retitle(s, 'a1', 2);
+    expect((await s.articles.act('a1', 3, { type: 'publish' }, author, T3)).ok).toBe(true);
+    for (let rev = 4; rev <= 6; rev += 1) {
+      expect((await s.articles.update('a1', rev, { title: `Edit ${String(rev)}` }, T4)).ok).toBe(
+        true
+      );
+    }
+    expect(await kept(prefix, 'a1')).toEqual([5, 6]);
+    expect((await s.articles.history('a1')).items.map((e) => e.rev)).toEqual([6, 5]);
+  });
+
+  it('catches up two versions a change when keep is lowered', async () => {
+    const prefix = `history${String(++n)}`;
+    const s = await store(4, prefix);
+    await s.articles.create(article('a1'), T0);
+    await retitle(s, 'a1', 4);
+    expect(await kept(prefix, 'a1')).toEqual([1, 2, 3, 4]);
+
+    const smaller = await store(1, prefix);
+    const after: number[][] = [];
+    for (let rev = 5; rev <= 7; rev += 1) {
+      expect(
+        (await smaller.articles.update('a1', rev, { title: `Edit ${String(rev)}` }, T4)).ok
+      ).toBe(true);
+      after.push(await kept(prefix, 'a1'));
+    }
+    expect(after).toEqual([[3, 4, 5], [5, 6], [7]]);
+  });
+
   it('pages the list with a cursor and refuses a cursor from another list', async () => {
     const s = await store();
     await s.articles.create(article('a1'), T0);
@@ -262,14 +295,26 @@ describe.skipIf(endpoint === undefined)('item history (DynamoDB Local)', () => {
     });
   });
 
-  it('deletes the kept versions when the item is removed', async () => {
+  it('deletes the kept versions when the item is removed, after actions too', async () => {
     const prefix = `history${String(++n)}`;
     const s = await store(3, prefix);
     await s.articles.create(article('a1'), T0);
     await retitle(s, 'a1', 5);
     expect(await kept(prefix, 'a1')).toEqual([3, 4, 5]);
-    expect((await s.articles.remove('a1', 6)).ok).toBe(true);
+    expect((await s.articles.act('a1', 6, { type: 'publish' }, author, T4)).ok).toBe(true);
+    expect((await s.articles.act('a1', 7, { type: 'unpublish' }, author, T4)).ok).toBe(true);
+    // A store keeping fewer still deletes every version the item lists.
+    const smaller = await store(1, prefix);
+    expect((await smaller.articles.remove('a1', 8)).ok).toBe(true);
     expect(await kept(prefix, 'a1')).toEqual([]);
+  });
+
+  it('never lists kept revs as part of the item', async () => {
+    const s = await store();
+    await s.articles.create(article('a1'), T0);
+    await retitle(s, 'a1', 1);
+    expect((await s.articles.get('a1'))?.item).not.toHaveProperty('keptRevs');
+    expect((await s.articles.list('draft')).items[0]?.item).not.toHaveProperty('keptRevs');
   });
 
   it("shows a reused id none of the removed item's versions", async () => {
@@ -277,10 +322,21 @@ describe.skipIf(endpoint === undefined)('item history (DynamoDB Local)', () => {
     const s = await store(3, prefix);
     await s.articles.create(article('a1'), T0);
     await retitle(s, 'a1', 2);
-    // A store with a smaller keep removes fewer, so rev 1 is left behind.
-    const smaller = await store(1, prefix);
-    expect((await smaller.articles.remove('a1', 3)).ok).toBe(true);
-    expect(await kept(prefix, 'a1')).toEqual([1]);
+    expect((await s.articles.remove('a1', 3)).ok).toBe(true);
+    // A version left behind, as a failed cleanup or an older library could leave one.
+    await documentClient().send(
+      new PutCommand({
+        TableName: tableName,
+        Item: {
+          [DEFAULT_KEY_NAMES.pk]: historyPartition(prefix, 'article', 'a1'),
+          [DEFAULT_KEY_NAMES.sk]: '1'.padStart(16, '0'),
+          ...article('a1'),
+          kind: 'history',
+          rev: 1,
+          incarnation: 'earlier',
+        },
+      })
+    );
 
     const created = await s.articles.create(article('a1', { title: 'Again' }), T3);
     expect(created.ok).toBe(true);

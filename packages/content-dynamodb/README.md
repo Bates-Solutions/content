@@ -338,14 +338,15 @@ const back = await store.articles.restore('a1', rev, items[0].rev, new Date().to
   kept. The workflow fields, the owner and `createdAt` stay as they are now, so restoring a
   published article keeps it published. `not_found` when the item or that version is gone.
 - **Cost.** With history on, each content change writes two more items in its transaction: the
-  kept version, and the delete of the one `keep` revisions older. That is a full copy of the item,
+  kept version, and the delete of the oldest one once the item has `keep`. That is a full copy of the item,
   body included, so storage grows to about `keep + 1` times the item's size. The largest write,
   an article swapping every term at the caps and moving its slug, is 95 of DynamoDB's 100
-  transaction items.
-- **Changing `keep`.** A larger `keep` applies from the next change. A smaller one drops versions
-  as changes come, one per change, so an item holds the older ones until it has changed `keep`
-  times. `remove` deletes the versions the store's `keep` can reach; any left from a larger
-  earlier `keep` stay in the table, unread, and the item's id used again never shows them.
+  transaction items, or 96 while a lowered `keep` catches up.
+- **Changing `keep`.** Each item's record lists the revs it has kept, so pruning and `remove`
+  follow the list, whatever workflow actions did to the revision in between. A larger `keep`
+  applies from the next change. A smaller one drops at most two of the oldest versions per change
+  until the item is within it, so a transaction never grows by more than that. `remove` deletes
+  every version the item lists.
 
 ## The table
 
@@ -354,8 +355,8 @@ partition and sort key that **projects ALL attributes**. The default names are `
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
 names must differ, and none may be an item field (such as `id`, or a redirect's `from`, `to` and
-`status`) or `kind`, `rev`, `version`, `articleId`, `refVersion`, `retired`, `incarnation` or
-`removed`.
+`status`) or `kind`, `rev`, `version`, `articleId`, `refVersion`, `retired`, `incarnation`,
+`removed` or `keptRevs`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
@@ -398,8 +399,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
 Removing an article, page, term or redirect leaves a tombstone at its key: `kind`, `rev` (one past
 the removed item's last) and `removed: true`, plus `from` for a redirect, and no index keys. Reads
 treat it as missing. It stays for good, one small item per removed id or path.
-A kept version is the item as it was, with `kind: 'history'`, the `rev` it had and its
-`incarnation`; `<rev>` in its sort key is the number padded to 16 digits, so versions sort by it.
+An article or page with kept versions lists their revs in `keptRevs`, oldest first. A kept version
+is the item as it was, with `kind: 'history'`, the `rev` it had and its `incarnation`; `<rev>` in its sort key is the number padded to 16 digits, so versions sort by it.
 
 ## Behaviour
 

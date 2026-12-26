@@ -430,9 +430,11 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       expect((await s.articles.create(article('a1', before), T0)).ok).toBe(true);
       await publish(s, 'a1', T1);
 
-      // Keeping one version, rev 2's write also drops rev 1's: the most history adds.
+      // An edit keeps rev 2. Keeping one version, rev 3's write then keeps rev 3 and
+      // drops rev 2: the most history adds.
+      expect((await s.articles.update('a1', 2, { title: 'Edited' }, T1)).ok).toBe(true);
       const { store: watched, sent } = recording(prefix, 1);
-      const result = await watched.articles.update('a1', 2, { ...after, slug: 'moved' }, T2);
+      const result = await watched.articles.update('a1', 3, { ...after, slug: 'moved' }, T2);
       expect(result.ok).toBe(true);
       const transactions = sent.filter((c) => c instanceof TransactWriteCommand);
       expect(transactions).toHaveLength(1);
