@@ -1,6 +1,7 @@
 export { createContentStore } from './store.js';
 export type {
   ArticleChanges,
+  AuthorListOptions,
   ArticleRepository,
   ContentStore,
   ContentStoreConfig,
@@ -14,6 +15,7 @@ export type {
   PageChanges,
   PageRepository,
   PublishDueResult,
+  ReindexResult,
   ReadOptions,
   Resolved,
   StoreError,

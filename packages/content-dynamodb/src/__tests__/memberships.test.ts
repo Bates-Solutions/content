@@ -462,8 +462,9 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       const { store: watched, sent } = recording(prefix);
       expect((await watched.articles.update('a1', 1, { tagIds: ['t1', 't2'] }, T1)).ok).toBe(true);
       const [transaction] = sent.filter((c) => c instanceof TransactWriteCommand);
-      // The article, t2's check and t2's membership.
-      expect((transaction as TransactWriteCommand).input.TransactItems).toHaveLength(3);
+      // The article, t2's check, t2's membership, and the author's membership: a
+      // draft's author entry sorts by updatedAt, so every save of a draft moves it.
+      expect((transaction as TransactWriteCommand).input.TransactItems).toHaveLength(4);
     });
   });
 });

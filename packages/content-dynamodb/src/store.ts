@@ -1,6 +1,7 @@
 import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
+  CONTENT_STATUSES,
   WORKFLOW_FIELDS,
   articleSchema,
   authorSchema,
@@ -34,7 +35,14 @@ import {
   statusSortKey,
 } from './keys.js';
 import type { ItemKind, Key, KeyNames, TermKind } from './keys.js';
-import { REF_VERSION, listByTerm, membershipSteps } from './memberships.js';
+import { mergedPage, statusesOf } from './lists.js';
+import {
+  REF_VERSION,
+  listByAuthor,
+  listByTerm,
+  membershipSteps,
+  reindexAuthorMemberships,
+} from './memberships.js';
 import { redirectRepository } from './redirects.js';
 import type { RedirectRepository } from './redirects.js';
 import {
@@ -195,6 +203,20 @@ export interface ListOptions {
   cursor?: string | undefined;
 }
 
+/** Options for {@link ArticleRepository.listByAuthor}. */
+export interface AuthorListOptions extends ListOptions {
+  /** The statuses to list, merged newest first; default all of them. */
+  statuses?: readonly ContentStatus[] | undefined;
+}
+
+/** What {@link ArticleRepository.reindexAuthorMemberships} did. */
+export interface ReindexResult {
+  /** Articles whose author memberships were rewritten. */
+  updated: number;
+  /** Ids of articles saved while it ran: their save wrote the entries, so they were skipped. */
+  conflicts: string[];
+}
+
 export interface ListPage<T> {
   items: Stored<T>[];
   /** Present when there may be more: pass it back for the next page. */
@@ -244,8 +266,17 @@ export interface ItemRepository<T, N, C> {
    * One status's items from the index: newest first, except `scheduled`, which
    * lists the soonest first. Index reads are eventually consistent, so a write
    * may take a moment to show.
+   *
+   * Several statuses list as one, newest first by each item's own time
+   * (`publishedAt`, `scheduledFor` or `updatedAt`), so scheduled items, being
+   * in the future, come first. Each page reads every status's index up to
+   * `limit`. The cursor of a list of several statuses works only with the
+   * same statuses. Throws a RangeError for an empty list or an unknown status.
    */
-  list(status: ContentStatus, options?: ListOptions): Promise<ListPage<T>>;
+  list(
+    status: ContentStatus | readonly ContentStatus[],
+    options?: ListOptions
+  ): Promise<ListPage<T>>;
   /**
    * Publishes scheduled items whose time has come, up to `limit` (default 100)
    * per call; for the scheduled-publish runner. An item changed since the index
@@ -280,6 +311,19 @@ export interface ArticleRepository<F extends Fields = Fields> extends ItemReposi
    * the articles themselves.
    */
   listByTerm(kind: TermKind, termId: string, options?: ListOptions): Promise<ListPage<Article<F>>>;
+  /**
+   * An author's articles in `options.statuses` (default all), merged newest
+   * first like {@link ItemRepository.list} with several statuses. Reads the
+   * index, which is eventually consistent, then the articles themselves.
+   */
+  listByAuthor(authorId: string, options?: AuthorListOptions): Promise<ListPage<Article<F>>>;
+  /**
+   * A one-off step after upgrading from content-dynamodb 0.6.7 or earlier:
+   * indexes the authors of unpublished articles saved before authors were
+   * indexed in every status, so they show in {@link listByAuthor}. Reads every
+   * unpublished article, so run it once, not per request. Safe to run again.
+   */
+  reindexAuthorMemberships(): Promise<ReindexResult>;
 }
 
 export interface PageRepository<F extends Fields = Fields> extends ItemRepository<
@@ -443,6 +487,15 @@ function articleRepository<F extends Fields>(
         options,
         (rec) => storedOf(rec, internal) as Stored<Article<F>>
       ),
+    listByAuthor: (authorId, options = {}) =>
+      listByAuthor(
+        ctx,
+        authorId,
+        options.statuses ?? CONTENT_STATUSES,
+        options,
+        (rec) => storedOf(rec, internal) as Stored<Article<F>>
+      ),
+    reindexAuthorMemberships: () => reindexAuthorMemberships(ctx),
   };
 }
 
@@ -726,6 +779,21 @@ function repository<T extends Item, N extends object, C extends object>(
     },
 
     async list(status, options = {}) {
+      if (typeof status !== 'string') {
+        const statuses = statusesOf(status);
+        const { records, cursor } = await mergedPage(
+          ctx,
+          statuses.map((s) => ({ status: s, partition: statusPartition(prefix, kind, s) })),
+          options,
+          (source, key) =>
+            key[names.gsi1pk] === source.partition &&
+            key[names.sk] === 'item' &&
+            key[names.pk]?.startsWith(`${prefix}#${kind}#`) === true
+        );
+        const page: ListPage<T> = { items: records.map(({ rec }) => stored(rec)) };
+        if (cursor !== undefined) page.cursor = cursor;
+        return page;
+      }
       const partition = statusPartition(prefix, kind, status);
       let start: Record<string, string> | undefined;
       if (options.cursor !== undefined) {

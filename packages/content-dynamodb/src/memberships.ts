@@ -1,5 +1,5 @@
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
-import type { Article } from '@bates-solutions/content-core';
+import type { Article, ContentStatus } from '@bates-solutions/content-core';
 import {
   archivePartition,
   decodeArchiveCursor,
@@ -7,12 +7,23 @@ import {
   itemKey,
   membershipKey,
   membershipPartition,
+  statusPartition,
   statusSortKey,
+  termStatusPartition,
 } from './keys.js';
 import type { Key, TermKind } from './keys.js';
-import { REMOVED, batchGet, isRemoved, keyOf as keyFor, limitOf } from './shared.js';
+import { mergedPage, statusesOf } from './lists.js';
+import {
+  REMOVED,
+  batchGet,
+  isRemoved,
+  keyOf as keyFor,
+  limitOf,
+  revIs,
+  transact,
+} from './shared.js';
 import type { Context, Step } from './shared.js';
-import type { ListOptions, ListPage, Stored } from './store.js';
+import type { ListOptions, ListPage, ReindexResult, Stored } from './store.js';
 
 /** The article fields that reference terms, and the kind each references. */
 const TERM_FIELDS = [
@@ -49,9 +60,10 @@ function membership(
     kind: 'membership',
     articleId: article.id,
   };
-  // Only published articles are in the archive index, so it stays sparse.
-  if (article.status === 'published') {
-    rec[names.gsi1pk] = archivePartition(prefix, kind, termId);
+  // Authors are indexed in every status, for an admin's by-author list. Other
+  // terms only when published (their archive), so the index stays sparse.
+  if (kind === 'author' || article.status === 'published') {
+    rec[names.gsi1pk] = termStatusPartition(prefix, kind, termId, article.status);
     rec[names.gsi1sk] = statusSortKey(article);
   }
   return rec;
@@ -178,4 +190,111 @@ export async function listByTerm<T extends Article>(
   const page: ListPage<T> = { items };
   if (out.LastEvaluatedKey !== undefined) page.cursor = encodeCursor(out.LastEvaluatedKey);
   return page;
+}
+
+/**
+ * One page of an author's articles in the given statuses, merged newest first
+ * like a list of several statuses. Reads the author's index partitions, then
+ * batch-gets the articles in that order. The index is eventually consistent,
+ * so an article whose status or authors changed a moment ago, or that was
+ * removed, is left out rather than shown in the wrong list.
+ */
+export async function listByAuthor<T extends Article>(
+  ctx: Context,
+  authorId: string,
+  statuses: readonly ContentStatus[],
+  options: ListOptions,
+  stored: (rec: Record<string, unknown>) => Stored<T>
+): Promise<ListPage<T>> {
+  const { prefix, names } = ctx;
+  const members = membershipPartition(prefix, 'author', authorId);
+  const { records, cursor } = await mergedPage(
+    ctx,
+    statusesOf(statuses).map((status) => ({
+      status,
+      partition: termStatusPartition(prefix, 'author', authorId, status),
+    })),
+    options,
+    (source, key) => key[names.gsi1pk] === source.partition && key[names.pk] === members
+  );
+  const ids = [...new Set(records.map(({ rec }) => String(rec['articleId'])))];
+  const found = new Map<string, Record<string, unknown>>();
+  const recs = await batchGet(
+    ctx,
+    ids.map((id) => keyFor(names, itemKey(prefix, 'article', id)))
+  );
+  for (const rec of recs) if (!isRemoved(rec)) found.set(String(rec['id']), rec);
+  const items: Stored<T>[] = [];
+  const seen = new Set<string>();
+  for (const { status, rec: member } of records) {
+    const id = String(member['articleId']);
+    const rec = found.get(id);
+    if (rec === undefined || seen.has(id)) continue;
+    const article = stored(rec);
+    // The index may lag a write: keep only what still belongs in this list.
+    if (article.item.status === status && article.item.authorIds.includes(authorId)) {
+      seen.add(id);
+      items.push(article);
+    }
+  }
+  const page: ListPage<T> = { items };
+  if (cursor !== undefined) page.cursor = cursor;
+  return page;
+}
+
+/** The statuses whose author memberships were not indexed before every status was. */
+const UNINDEXED: readonly ContentStatus[] = ['draft', 'in_review', 'scheduled', 'archived'];
+
+/**
+ * Writes the by-author index entries of unpublished articles saved before
+ * author memberships were indexed in every status. Each article's memberships
+ * are rewritten in a transaction that checks the article's revision, so an
+ * article saved meanwhile is left alone (its save wrote them) and reported in
+ * `conflicts`; running it again is safe.
+ */
+export async function reindexAuthorMemberships(ctx: Context): Promise<ReindexResult> {
+  const { client, table, prefix, names } = ctx;
+  const result: ReindexResult = { updated: 0, conflicts: [] };
+  for (const status of UNINDEXED) {
+    let start: Record<string, unknown> | undefined;
+    do {
+      const out = await client.send(
+        new QueryCommand({
+          TableName: table,
+          IndexName: names.gsi1,
+          KeyConditionExpression: '#gpk = :gpk',
+          ExpressionAttributeNames: { '#gpk': names.gsi1pk },
+          ExpressionAttributeValues: { ':gpk': statusPartition(prefix, 'article', status) },
+          Limit: 100,
+          ExclusiveStartKey: start,
+        })
+      );
+      for (const rec of out.Items ?? []) {
+        const article = rec as unknown as Article;
+        if (article.authorIds.length === 0) continue;
+        const written = await transact(client, [
+          {
+            write: {
+              ConditionCheck: {
+                TableName: table,
+                Key: keyFor(names, itemKey(prefix, 'article', article.id)),
+                ...revIs(Number(rec['rev'])),
+              },
+            },
+            onFail: 'conflict',
+          },
+          ...article.authorIds.map((authorId): Step => ({
+            write: {
+              Put: { TableName: table, Item: membership(ctx, article, 'author', authorId) },
+            },
+            onFail: 'conflict',
+          })),
+        ]);
+        if (written.ok) result.updated += 1;
+        else result.conflicts.push(article.id);
+      }
+      start = out.LastEvaluatedKey;
+    } while (start !== undefined);
+  }
+  return result;
 }
