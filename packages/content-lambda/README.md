@@ -126,20 +126,24 @@ export const handler = api.handler;
 `api.handle(request)` takes and returns plain objects (`AdminRequest`, `AdminResponse`), for tests
 or another server. CORS is left to API Gateway.
 
-| Method and path                      | Does                                                    | Success                  |
-| ------------------------------------ | ------------------------------------------------------- | ------------------------ |
-| `GET /{kind}?status=&limit=&cursor=` | One status's items, newest first (`scheduled`: soonest) | 200 `{ items, cursor? }` |
-| `GET /{kind}/{id}`                   | One item                                                | 200 `{ item, rev }`      |
-| `POST /{kind}`                       | Creates a draft                                         | 201 `{ item, rev }`      |
-| `PATCH /{kind}/{id}`                 | Changes content fields                                  | 200 `{ item, rev }`      |
-| `POST /{kind}/{id}/actions`          | A workflow action, `{ rev, action }`                    | 200 `{ item, rev }`      |
-| `DELETE /{kind}/{id}?rev=`           | Removes an item that isn't live                         | 204                      |
+| Method and path                              | Does                                             | Success                  |
+| -------------------------------------------- | ------------------------------------------------ | ------------------------ |
+| `GET /{kind}?status=&author=&limit=&cursor=` | Items in some statuses, newest first (see below) | 200 `{ items, cursor? }` |
+| `GET /{kind}/{id}`                           | One item                                         | 200 `{ item, rev }`      |
+| `POST /{kind}`                               | Creates a draft                                  | 201 `{ item, rev }`      |
+| `PATCH /{kind}/{id}`                         | Changes content fields                           | 200 `{ item, rev }`      |
+| `POST /{kind}/{id}/actions`                  | A workflow action, `{ rev, action }`             | 200 `{ item, rev }`      |
+| `DELETE /{kind}/{id}?rev=`                   | Removes an item that isn't live                  | 204                      |
 
 ### Articles and pages
 
 `{kind}` is `articles` or `pages`; `action` is `{ type }` for `submit`, `return`, `unschedule`,
 `publish`, `unpublish`, `archive` and `restore`, and `{ type: 'schedule', at }`.
 
+- **Lists.** `status` is one status or a comma list, merged newest first (a lone `scheduled` is
+  soonest first). `author` lists the articles of that author, in every status unless `status`
+  narrows them; pages have no authors (400). Either `status` or `author` is required, and an
+  unknown status is 400.
 - **Revisions.** Every write sends the `rev` it read, in the body (the query for `DELETE`) or as
   `If-Match`. A stale one is 409 and never overwrites; a missing one is 428.
 - **Fields.** `POST` takes the item's content fields, and an `id` (a UUID when left out).

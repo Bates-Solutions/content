@@ -284,6 +284,45 @@ describe('createAdminApi: read', () => {
     expect((await call('co', 'GET', '/pages/a1')).status).toBe(404);
   });
 
+  it('lists several statuses and by author', async () => {
+    const { call, seed, articles } = setup();
+    await seed('a1', 'au', 'published');
+    await seed('a2', 'au');
+    await seed('a3', 'co', 'in_review');
+    const ids = (response: { body: Record<string, unknown> }) =>
+      (response.body['items'] as { item: { id: string } }[]).map(({ item }) => item.id).sort();
+    const several = await call('co', 'GET', '/articles', undefined, {
+      query: { status: 'draft,published' },
+    });
+    expect(several.status).toBe(200);
+    expect(ids(several)).toEqual(['a1', 'a2']);
+    const listSpy = vi.spyOn(articles, 'list');
+    await call('co', 'GET', '/articles', undefined, { query: { status: 'draft' } });
+    await call('co', 'GET', '/articles', undefined, { query: { status: 'draft,in_review' } });
+    expect(listSpy.mock.calls.map(([status]) => status)).toEqual(['draft', ['draft', 'in_review']]);
+    const byAuthor = vi.spyOn(articles, 'listByAuthor');
+    const mine = await call('co', 'GET', '/articles', undefined, {
+      query: { author: 'au-1', status: 'draft,in_review', limit: '5' },
+    });
+    expect(mine.status).toBe(200);
+    expect(byAuthor).toHaveBeenLastCalledWith('au-1', {
+      limit: 5,
+      statuses: ['draft', 'in_review'],
+    });
+    await call('co', 'GET', '/articles', undefined, { query: { author: 'au-1' } });
+    expect(byAuthor).toHaveBeenLastCalledWith('au-1', { statuses: undefined });
+    for (const [path, query] of [
+      ['/articles', { status: 'draft,live' }],
+      ['/articles', { status: 'draft,' }],
+      ['/articles', { author: '' }],
+      ['/articles', { author: 'au-1', status: 'nope' }],
+      ['/articles', { author: 'au-1', cursor: 'junk' }],
+      ['/pages', { author: 'au-1' }],
+    ] as const) {
+      expect((await call('co', 'GET', path, undefined, { query })).status).toBe(400);
+    }
+  });
+
   it('lists by status, with limit and cursor checked', async () => {
     const { call, seed } = setup();
     await seed('a1', 'au', 'published');
