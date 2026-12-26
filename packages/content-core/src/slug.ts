@@ -56,6 +56,9 @@ export interface SlugifyOptions {
  * `fallback` (the item's id, say) for what is left over. With neither, or when
  * the fallback leaves nothing usable either, the result is an empty string,
  * which {@link isValidSlug} refuses.
+ *
+ * Because of the second parameter, `titles.map(slugify)` no longer type-checks
+ * (`map` passes the index there); write `titles.map((title) => slugify(title))`.
  */
 export function slugify(input: string, options: SlugifyOptions = {}): string {
   const { transliterate, fallback } = options;

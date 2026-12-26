@@ -23,6 +23,10 @@ slugify('日本語', { fallback: '01JG5XQ0A4' }); // '01jg5xq0a4'
 slugify('Привет, мир', { transliterate: anyAscii }); // 'privet-mir'
 ```
 
+Since `slugify` takes options as its second argument, pass it to `map` through an arrow,
+`titles.map((title) => slugify(title))`: `titles.map(slugify)` hands it the index and no longer
+type-checks.
+
 ```bash
 npx jsr add @bates-solutions/content-core   # Node
 deno add jsr:@bates-solutions/content-core  # Deno
