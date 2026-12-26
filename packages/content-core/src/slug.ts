@@ -26,6 +26,23 @@ const FOLD_PATTERN = new RegExp(`[${Object.keys(FOLD).join('')}]`, 'g');
 /** Below this, a cut at the last hyphen would lose too much of the title. */
 const MIN_CUT = MAX_SLUG_LENGTH / 2;
 
+/** Options for {@link slugify}. */
+export interface SlugifyOptions {
+  /**
+   * Runs on the input before anything else, so a host can bring its own
+   * transliterator (for example `any-ascii` or `transliteration`) for titles in
+   * other scripts. Its output goes through the usual rules, so it needn't be a
+   * slug itself.
+   */
+  transliterate?: ((input: string) => string) | undefined;
+  /**
+   * Used when nothing usable is left of the input, typically the item's id. It
+   * is slugified by the same rules: a ULID comes out in lower case, and a UUID
+   * keeps its hyphens.
+   */
+  fallback?: string | undefined;
+}
+
 /**
  * Turns a title into a URL slug: lower case ASCII letters and digits joined by
  * single hyphens. Accents are folded (`Café` becomes `cafe`, `Straße` becomes
@@ -34,10 +51,19 @@ const MIN_CUT = MAX_SLUG_LENGTH / 2;
  * {@link MAX_SLUG_LENGTH} at a hyphen where that keeps at least half of it, so
  * a long title doesn't end mid-word.
  *
- * Returns an empty string when nothing usable is left (a title of only emoji
- * or non-Latin script); the caller decides the fallback.
+ * A title of only emoji or non-Latin script leaves nothing usable. Pass
+ * `transliterate` to turn other scripts into Latin letters first, and
+ * `fallback` (the item's id, say) for what is left over. With neither, or when
+ * the fallback leaves nothing usable either, the result is an empty string,
+ * which {@link isValidSlug} refuses.
  */
-export function slugify(input: string): string {
+export function slugify(input: string, options: SlugifyOptions = {}): string {
+  const { transliterate, fallback } = options;
+  const slug = toSlug(transliterate ? transliterate(input) : input);
+  return slug === '' && fallback !== undefined ? toSlug(fallback) : slug;
+}
+
+function toSlug(input: string): string {
   // Lower case first: `İ` lowers to `i` plus a combining dot, which the mark
   // strip then removes.
   const slug = input

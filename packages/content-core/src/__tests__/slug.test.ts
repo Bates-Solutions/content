@@ -50,6 +50,76 @@ describe('slugify', () => {
   });
 });
 
+describe('slugify options', () => {
+  const ulid = '01JG5XQ0A4ZQ8R9W3E7T6Y5V2K';
+  const uuid = '3f2b8c4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
+
+  it.each([['Привет'], ['日本語'], ['🥒🥒'], ['']])('uses the fallback for %j', (title) => {
+    expect(slugify(title, { fallback: ulid })).toBe(ulid.toLowerCase());
+  });
+
+  it('keeps the hyphens of a UUID fallback', () => {
+    expect(slugify('日本語', { fallback: uuid })).toBe(uuid);
+  });
+
+  it('ignores the fallback when the title gives a slug', () => {
+    expect(slugify('Hello World', { fallback: ulid })).toBe('hello-world');
+  });
+
+  it('slugifies the fallback by the usual rules', () => {
+    expect(slugify('日本語', { fallback: 'Post #12' })).toBe('post-12');
+    expect(slugify('日本語', { fallback: 'a'.repeat(250) })).toBe('a'.repeat(MAX_SLUG_LENGTH));
+  });
+
+  it('returns an empty string when the fallback leaves nothing usable', () => {
+    expect(slugify('日本語', { fallback: '—' })).toBe('');
+    expect(slugify('日本語', { fallback: '' })).toBe('');
+  });
+
+  it('runs the transliterator on the raw input, then the usual rules', () => {
+    const seen: string[] = [];
+    const slug = slugify('Привет, мир', {
+      transliterate: (text) => {
+        seen.push(text);
+        return text === 'Привет, мир' ? 'Privét,  Mir!' : text;
+      },
+    });
+    expect(seen).toEqual(['Привет, мир']);
+    expect(slug).toBe('privet-mir');
+  });
+
+  it('cuts a long transliteration to the limit', () => {
+    const slug = slugify('x', { transliterate: () => 'word '.repeat(60) });
+    expect(slug.length).toBeLessThanOrEqual(MAX_SLUG_LENGTH);
+    expect(isValidSlug(slug)).toBe(true);
+  });
+
+  it('falls back only when the transliteration leaves nothing usable', () => {
+    expect(slugify('日本語', { transliterate: () => 'Nihongo', fallback: ulid })).toBe('nihongo');
+    expect(slugify('🥒', { transliterate: (text) => text, fallback: ulid })).toBe(
+      ulid.toLowerCase()
+    );
+  });
+
+  it('does not run the transliterator on the fallback', () => {
+    let calls = 0;
+    slugify('日本語', {
+      transliterate: () => {
+        calls += 1;
+        return '';
+      },
+      fallback: ulid,
+    });
+    expect(calls).toBe(1);
+  });
+
+  it('gives a valid slug whenever the result is non-empty', () => {
+    for (const fallback of [ulid, uuid, 'Post #12']) {
+      expect(isValidSlug(slugify('日本語', { fallback }))).toBe(true);
+    }
+  });
+});
+
 describe('isValidSlug', () => {
   it.each(['a', 'hello-world', 'q3-2026'])('accepts %s', (slug) => {
     expect(isValidSlug(slug)).toBe(true);

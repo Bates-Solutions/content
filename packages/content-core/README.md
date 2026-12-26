@@ -11,6 +11,18 @@ slugify('Café crème: a guide'); // 'cafe-creme-a-guide'
 isValidSlug('cafe-creme-a-guide'); // true
 ```
 
+A title with no Latin letters (`日本語`, or only emoji) leaves nothing to slug, so `slugify` returns
+`''`. Pass a `fallback`, typically the item's id, for that case, and a `transliterate` function if
+you want readable slugs for other scripts. content-core ships no transliteration tables; bring a
+package such as `any-ascii`:
+
+```ts
+import anyAscii from 'any-ascii';
+
+slugify('日本語', { fallback: '01JG5XQ0A4' }); // '01jg5xq0a4'
+slugify('Привет, мир', { transliterate: anyAscii }); // 'privet-mir'
+```
+
 ```bash
 npx jsr add @bates-solutions/content-core   # Node
 deno add jsr:@bates-solutions/content-core  # Deno
