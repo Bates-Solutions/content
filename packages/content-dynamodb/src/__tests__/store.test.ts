@@ -177,10 +177,25 @@ describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => 
     });
 
     it('refuses a write when another lands between its read and write', async () => {
+      // A page edit is a lone Put; an article's carries its author memberships.
       const prefix = 'race-put';
+      const other = (await store(prefix)).pages;
+      await other.create(page('p1', 'about'), T0);
+      const { pages } = racing(prefix, PutCommand, () =>
+        other.update('p1', 1, { title: 'Theirs' }, T1)
+      );
+      expect(await pages.update('p1', 1, { title: 'Mine' }, T2)).toEqual({
+        ok: false,
+        error: 'conflict',
+      });
+      expect((await other.get('p1'))?.item.title).toBe('Theirs');
+    });
+
+    it('refuses an article edit when another lands between its read and write', async () => {
+      const prefix = 'race-article';
       const other = (await store(prefix)).articles;
       await other.create(article('a1'), T0);
-      const { articles } = racing(prefix, PutCommand, () =>
+      const { articles } = racing(prefix, TransactWriteCommand, () =>
         other.update('a1', 1, { title: 'Theirs' }, T1)
       );
       expect(await articles.update('a1', 1, { title: 'Mine' }, T2)).toEqual({

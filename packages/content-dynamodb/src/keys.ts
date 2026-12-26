@@ -138,11 +138,26 @@ export function membershipKey(
 }
 
 /**
+ * The index partition of a term's articles in one status, sorted like that
+ * status's list. Author memberships are indexed in every status, so an admin
+ * can list an author's drafts; category and tag memberships only when the
+ * article is published (the term's archive), which keeps the index sparse.
+ */
+export function termStatusPartition(
+  prefix: string,
+  kind: TermKind,
+  termId: string,
+  status: ContentStatus
+): string {
+  return `${prefix}#article#${kind}#${part(termId)}#${status}`;
+}
+
+/**
  * The index partition of a term's archive: memberships of published articles
  * only, sorted by `publishedAt` like the published status list.
  */
 export function archivePartition(prefix: string, kind: TermKind, termId: string): string {
-  return `${prefix}#article#${kind}#${part(termId)}#published`;
+  return termStatusPartition(prefix, kind, termId, 'published');
 }
 
 /**
@@ -286,15 +301,70 @@ export function decodeArchiveCursor(
   return key[names.gsi1pk] === partition && key[names.pk] === membershipPartition ? key : undefined;
 }
 
-/** The cursor's key, when it holds exactly the given attributes, each a non-empty string. */
-function cursorKey(cursor: string, attributes: string[]): Record<string, string> | undefined {
-  let value: unknown;
+/**
+ * Where a merged list (several statuses at once) goes on in one partition: the
+ * key of the last record taken from it, `true` when none has been taken yet,
+ * or `false` when it is used up.
+ */
+export type MergedStart = Record<string, string> | boolean;
+
+/** A merged list's cursor: where each status's partition goes on. */
+export function encodeMergedCursor(starts: Record<string, MergedStart>): string {
+  return Buffer.from(JSON.stringify({ merged: starts }), 'utf8').toString('base64url');
+}
+
+/**
+ * A merged list's cursor, when it names exactly `statuses` and every key in it
+ * is a table and index key that `fits` the status it continues.
+ */
+export function decodeMergedCursor(
+  cursor: string,
+  names: KeyNames,
+  statuses: readonly string[],
+  fits: (status: string, key: Record<string, string>) => boolean
+): Record<string, MergedStart> | undefined {
+  const value = parseCursor(cursor);
+  if (!isObject(value) || Object.keys(value).length !== 1) return undefined;
+  const merged = value['merged'];
+  if (!isObject(merged)) return undefined;
+  const entries = Object.entries(merged);
+  const wanted = new Set(statuses);
+  if (entries.length !== wanted.size) return undefined;
+  const attributes = [names.pk, names.sk, names.gsi1pk, names.gsi1sk];
+  const starts: Record<string, MergedStart> = {};
+  for (const [status, start] of entries) {
+    if (!wanted.has(status)) return undefined;
+    if (typeof start === 'boolean') {
+      starts[status] = start;
+      continue;
+    }
+    const key = keyFrom(start, attributes);
+    if (key === undefined || !fits(status, key)) return undefined;
+    starts[status] = key;
+  }
+  return starts;
+}
+
+function parseCursor(cursor: string): unknown {
   try {
-    value = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    return JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
   } catch {
     return undefined;
   }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The cursor's key, when it holds exactly the given attributes, each a non-empty string. */
+function cursorKey(cursor: string, attributes: string[]): Record<string, string> | undefined {
+  return keyFrom(parseCursor(cursor), attributes);
+}
+
+/** The value as a key, when it holds exactly the given attributes, each a non-empty string. */
+function keyFrom(value: unknown, attributes: string[]): Record<string, string> | undefined {
+  if (!isObject(value)) return undefined;
   const entries = Object.entries(value);
   const allowed = new Set(attributes);
   if (entries.length !== allowed.size) return undefined;

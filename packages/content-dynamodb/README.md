@@ -182,6 +182,7 @@ A term's archive page and a category menu:
 ```ts
 const page = await articles.listByTerm('category', 'c2', { limit: 10 }); // published, newest first
 const next = page.cursor && (await articles.listByTerm('category', 'c2', { cursor: page.cursor }));
+const mine = await articles.listByAuthor('a1', { statuses: ['draft', 'in_review'] }); // newest first
 const menu = await categories.children(undefined); // top level, by name
 const submenu = await categories.children('c1');
 ```
@@ -329,18 +330,18 @@ numeric fields have to come back as numbers.
 
 Items it writes, for prefix `<p>`:
 
-| Item                    | Partition key                                            | Sort key      | Index partition                         | Index sort key |
-| ----------------------- | -------------------------------------------------------- | ------------- | --------------------------------------- | -------------- |
-| Article or page         | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>`            | `<time>#<id>`  |
-| Article slug claim      | `<p>#slug#article#<slug>`                                | `slug`        |                                         |                |
-| Page slug claim         | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                                         |                |
-| Category, tag or author | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`                        | `<name>#<id>`  |
-| Term slug claim         | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                                         |                |
-| Category child entry    | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                                         |                |
-| Category tree version   | `<p>#category#tree`                                      | `tree`        |                                         |                |
-| Term membership         | `<p>#terms#<kind>#<termId>`                              | `<articleId>` | `<p>#article#<kind>#<termId>#published` | `<time>#<id>`  |
-| Path redirect           | `<p>#redirect#<from>`                                    | `redirect`    | `<p>#redirect#to#<to>`                  | `<from>`       |
-| Redirect list entry     | `<p>#redirect#all`                                       | `<from>`      |                                         |                |
+| Item                    | Partition key                                            | Sort key      | Index partition                        | Index sort key |
+| ----------------------- | -------------------------------------------------------- | ------------- | -------------------------------------- | -------------- |
+| Article or page         | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>`           | `<time>#<id>`  |
+| Article slug claim      | `<p>#slug#article#<slug>`                                | `slug`        |                                        |                |
+| Page slug claim         | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                                        |                |
+| Category, tag or author | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`                       | `<name>#<id>`  |
+| Term slug claim         | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                                        |                |
+| Category child entry    | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                                        |                |
+| Category tree version   | `<p>#category#tree`                                      | `tree`        |                                        |                |
+| Term membership         | `<p>#terms#<kind>#<termId>`                              | `<articleId>` | `<p>#article#<kind>#<termId>#<status>` | `<time>#<id>`  |
+| Path redirect           | `<p>#redirect#<from>`                                    | `redirect`    | `<p>#redirect#to#<to>`                 | `<from>`       |
+| Redirect list entry     | `<p>#redirect#all`                                       | `<from>`      |                                        |                |
 
 Ids and slugs in keys are URI-encoded. A prefix may hold only letters, digits and `_ . : -`, so one
 site's keys can never fall inside another's. The index sort time is `publishedAt` for published
@@ -357,8 +358,9 @@ second item per redirect.
 Items also carry `kind` and `rev` attributes; the tree version item carries `version`. Articles,
 pages, terms and redirects carry `incarnation`, a random token set at create. A slug claim carries its
 item's `id` and `incarnation`, and `retired: true` once the item has moved to another slug. A term
-membership is one article's reference to one term. Only a published article's memberships carry
-index keys, so a term's archive partition holds its published articles and nothing else. A term an
+membership is one article's reference to one term. A published article's memberships carry
+index keys under `published`, so a term's archive partition holds its published articles and
+nothing else. An author membership carries index keys in every status, under the article's status. A term an
 article has referenced carries `refVersion`, which each new reference moves on.
 Removing an article, page, term or redirect leaves a tombstone at its key: `kind`, `rev` (one past
 the removed item's last) and `removed: true`, plus `from` for a redirect, and no index keys. Reads
@@ -440,7 +442,16 @@ treat it as missing. It stays for good, one small item per removed id or path.
   at their schedule; call it from a scheduled job. It returns `{ published, failed }`: a write that
   throws doesn't stop the run, and its item stays due for the next one.
 - **Lists.** `list(status)` reads the index: newest first (soonest first for `scheduled`), up to
-  100 a page, with an opaque cursor. Index reads are eventually consistent.
+  100 a page, with an opaque cursor. Index reads are eventually consistent. `list(statuses)` takes
+  several statuses and merges them newest first by each one's index time, `scheduled` included:
+  one Query per status a page, each up to the limit. A list repeated status counts once; an empty
+  list or an unknown status throws a `RangeError`, and a cursor is only good for the same statuses.
+- **By author.** `articles.listByAuthor(authorId, { statuses })` lists an author's articles in the
+  given statuses (all five by default), merged newest first as above. It reads the author's index,
+  then the articles, and leaves out any the index still lists that have since changed status or
+  dropped the author. An unpublished article's author memberships are indexed too, so saving one
+  with authors writes them in a transaction alongside the article, one item per author.
+  `articles.reindexAuthorMemberships()` indexes articles saved before this: see Upgrading.
 - **Terms.** `categories`, `tags` and `authors` each have `create`, `get`, `getBySlug`, `update`,
   `remove` and `list`, with the same revisions and results as articles. Slugs are unique per kind
   across the site. `list()` reads the index by name, case ignored. Terms have no workflow.
@@ -481,6 +492,16 @@ see content-lambda's "Scheduled publishing".
 
 The repo's [`terraform/content-table`](../../terraform/content-table) module creates the table and
 outputs an IAM policy for each of these processes.
+
+## Upgrading from 0.6.7 or earlier
+
+Author lists need an index entry for each author of an unpublished article, which 0.6.7 and
+earlier didn't write. After every writer runs the new version, call
+`store.articles.reindexAuthorMemberships()` once. It walks the draft, in-review, scheduled and
+archived articles and writes their author entries, each article checked against its `rev` and
+read again when a save lands meanwhile. It returns `{ updated, conflicts }`: the ids in
+`conflicts` kept changing through every retry, so run it again until `conflicts` is empty.
+Running it again is safe. Until it has run, `listByAuthor` misses those articles.
 
 ## Upgrading from 0.2 to 0.6
 

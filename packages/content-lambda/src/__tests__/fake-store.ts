@@ -93,11 +93,27 @@ function fakeRepo(schema: Schema) {
       items.delete(id);
       return Promise.resolve({ ok: true, value: null });
     },
-    list(status: string, options: { limit?: number; cursor?: string } = {}) {
+    list(status: string | readonly string[], options: { limit?: number; cursor?: string } = {}) {
       if (options.cursor !== undefined && options.cursor !== 'next') {
         return Promise.reject(new RangeError('cursor is not from this list'));
       }
-      const matching = [...items.values()].filter(({ item }) => item.status === status);
+      const statuses = typeof status === 'string' ? [status] : status;
+      const matching = [...items.values()].filter(({ item }) => statuses.includes(item.status));
+      return Promise.resolve({ items: matching.slice(0, options.limit ?? 20) });
+    },
+    listByAuthor(
+      authorId: string,
+      options: { limit?: number; cursor?: string; statuses?: readonly string[] | undefined } = {}
+    ) {
+      if (options.cursor !== undefined && options.cursor !== 'next') {
+        return Promise.reject(new RangeError('cursor is not from this list'));
+      }
+      const matching = [...items.values()].filter(
+        ({ item }) =>
+          'authorIds' in item &&
+          item.authorIds.includes(authorId) &&
+          (options.statuses?.includes(item.status) ?? true)
+      );
       return Promise.resolve({ items: matching.slice(0, options.limit ?? 20) });
     },
   };

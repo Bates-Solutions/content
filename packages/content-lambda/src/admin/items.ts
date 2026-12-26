@@ -101,7 +101,7 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     const tag = (item: Item) => ({ kind, item }) as ContentItem;
     const one = `${path}/:id`;
     return [
-      { method: 'GET', pattern: path, handle: (request) => list(repo, request) },
+      { method: 'GET', pattern: path, handle: (request) => list(kind, repo, request) },
       { method: 'GET', pattern: one, handle: (_request, { id }) => get(repo, id as string) },
       {
         method: 'POST',
@@ -127,14 +127,45 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     ] satisfies Route<RequestContext>[];
   });
 
-  function list(repo: Repo, request: AdminRequest): Promise<AdminResponse> {
-    const { status } = request.query;
-    if (status === undefined || !(CONTENT_STATUSES as readonly string[]).includes(status)) {
+  /**
+   * `?status=` takes one status or several, comma separated (merged newest
+   * first); `?author=` lists an author's articles, in every status unless
+   * `status` narrows it.
+   */
+  function list(
+    kind: 'article' | 'page',
+    repo: Repo,
+    request: AdminRequest
+  ): Promise<AdminResponse> {
+    const { status, author } = request.query;
+    const statuses = status?.split(',');
+    const known: readonly string[] = CONTENT_STATUSES;
+    if (
+      (statuses === undefined && author === undefined) ||
+      statuses?.some((s) => !known.includes(s)) === true
+    ) {
       return Promise.resolve(
-        problem(400, 'bad_request', `status must be one of ${CONTENT_STATUSES.join(', ')}`)
+        problem(
+          400,
+          'bad_request',
+          `status must be one or more of ${CONTENT_STATUSES.join(', ')}, comma separated`
+        )
       );
     }
-    return listPage(request, (options) => repo.list(status as ContentStatus, options));
+    const chosen = statuses as ContentStatus[] | undefined;
+    if (author !== undefined) {
+      if (kind !== 'article') {
+        return Promise.resolve(problem(400, 'bad_request', 'only articles have authors'));
+      }
+      if (author === '') return Promise.resolve(problem(400, 'bad_request', 'author is empty'));
+      return listPage(request, (options) =>
+        store.articles.listByAuthor(author, { ...options, statuses: chosen })
+      );
+    }
+    const [one] = chosen ?? [];
+    return listPage(request, (options) =>
+      repo.list(chosen?.length === 1 && one !== undefined ? one : (chosen ?? []), options)
+    );
   }
 
   async function get(repo: Repo, id: string): Promise<AdminResponse> {
