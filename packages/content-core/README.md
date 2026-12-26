@@ -11,22 +11,6 @@ slugify('Café crème: a guide'); // 'cafe-creme-a-guide'
 isValidSlug('cafe-creme-a-guide'); // true
 ```
 
-A title with no Latin letters (`日本語`, or only emoji) leaves nothing to slug, so `slugify` returns
-`''`. Pass a `fallback`, typically the item's id, for that case, and a `transliterate` function if
-you want readable slugs for other scripts. content-core ships no transliteration tables; bring a
-package such as `any-ascii`:
-
-```ts
-import anyAscii from 'any-ascii';
-
-slugify('日本語', { fallback: '01JG5XQ0A4' }); // '01jg5xq0a4'
-slugify('Привет, мир', { transliterate: anyAscii }); // 'privet-mir'
-```
-
-Since `slugify` takes options as its second argument, pass it to `map` through an arrow,
-`titles.map((title) => slugify(title))`: `titles.map(slugify)` hands it the index and no longer
-type-checks.
-
 ```bash
 npx jsr add @bates-solutions/content-core   # Node
 deno add jsr:@bates-solutions/content-core  # Deno
@@ -46,6 +30,24 @@ const siteArticleSchema = articleSchema.extend({ legacyId: z.string() });
 
 To store data of the site's own with an article or page, use `fields` (below): the storage package
 parses items with the library schemas, so keys added with `.extend()` aren't stored.
+
+## Titles with no Latin letters
+
+A title with no Latin letters (`日本語`, or only emoji) leaves nothing to slug, so `slugify` returns
+`''`. Pass a `fallback`, typically the item's id, for that case, and a `transliterate` function if
+you want readable slugs for other scripts. content-core ships no transliteration tables; bring a
+package such as `any-ascii`:
+
+```ts
+import anyAscii from 'any-ascii';
+
+slugify('日本語', { fallback: '01JG5XQ0A4' }); // '01jg5xq0a4'
+slugify('Привет, мир', { transliterate: anyAscii }); // 'privet-mir'
+```
+
+Since `slugify` takes options as its second argument, pass it to `map` through an arrow,
+`titles.map((title) => slugify(title))`: `titles.map(slugify)` hands it the index and no longer
+type-checks.
 
 ## Link articles
 
