@@ -38,7 +38,9 @@ export function statusesOf(statuses: readonly ContentStatus[]): ContentStatus[] 
  * One page of several index partitions merged into one list, newest first by
  * the index sort key (a status's time, then the id). Each partition is queried
  * for up to `limit` records from where the cursor left it; the page takes the
- * first `limit` of them all. The cursor holds, for each partition, the key of
+ * first `limit` of them all, but none older than the last record read from a
+ * partition that has more: a Query stops at 1 MB, so a partition can come back
+ * short with newer records still unread. The cursor holds, for each partition, the key of
  * the last record taken from it, `true` when none has been taken yet, or
  * `false` when it is used up, so no record is skipped or given twice.
  *
@@ -96,7 +98,19 @@ export async function mergedPage(
   );
   // Newest first. Sort keys end in the id, so two records never tie.
   all.sort((a, b) => (sortKey(a.rec) < sortKey(b.rec) ? 1 : -1));
-  const records = all.slice(0, limit);
+  // A partition with more to read holds nothing newer than its last record read,
+  // so records at or above the newest such floor are safe to give now. The
+  // floor's own partition always has a record there, so a page never comes back
+  // empty while there is more.
+  const floors = reads.flatMap(({ items, more }) => {
+    const last = items.at(-1);
+    return more && last !== undefined ? [sortKey(last)] : [];
+  });
+  const floor = floors.reduce<string | undefined>(
+    (a, b) => (a === undefined || b > a ? b : a),
+    undefined
+  );
+  const records = all.filter((r) => floor === undefined || sortKey(r.rec) >= floor).slice(0, limit);
 
   const next: Record<string, MergedStart> = {};
   let open = false;

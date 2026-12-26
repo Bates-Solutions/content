@@ -148,6 +148,29 @@ describe.skipIf(endpoint === undefined)(
         expect(ids(await s.pages.list(['draft', 'published']))).toEqual(['pg1', 'pg2']);
       });
 
+      it('keeps newest first when one status is cut short by the 1 MB query limit', async () => {
+        const s = await store();
+        const big = {
+          type: 'doc' as const,
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x'.repeat(350_000) }] }],
+        };
+        for (const i of [2, 3, 4, 5, 6]) {
+          await s.articles.create(article(`p${String(i)}`), T0);
+          await act(s, `p${String(i)}`, { type: 'publish' }, `2026-12-10T00:00:0${String(i)}.000Z`);
+        }
+        for (const i of [7, 8, 9]) {
+          await s.articles.create(
+            { ...article(`d${String(i)}`), body: big },
+            `2026-12-11T00:00:0${String(i)}.000Z`
+          );
+        }
+        await s.articles.create({ ...article('d10'), body: big }, '2026-12-11T00:00:10.000Z');
+        const listed = await all((cursor) =>
+          s.articles.list(['draft', 'published'], { limit: 5, cursor })
+        );
+        expect(listed.ids).toEqual(['d10', 'd9', 'd8', 'd7', 'p6', 'p5', 'p4', 'p3', 'p2']);
+      });
+
       it('refuses no statuses, an unknown status, and a cursor from another list', async () => {
         const s = await store();
         await mixed(s);
