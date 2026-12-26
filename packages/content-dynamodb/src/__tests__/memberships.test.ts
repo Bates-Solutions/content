@@ -53,8 +53,11 @@ async function store(prefix = `members${String(++n)}`): Promise<ContentStore> {
   return s;
 }
 
-/** A store on `prefix` whose client records every command it sends. */
-function recording(prefix: string): { store: ContentStore; sent: unknown[] } {
+/**
+ * A store on `prefix` whose client records every command it sends. History is
+ * off unless `keep` says otherwise, so its writes are the memberships alone.
+ */
+function recording(prefix: string, keep = 0): { store: ContentStore; sent: unknown[] } {
   const real = documentClient();
   const sent: unknown[] = [];
   const client = {
@@ -63,7 +66,7 @@ function recording(prefix: string): { store: ContentStore; sent: unknown[] } {
       return real.send(command as PutCommand);
     },
   } as unknown as DynamoDBDocumentClient;
-  return { store: createContentStore({ client, tableName, prefix }), sent };
+  return { store: createContentStore({ client, tableName, prefix, history: { keep } }), sent };
 }
 
 /**
@@ -427,14 +430,16 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       expect((await s.articles.create(article('a1', before), T0)).ok).toBe(true);
       await publish(s, 'a1', T1);
 
-      const { store: watched, sent } = recording(prefix);
+      // Keeping one version, rev 2's write also drops rev 1's: the most history adds.
+      const { store: watched, sent } = recording(prefix, 1);
       const result = await watched.articles.update('a1', 2, { ...after, slug: 'moved' }, T2);
       expect(result.ok).toBe(true);
       const transactions = sent.filter((c) => c instanceof TransactWriteCommand);
       expect(transactions).toHaveLength(1);
       const items = (transactions[0] as TransactWriteCommand).input.TransactItems ?? [];
-      // The article, the slug claim and its release, 30 term checks, 30 new and 30 dropped memberships.
-      expect(items).toHaveLength(93);
+      // The article, the slug claim and its release, 30 term checks, 30 new and
+      // 30 dropped memberships, the kept version and the dropped one.
+      expect(items).toHaveLength(95);
       expect(items.length).toBeLessThanOrEqual(100);
 
       expect(await archive(s, 'tag', 't-x0')).toEqual([]);

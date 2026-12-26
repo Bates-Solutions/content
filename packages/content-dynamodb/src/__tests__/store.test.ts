@@ -61,7 +61,8 @@ async function store(prefix = `site${String(++n)}`): Promise<ContentStore> {
 
 /**
  * A store whose client runs `between` once, just before its first command of
- * the given type: another writer landing between the store's read and write.
+ * the given type: another writer landing between the store's read and write. History is
+ * off, so a page update is a lone Put.
  */
 function racing(
   prefix: string,
@@ -80,7 +81,7 @@ function racing(
       return real.send(command as PutCommand);
     },
   } as unknown as DynamoDBDocumentClient;
-  return createContentStore({ client, tableName, prefix });
+  return createContentStore({ client, tableName, prefix, history: { keep: 0 } });
 }
 
 describe.skipIf(endpoint === undefined)('content store (DynamoDB Local)', () => {

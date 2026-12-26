@@ -315,6 +315,38 @@ await store.redirects.put({ from: '/?p=123', to: '/blog/summer-events-2025' }, n
 
 An import needs the same permissions as any writer (see Permissions).
 
+## Item history
+
+Every content change to an article or page (`update`, `restore`) keeps the version it replaces.
+Workflow actions and scheduled publishing change no content, so they keep nothing. The store keeps
+the last 20 versions per item; set `history.keep` to keep from 0 (none) to 50:
+
+```ts
+const store = createContentStore({ client, tableName, prefix: 'blog', history: { keep: 30 } });
+
+const { items, cursor } = await store.articles.history('a1'); // newest first, no bodies
+const old = await store.articles.historyAt('a1', items[0].rev); // { item, rev }, body included
+const back = await store.articles.restore('a1', rev, items[0].rev, new Date().toISOString());
+```
+
+- **Entries.** `history(id, { limit, cursor })` gives `{ rev, updatedAt, title, slug, status }`
+  for each version, newest first; `rev` is the item's revision when that version was current.
+  An item that doesn't exist has none.
+- **Restore.** `restore(id, rev, from, now)` writes the content of the version kept at `from` over
+  the item at `rev`, as an `update` would: a new revision, the same checks (`slug_taken`,
+  `term_missing`, `invalid` against the store's fields schema now), and the version it replaces
+  kept. The workflow fields, the owner and `createdAt` stay as they are now, so restoring a
+  published article keeps it published. `not_found` when the item or that version is gone.
+- **Cost.** With history on, each content change writes two more items in its transaction: the
+  kept version, and the delete of the one `keep` revisions older. That is a full copy of the item,
+  body included, so storage grows to about `keep + 1` times the item's size. The largest write,
+  an article swapping every term at the caps and moving its slug, is 95 of DynamoDB's 100
+  transaction items.
+- **Changing `keep`.** A larger `keep` applies from the next change. A smaller one drops versions
+  as changes come, one per change, so an item holds the older ones until it has changed `keep`
+  times. `remove` deletes the versions the store's `keep` can reach; any left from a larger
+  earlier `keep` stay in the table, unread, and the item's id used again never shows them.
+
 ## The table
 
 The store needs a string partition key and sort key, and one global secondary index with a string
@@ -330,18 +362,19 @@ numeric fields have to come back as numbers.
 
 Items it writes, for prefix `<p>`:
 
-| Item                    | Partition key                                            | Sort key      | Index partition                        | Index sort key |
-| ----------------------- | -------------------------------------------------------- | ------------- | -------------------------------------- | -------------- |
-| Article or page         | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>`           | `<time>#<id>`  |
-| Article slug claim      | `<p>#slug#article#<slug>`                                | `slug`        |                                        |                |
-| Page slug claim         | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                                        |                |
-| Category, tag or author | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`                       | `<name>#<id>`  |
-| Term slug claim         | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                                        |                |
-| Category child entry    | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                                        |                |
-| Category tree version   | `<p>#category#tree`                                      | `tree`        |                                        |                |
-| Term membership         | `<p>#terms#<kind>#<termId>`                              | `<articleId>` | `<p>#article#<kind>#<termId>#<status>` | `<time>#<id>`  |
-| Path redirect           | `<p>#redirect#<from>`                                    | `redirect`    | `<p>#redirect#to#<to>`                 | `<from>`       |
-| Redirect list entry     | `<p>#redirect#all`                                       | `<from>`      |                                        |                |
+| Item                         | Partition key                                            | Sort key      | Index partition                        | Index sort key |
+| ---------------------------- | -------------------------------------------------------- | ------------- | -------------------------------------- | -------------- |
+| Article or page              | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>`           | `<time>#<id>`  |
+| Article slug claim           | `<p>#slug#article#<slug>`                                | `slug`        |                                        |                |
+| Page slug claim              | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                                        |                |
+| Category, tag or author      | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`                       | `<name>#<id>`  |
+| Term slug claim              | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                                        |                |
+| Category child entry         | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                                        |                |
+| Category tree version        | `<p>#category#tree`                                      | `tree`        |                                        |                |
+| Term membership              | `<p>#terms#<kind>#<termId>`                              | `<articleId>` | `<p>#article#<kind>#<termId>#<status>` | `<time>#<id>`  |
+| Path redirect                | `<p>#redirect#<from>`                                    | `redirect`    | `<p>#redirect#to#<to>`                 | `<from>`       |
+| Redirect list entry          | `<p>#redirect#all`                                       | `<from>`      |                                        |                |
+| Kept article or page version | `<p>#history#article#<id>` / `<p>#history#page#<id>`     | `<rev>`       |                                        |                |
 
 Ids and slugs in keys are URI-encoded. A prefix may hold only letters, digits and `_ . : -`, so one
 site's keys can never fall inside another's. The index sort time is `publishedAt` for published
@@ -365,6 +398,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
 Removing an article, page, term or redirect leaves a tombstone at its key: `kind`, `rev` (one past
 the removed item's last) and `removed: true`, plus `from` for a redirect, and no index keys. Reads
 treat it as missing. It stays for good, one small item per removed id or path.
+A kept version is the item as it was, with `kind: 'history'`, the `rev` it had and its
+`incarnation`; `<rev>` in its sort key is the number padded to 16 digits, so versions sort by it.
 
 ## Behaviour
 

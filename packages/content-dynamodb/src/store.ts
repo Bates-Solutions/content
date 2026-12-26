@@ -35,6 +35,7 @@ import {
   statusSortKey,
 } from './keys.js';
 import type { ItemKind, Key, KeyNames, TermKind } from './keys.js';
+import { historyDeletes, historyPage, keepOf, snapshotSteps, versionAt } from './history.js';
 import { mergedPage, statusesOf } from './lists.js';
 import {
   REF_VERSION,
@@ -108,6 +109,13 @@ export interface ContentStoreConfig<A extends Fields = Fields, P extends Fields 
    * stored items.
    */
   fields?: FieldsSchemas<A, P> | undefined;
+  /**
+   * Earlier versions of articles and pages. Every content change (`update`,
+   * `restore`) keeps the version it replaces, and the last `keep` are kept
+   * per item: 20 by default, at most 50, 0 for none. Workflow actions and
+   * scheduled publishing change no content and keep nothing.
+   */
+  history?: { keep?: number | undefined } | undefined;
 }
 
 /** An item with its revision. Pass `rev` back to change it: a stale one is a `conflict`. */
@@ -223,6 +231,20 @@ export interface ListPage<T> {
   cursor?: string;
 }
 
+/** One kept version of an item, without its body: `historyAt` reads it in full. */
+export interface HistoryEntry {
+  rev: number;
+  updatedAt: string;
+  title: string;
+  slug: string;
+  status: ContentStatus;
+}
+
+export interface HistoryPage {
+  items: HistoryEntry[];
+  cursor?: string;
+}
+
 export interface ItemRepository<T, N, C> {
   /** Writes a new draft and claims its slug, in one transaction. */
   create(input: N, now: string): Promise<StoreResult<Stored<T>>>;
@@ -262,6 +284,22 @@ export interface ItemRepository<T, N, C> {
    * carry on from the removed one's, so a `rev` read before never matches it.
    */
   remove(id: string, rev: number): Promise<StoreResult<null>>;
+  /**
+   * The item's kept versions, newest first: one per content change, each the
+   * item as it was before that change, up to the store's `history.keep`.
+   * Bodies are left out. An item that doesn't exist has none.
+   */
+  history(id: string, options?: ListOptions): Promise<HistoryPage>;
+  /** The item as it was at `rev`, if that version is kept. */
+  historyAt(id: string, rev: number): Promise<Stored<T> | undefined>;
+  /**
+   * Writes the content of the version kept at `from` back over the item at
+   * `rev`, as an `update` would: a new revision, with the same checks (slug,
+   * terms, fields), keeping the version it replaces. Workflow fields, the
+   * owner and `createdAt` stay as they are now. `not_found` when the item or
+   * that version is gone.
+   */
+  restore(id: string, rev: number, from: number, now: string): Promise<StoreResult<Stored<T>>>;
   /**
    * One status's items from the index: newest first, except `scheduled`, which
    * lists the soonest first. Index reads are eventually consistent, so a write
@@ -366,6 +404,7 @@ export function createContentStore<A extends Fields = Fields, P extends Fields =
 ): ContentStore<A, P> {
   assertPrefix(config.prefix);
   assertDefaultUnmarshalling(config.client);
+  const keep = keepOf(config.history?.keep);
   const ctx: Context = {
     client: config.client,
     table: config.tableName,
@@ -373,9 +412,10 @@ export function createContentStore<A extends Fields = Fields, P extends Fields =
     names: keyNamesOf(config.keyNames),
   };
   return {
-    articles: articleRepository<A>(ctx, config.fields?.article),
+    articles: articleRepository<A>(ctx, keep, config.fields?.article),
     pages: repository<Page<P>, NewPage<P>, PageChanges<P>>(
       ctx,
+      keep,
       'page',
       pageSchema as Parser<Page<P>>,
       config.fields?.page,
@@ -463,12 +503,14 @@ type Repository<T, N, C> = ItemRepository<T, N, C> & {
 
 function articleRepository<F extends Fields>(
   ctx: Context,
+  keep: number,
   fields: Parser<F> | undefined
 ): ArticleRepository<F> {
   const { names } = ctx;
   const internal = [names.pk, names.sk, names.gsi1pk, names.gsi1sk, 'kind', 'rev', TOKEN];
   const base = repository<Article<F>, NewArticle<F>, ArticleChanges<F>>(
     ctx,
+    keep,
     'article',
     // The library schema types `fields` loosely; withFields checks them against F.
     articleSchema as Parser<Article<F>>,
@@ -501,6 +543,8 @@ function articleRepository<F extends Fields>(
 
 function repository<T extends Item, N extends object, C extends object>(
   ctx: Context,
+  /** Versions kept per item; 0 keeps none. */
+  keep: number,
   kind: ItemKind,
   schema: Parser<T>,
   /** The host's schema for the item's `fields`. */
@@ -599,6 +643,49 @@ function repository<T extends Item, N extends object, C extends object>(
       ...steps,
     ]);
     return result.ok ? { ok: true, value: { item, rev: rev + 1 } } : result;
+  }
+
+  /**
+   * A content change: `base` (the item with the caller's changes, or a kept
+   * version) over the item read at `rev`, with the workflow fields, owner and
+   * `createdAt` kept as they are. Keeps the version it replaces.
+   */
+  async function rewrite(
+    found: Stored<T> & { token: string | undefined },
+    base: Record<string, unknown>,
+    now: string
+  ): Promise<StoreResult<Stored<T>>> {
+    const { item: before, rev, token } = found;
+    const { id } = before;
+    const merged: Record<string, unknown> = { ...base, id };
+    for (const field of MANAGED) {
+      if (before[field] === undefined) Reflect.deleteProperty(merged, field);
+      else merged[field] = before[field];
+    }
+    merged['updatedAt'] = utc(now);
+    const parsed = parse(merged);
+    if (!parsed.ok) return parsed;
+    const item = parsed.value;
+    const kept = snapshotSteps(ctx, kind, keep, before, rev, token);
+
+    const from = claimKey(before);
+    const to = claimKey(item);
+    if (from.pk === to.pk) return save(before, item, rev, token, kept);
+    // The old claim stays, retired, so the old slug redirects to the item. The
+    // revision check covers it: at rev, it is this item's live claim.
+    return save(before, item, rev, token, [
+      {
+        write: { Put: { TableName: table, Item: claimRecord(names, from, id, token, true) } },
+        onFail: 'conflict',
+      },
+      {
+        write: {
+          Put: { TableName: table, Item: claimRecord(names, to, id, token), ...claimable(names) },
+        },
+        onFail: 'slug_taken',
+      },
+      ...kept,
+    ]);
   }
 
   /** Reads the item and checks the caller's revision; also gives its incarnation. */
@@ -716,34 +803,26 @@ function repository<T extends Item, N extends object, C extends object>(
     async update(id, rev, changes, now) {
       const found = await current(id, rev);
       if (!found.ok) return found;
-      const { item: before, token } = found.value;
-      const merged: Record<string, unknown> = { ...before, ...changes, id };
-      for (const field of MANAGED) {
-        if (before[field] === undefined) Reflect.deleteProperty(merged, field);
-        else merged[field] = before[field];
-      }
-      merged['updatedAt'] = utc(now);
-      const parsed = parse(merged);
-      if (!parsed.ok) return parsed;
-      const item = parsed.value;
+      return rewrite(found.value, { ...found.value.item, ...changes }, now);
+    },
 
-      const from = claimKey(before);
-      const to = claimKey(item);
-      if (from.pk === to.pk) return save(before, item, rev, token);
-      // The old claim stays, retired, so the old slug redirects to the item. The
-      // revision check covers it: at rev, it is this item's live claim.
-      return save(before, item, rev, token, [
-        {
-          write: { Put: { TableName: table, Item: claimRecord(names, from, id, token, true) } },
-          onFail: 'conflict',
-        },
-        {
-          write: {
-            Put: { TableName: table, Item: claimRecord(names, to, id, token), ...claimable(names) },
-          },
-          onFail: 'slug_taken',
-        },
-      ]);
+    async history(id, options = {}) {
+      const rec = live(await read(id, false));
+      return rec === undefined ? { items: [] } : historyPage(ctx, kind, id, tokenOf(rec), options);
+    },
+
+    async historyAt(id, rev) {
+      const rec = live(await read(id));
+      if (rec === undefined) return undefined;
+      return (await versionAt(ctx, kind, id, rev, tokenOf(rec))) as Stored<T> | undefined;
+    },
+
+    async restore(id, rev, from, now) {
+      const found = await current(id, rev);
+      if (!found.ok) return found;
+      const version = await versionAt(ctx, kind, id, from, found.value.token);
+      if (version === undefined) return fail('not_found');
+      return rewrite(found.value, version.item as Record<string, unknown>, now);
     },
 
     async act(id, rev, action, actor, now) {
@@ -775,6 +854,7 @@ function repository<T extends Item, N extends object, C extends object>(
           onFail: 'conflict',
         },
         ...linked(found.value.item, undefined),
+        ...historyDeletes(ctx, kind, keep, id, rev),
       ]);
     },
 
