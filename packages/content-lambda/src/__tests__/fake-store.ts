@@ -45,9 +45,16 @@ const MANAGED = ['status', 'scheduledFor', 'publishedAt', 'ownerId', 'createdAt'
 function fakeRepo(schema: Schema) {
   const items = new Map<string, Stored<Item>>();
   const versions = new Map<string, Stored<Item>[]>();
+  let saves = 0;
   const working = new Map<
     string,
-    { changes: Record<string, unknown>; baseRev: number; savedAt: string; savedBy: string }
+    {
+      changes: Record<string, unknown>;
+      baseRev: number;
+      savedAt: string;
+      savedBy: string;
+      saveId: string;
+    }
   >();
   const parse = parser<Item>(schema);
 
@@ -112,11 +119,15 @@ function fakeRepo(schema: Schema) {
       now: string
     ) {
       if (!items.has(id)) return Promise.resolve({ ok: false, error: 'not_found' });
-      const copy = { changes: { ...changes }, baseRev: rev, savedAt: now, savedBy };
+      const saveId = `save-${String(++saves)}`;
+      const copy = { changes: { ...changes }, baseRev: rev, savedAt: now, savedBy, saveId };
       working.set(id, copy);
       return Promise.resolve({ ok: true, value: copy });
     },
-    discardWorking(id: string) {
+    discardWorking(id: string, saveId?: string) {
+      const copy = working.get(id);
+      if (saveId !== undefined && copy !== undefined && copy.saveId !== saveId)
+        return Promise.resolve({ ok: false, error: 'conflict' });
       working.delete(id);
       return Promise.resolve({ ok: true, value: null });
     },

@@ -738,6 +738,7 @@ describe('createAdminApi: working copy', () => {
       baseRev: rev,
       savedAt: NOW,
       savedBy: 'au',
+      saveId: expect.any(String) as string,
     });
     await call('ed', 'PUT', path, { rev, title: 'Newer' });
     expect((await call('co', 'GET', path)).body).toMatchObject({
@@ -771,7 +772,20 @@ describe('createAdminApi: working copy', () => {
     const rev = await seed('a1', 'au', 'published');
     const path = '/articles/a1/working';
     await call('au', 'PUT', path, { rev, title: 'Draft' });
+    const newer = await call('ed', 'PUT', path, { rev, title: 'Newer' });
     expect((await call('co', 'DELETE', path)).status).toBe(403);
+    // Only the save named: a newer one stays.
+    expect(
+      (await call('au', 'DELETE', path, undefined, { query: { saveId: 'stale' } })).status
+    ).toBe(409);
+    expect(
+      (
+        await call('au', 'DELETE', path, undefined, {
+          query: { saveId: String(newer.body['saveId']) },
+        })
+      ).status
+    ).toBe(204);
+    await call('au', 'PUT', path, { rev, title: 'Again' });
     expect((await call('au', 'DELETE', path)).status).toBe(204);
     expect((await call('au', 'GET', path)).status).toBe(404);
     expect((await call('au', 'DELETE', '/articles/gone/working')).status).toBe(404);

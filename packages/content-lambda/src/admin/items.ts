@@ -153,7 +153,7 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
       {
         method: 'DELETE',
         pattern: `${one}/working`,
-        handle: (_request, { id }, context) => discardWorking(repo, id as string, context),
+        handle: (request, { id }, context) => discardWorking(repo, id as string, request, context),
       },
       {
         method: 'POST',
@@ -322,15 +322,18 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     return result.ok ? json(200, result.value) : storeError(result);
   }
 
+  /** Drops the working copy; with `?saveId=`, only that save of it (409 when a newer one landed). */
   async function discardWorking(
     repo: Repo,
     id: string,
+    request: AdminRequest,
     { actor }: RequestContext
   ): Promise<AdminResponse> {
     const found = await repo.get(id);
     if (found === undefined) return storeError({ ok: false, error: 'not_found' });
     if (!canEdit(actor, found.item)) return storeError({ ok: false, error: 'forbidden' });
-    const result = await repo.discardWorking(id);
+    const saveId = request.query['saveId'];
+    const result = await repo.discardWorking(id, saveId === '' ? undefined : saveId);
     return result.ok ? noContent() : storeError(result);
   }
 
