@@ -458,17 +458,22 @@ function renamed(element: Element, tag: 'div' | 'span' = 'div'): HTMLElement {
   return replacement;
 }
 
-/** Whether nothing but white space comes before the element in its parent. */
+/**
+ * Whether `table` comes first in the list item `item`: no paragraph, text,
+ * image or line break before it, at any depth. Comments, white space and
+ * elements with nothing in them don't count.
+ */
 function startsItem(item: Element, table: Element): boolean {
-  // 'table' when the walk reaches it first, 'shown' when text or an image does.
+  // 'table' when the walk reaches it first, 'shown' when a paragraph, text or an image does.
   const first = (node: Node): 'table' | 'shown' | undefined => {
     for (let child = node.firstChild; child !== null; child = child.nextSibling) {
       if (child === table) return 'table';
       if (child.nodeType === ELEMENT_NODE) {
+        // A paragraph, even an empty one, already starts the item.
         if (SHOWN.has(tagOf(child as Element))) return 'shown';
         const inner = first(child);
         if (inner !== undefined) return inner;
-      } else if (child.nodeType === TEXT_NODE && (child.textContent ?? '').trim() !== '') {
+      } else if (child.nodeType === TEXT_NODE && SHOWS.test(child.textContent ?? '')) {
         return 'shown';
       }
     }
@@ -477,8 +482,11 @@ function startsItem(item: Element, table: Element): boolean {
   return first(item) === 'table';
 }
 
-/** Inline elements that show without any text: one before a table starts the item's paragraph. */
-const SHOWN = new Set(['img', 'br']);
+/** Elements that start the item's paragraph before a table, with or without text. */
+const SHOWN = new Set(['p', 'img', 'br']);
+
+/** Text the parse keeps: anything but the white space it collapses, so a no-break space counts. */
+const SHOWS = /[^ \t\r\n\f]/;
 
 /** Table parts a flattened table turns into plain `div`s, tables inside it included. */
 const TABLE_PARTS = 'table, thead, tbody, tfoot, tr, td, th, caption';

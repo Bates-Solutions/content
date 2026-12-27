@@ -429,6 +429,17 @@ describe('htmlToBody', () => {
     );
   });
 
+  it.each([
+    ['an empty paragraph', '<p></p>', '<p></p>'],
+    ['a no-break space', '<p>&nbsp;</p>', '<p>\u00a0</p>'],
+    ['a bare no-break space', '&nbsp;', '<p>\u00a0</p>'],
+  ])('adds no second paragraph to an item that starts with %s', (_, start, kept) => {
+    const { body } = convert(`<ul><li>${start}<table><tr><td>t</td></tr></table></li></ul>`);
+    expect(renderBody(body)).toBe(
+      `<ul><li>${kept}<table><tbody><tr><td><p>t</p></td></tr></tbody></table></li></ul>`
+    );
+  });
+
   it('adds no paragraph before a table that follows text in a wrapper', () => {
     const { body } = convert('<ul><li><div>x<table><tr><td>t</td></tr></table></div></li></ul>');
     expect(renderBody(body)).toBe(
