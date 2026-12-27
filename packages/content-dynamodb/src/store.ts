@@ -1,5 +1,5 @@
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
-import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import type { DeleteCommandInput, DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
   CONTENT_STATUSES,
   WORKFLOW_FIELDS,
@@ -30,7 +30,6 @@ import {
   decodeCursor,
   encodeCursor,
   itemKey,
-  workingKey,
   slugKey,
   statusPartition,
   statusSortKey,
@@ -70,6 +69,7 @@ import {
   compact,
   fail,
   isConditionFailure,
+  isWriteConflict,
   keyOf as keyFor,
   limitOf,
   live,
@@ -78,6 +78,7 @@ import {
   parseWith,
   readClaim,
   revIs,
+  sleep,
   storedOf,
   TOKEN,
   tokenOf,
@@ -255,6 +256,9 @@ export interface ListPage<T> {
  */
 export type WorkingChanges<C> = { [K in keyof C]?: Exclude<C[K], undefined> | null };
 
+/** Tries at a working copy save that meets another write to the item. */
+const SAVE_ATTEMPTS = 3;
+
 /** Changes saved apart from an item until applied: see {@link ItemRepository.saveWorking}. */
 export interface WorkingCopy<C> {
   changes: WorkingChanges<C>;
@@ -263,6 +267,8 @@ export interface WorkingCopy<C> {
   savedAt: string;
   /** Who saved it, as the caller names them (an author id, say). */
   savedBy: string;
+  /** New on each save: `discardWorking` with it drops this save and no newer one. */
+  saveId: string;
 }
 
 /** One kept version of an item, without its body: `historyAt` reads it in full. */
@@ -345,7 +351,8 @@ export interface ItemRepository<T, N, C> {
    * item's revision the changes were made from; a save is kept even when the
    * item has moved on since, so no work is lost, and applying it is then a
    * `conflict`. The changes aren't checked until applied. `not_found` when the
-   * item isn't there.
+   * item isn't there. A save that meets another write to the item is retried a
+   * few times; `conflict` if it still can't land, and saving again is safe.
    */
   saveWorking(
     id: string,
@@ -354,8 +361,11 @@ export interface ItemRepository<T, N, C> {
     savedBy: string,
     now: string
   ): Promise<StoreResult<WorkingCopy<C>>>;
-  /** Drops the item's working copy, if there is one. */
-  discardWorking(id: string): Promise<StoreResult<null>>;
+  /**
+   * Drops the item's working copy, if there is one. With `saveId`, only that
+   * save: `conflict` when a newer one has replaced it, which stays.
+   */
+  discardWorking(id: string, saveId?: string): Promise<StoreResult<null>>;
   /**
    * Applies the working copy to the item at `rev`, as an `update` with its
    * changes (the same checks, and the version it replaces kept), and drops the
@@ -685,7 +695,7 @@ function repository<T extends Item, N extends object, C extends object>(
         new PutCommand({ TableName: table, Item: record(item, rev + 1, meta), ...revIs(rev) })
       );
     } catch (error) {
-      if (isConditionFailure(error)) return fail('conflict');
+      if (isConditionFailure(error) || isWriteConflict(error)) return fail('conflict');
       throw error;
     }
     return { ok: true, value: { item, rev: rev + 1 } };
@@ -900,8 +910,7 @@ function repository<T extends Item, N extends object, C extends object>(
     async getWorking(id) {
       const rec = await fetch(id);
       if (rec === undefined) return undefined;
-      const read = await readWorking(ctx, kind, id, tokenOf(rec));
-      return read?.copy;
+      return readWorking(ctx, kind, id, tokenOf(rec));
     },
 
     async saveWorking(id, rev, changes, savedBy, now) {
@@ -913,9 +922,10 @@ function repository<T extends Item, N extends object, C extends object>(
         baseRev: rev,
         savedAt: utc(now),
         savedBy,
+        saveId: crypto.randomUUID(),
       };
       // Checked against the item in the same write, so a copy never outlives a remove.
-      const written = await transact(client, [
+      const steps: Step[] = [
         {
           write: {
             ConditionCheck: {
@@ -932,14 +942,25 @@ function repository<T extends Item, N extends object, C extends object>(
           },
           onFail: 'conflict',
         },
-      ]);
-      return written.ok ? { ok: true, value: copy } : written;
+      ];
+      // A save carries no condition of its own, so `conflict` is only a write to the
+      // item in flight (an edit, an action): wait it out, as the newest save wins anyway.
+      for (let attempt = 1; ; attempt += 1) {
+        const written = await transact(client, steps);
+        if (written.ok) return { ok: true, value: copy };
+        if (written.error !== 'conflict' || attempt === SAVE_ATTEMPTS) return written;
+        await sleep(25 * 2 ** attempt);
+      }
     },
 
-    async discardWorking(id) {
-      await client.send(
-        new DeleteCommand({ TableName: table, Key: keyOf(workingKey(prefix, kind, id)) })
-      );
+    async discardWorking(id, saveId) {
+      const { Delete } = workingDelete(ctx, kind, id, saveId, true).write;
+      try {
+        await client.send(new DeleteCommand(Delete as DeleteCommandInput));
+      } catch (error) {
+        if (isConditionFailure(error) || isWriteConflict(error)) return fail('conflict');
+        throw error;
+      }
       return { ok: true, value: null };
     },
 
@@ -948,10 +969,10 @@ function repository<T extends Item, N extends object, C extends object>(
       if (!found.ok) return found;
       const read = await readWorking(ctx, kind, id, found.value.token);
       if (read === undefined) return fail('not_found');
-      if (read.copy.baseRev !== rev) return fail('conflict');
-      const changes = changesOf(read.copy.changes);
+      if (read.baseRev !== rev) return fail('conflict');
+      const changes = changesOf(read.changes);
       return rewrite(found.value, { ...found.value.item, ...changes }, now, [
-        workingDelete(ctx, kind, id, read.save),
+        workingDelete(ctx, kind, id, read.saveId),
       ]);
     },
 

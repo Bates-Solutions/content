@@ -74,15 +74,29 @@ describe.skipIf(endpoint === undefined)('working copies (DynamoDB Local)', () =>
     const first = await s.articles.saveWorking('a1', 2, { title: 'Draft one' }, 'au-1', T1);
     expect(first).toEqual({
       ok: true,
-      value: { changes: { title: 'Draft one' }, baseRev: 2, savedAt: T1, savedBy: 'au-1' },
+      value: {
+        changes: { title: 'Draft one' },
+        baseRev: 2,
+        savedAt: T1,
+        savedBy: 'au-1',
+        saveId: expect.any(String) as string,
+      },
     });
-    await s.articles.saveWorking('a1', 2, { title: 'Draft two', excerpt: null }, 'ed-1', T2);
+    const second = await s.articles.saveWorking(
+      'a1',
+      2,
+      { title: 'Draft two', excerpt: null },
+      'ed-1',
+      T2
+    );
     expect(await s.articles.getWorking('a1')).toEqual({
       changes: { title: 'Draft two', excerpt: null },
       baseRev: 2,
       savedAt: T2,
       savedBy: 'ed-1',
+      saveId: second.ok ? second.value.saveId : '',
     });
+    expect(second.ok && first.ok && second.value.saveId !== first.value.saveId).toBe(true);
 
     // The live item and its lists are as they were.
     const live = await s.articles.get('a1');
@@ -223,6 +237,82 @@ describe.skipIf(endpoint === undefined)('working copies (DynamoDB Local)', () =>
     await s.articles.saveWorking('a1', 1, { title: 'Y' }, 'au-1', T1);
     expect((await s.articles.remove('a1', 1)).ok).toBe(true);
     expect(await stored(prefix, 'a1')).toBe(false);
+  });
+
+  it('discards only the save named, keeping a newer one', async () => {
+    const s = await store();
+    await s.articles.create(article('a1'), T0);
+    const seen = await s.articles.saveWorking('a1', 1, { title: 'Seen' }, 'au-1', T1);
+    const newer = await s.articles.saveWorking('a1', 1, { title: 'Newer' }, 'ed-1', T2);
+    if (!seen.ok || !newer.ok) throw new Error('saves failed');
+
+    expect(await s.articles.discardWorking('a1', seen.value.saveId)).toEqual({
+      ok: false,
+      error: 'conflict',
+    });
+    expect((await s.articles.getWorking('a1'))?.changes).toEqual({ title: 'Newer' });
+    expect(await s.articles.discardWorking('a1', newer.value.saveId)).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(await s.articles.getWorking('a1')).toBeUndefined();
+    // Already gone is done, not a conflict.
+    expect(await s.articles.discardWorking('a1', newer.value.saveId)).toEqual({
+      ok: true,
+      value: null,
+    });
+  });
+
+  it('retries a save that meets a write to the item in flight', async () => {
+    const prefix = `working${String(++n)}`;
+    await (await store(prefix)).articles.create(article('a1'), T0);
+    let refusals = 2;
+    const real = documentClient();
+    const client = {
+      send: (command: unknown) => {
+        if (command instanceof TransactWriteCommand && refusals > 0) {
+          refusals -= 1;
+          return Promise.reject(
+            Object.assign(new Error('cancelled'), {
+              name: 'TransactionCanceledException',
+              CancellationReasons: [{ Code: 'TransactionConflict' }, { Code: 'None' }],
+            })
+          );
+        }
+        return real.send(command as PutCommand);
+      },
+    } as unknown as DynamoDBDocumentClient;
+    const s = await store(prefix, client);
+    expect((await s.articles.saveWorking('a1', 1, { title: 'X' }, 'au-1', T1)).ok).toBe(true);
+    expect(refusals).toBe(0);
+
+    refusals = 3;
+    expect(await s.articles.saveWorking('a1', 1, { title: 'Y' }, 'au-1', T1)).toEqual({
+      ok: false,
+      error: 'conflict',
+    });
+    expect((await s.articles.getWorking('a1'))?.changes).toEqual({ title: 'X' });
+  });
+
+  it('reports a plain write that meets a transaction in flight as a conflict', async () => {
+    const prefix = `working${String(++n)}`;
+    // A page's actions are a lone Put: an article's move its author memberships too.
+    const page = { id: 'p1', slug: 'p1', title: 'Page', body, ownerId: 'au-1' };
+    expect((await (await store(prefix)).pages.create(page, T0)).ok).toBe(true);
+    const real = documentClient();
+    const client = {
+      send: (command: unknown) =>
+        command instanceof PutCommand
+          ? Promise.reject(
+              Object.assign(new Error('in flight'), { name: 'TransactionConflictException' })
+            )
+          : real.send(command as GetCommand),
+    } as unknown as DynamoDBDocumentClient;
+    const s = await store(prefix, client);
+    expect(await s.pages.act('p1', 1, { type: 'submit' }, author, T1)).toEqual({
+      ok: false,
+      error: 'conflict',
+    });
   });
 
   it("shows a reused id none of a removed item's copy", async () => {

@@ -357,19 +357,24 @@ wins.
 
 ```ts
 await store.articles.saveWorking('a1', rev, { title: 'New title', body }, authorId, now);
-const copy = await store.articles.getWorking('a1'); // { changes, baseRev, savedAt, savedBy }
+const copy = await store.articles.getWorking('a1'); // { changes, baseRev, savedAt, savedBy, saveId }
 const applied = await store.articles.applyWorking('a1', rev, now); // as an update with copy.changes
-await store.articles.discardWorking('a1');
+await store.articles.discardWorking('a1', copy.saveId); // only that save
 ```
 
 - **Saving.** `changes` are content fields as for `update`, `null` clearing an optional one; they
   aren't checked until applied. `rev` is the item's revision they were made from. A save is kept
   even when the item has moved on since, so no work is lost. `not_found` when the item isn't there.
+  Each save gets a new `saveId`. A save that meets another write to the item (an edit, an action)
+  is tried again a few times, then `conflict`; saving again is safe.
 - **Applying.** `applyWorking(id, rev, now)` writes the changes over the item at `rev` as an
   `update` does (the same checks, and the version it replaces kept in history) and drops the copy,
   in one transaction. `conflict` when the item isn't at `rev`, the copy was made from another
   revision, or someone saved it again meanwhile; the copy stays. A refused change (`slug_taken`,
   `invalid`, ...) leaves it too.
+- **Discarding.** `discardWorking(id)` drops the copy. With a `saveId`, it drops only that save:
+  `conflict` when a newer one has replaced it, which stays, so dropping what one editor saw never
+  loses another's later work. No copy at all is done either way.
 - **What leaves it alone.** Workflow actions and scheduled publishing don't touch the copy, but
   they move the item's revision, so a copy made before them applies as a `conflict`: read it,
   then save it again from the new revision. `remove` deletes it, and an item created again under
@@ -434,7 +439,7 @@ the removed item's last) and `removed: true`, plus `from` for a redirect, and no
 treat it as missing. It stays for good, one small item per removed id or path.
 An article or page with kept versions lists their revs in `keptRevs`, oldest first. A kept version
 is the item as it was, with `kind: 'history'`, the `rev` it had and its `incarnation`; `<rev>` in its sort key is the number padded to 16 digits, so versions sort by it.
-A working copy holds its `changes`, `baseRev`, `savedAt` and `savedBy` under `working`, with the
+A working copy holds its `changes`, `baseRev`, `savedAt`, `savedBy` and `saveId` under `working`, with the
 item's `incarnation`; a copy whose incarnation isn't the item's is ignored.
 
 ## Behaviour

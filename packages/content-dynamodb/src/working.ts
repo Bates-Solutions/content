@@ -10,8 +10,8 @@ import type { WorkingCopy } from './store.js';
 /** The attribute holding the working copy on its record. */
 export const WORKING = 'working';
 
-/** A random id for each save, so applying can tell whether a newer one landed. */
-const SAVE = 'save';
+/** The copy's `saveId`, new on each save, so a delete can tell whether a newer one landed. */
+const SAVE = 'saveId';
 
 /** The working copy's record, tied to the item's incarnation. */
 export function workingRecord(
@@ -24,7 +24,7 @@ export function workingRecord(
   return {
     ...keyOf(ctx.names, workingKey(ctx.prefix, kind, id)),
     kind: 'working',
-    [WORKING]: { ...copy, [SAVE]: crypto.randomUUID() },
+    [WORKING]: copy,
     ...withToken(token),
   };
 }
@@ -38,7 +38,7 @@ export async function readWorking(
   kind: ItemKind,
   id: string,
   token: string | undefined
-): Promise<{ copy: WorkingCopy<unknown>; save: string } | undefined> {
+): Promise<WorkingCopy<unknown> | undefined> {
   const { client, table, prefix, names } = ctx;
   const out = await client.send(
     new GetCommand({
@@ -48,8 +48,7 @@ export async function readWorking(
     })
   );
   if (out.Item === undefined || tokenOf(out.Item) !== token) return undefined;
-  const { [SAVE]: save, ...copy } = out.Item[WORKING] as Record<string, unknown>;
-  return { copy: copy as unknown as WorkingCopy<unknown>, save: String(save) };
+  return out.Item[WORKING] as WorkingCopy<unknown>;
 }
 
 /** A condition on the item's record: it is there, not removed, and still incarnation `token`. */
@@ -68,11 +67,17 @@ export function liveAs(names: KeyNames, token: string | undefined): Record<strin
 }
 
 /**
- * Deletes the item's working copy. With `save` (from {@link readWorking}),
- * only that save of it: a newer autosave that landed meanwhile makes the step
- * fail as a `conflict`.
+ * Deletes the item's working copy. With `save` (a copy's `saveId`), only that
+ * save of it: a newer autosave that landed meanwhile makes the step fail as a
+ * `conflict`, and so does no copy at all unless `orGone`.
  */
-export function workingDelete(ctx: Context, kind: ItemKind, id: string, save?: string): Step {
+export function workingDelete(
+  ctx: Context,
+  kind: ItemKind,
+  id: string,
+  save?: string,
+  orGone = false
+): Step {
   const { table, prefix, names } = ctx;
   const Key = keyOf(names, workingKey(prefix, kind, id));
   if (save === undefined)
@@ -82,7 +87,9 @@ export function workingDelete(ctx: Context, kind: ItemKind, id: string, save?: s
       Delete: {
         TableName: table,
         Key,
-        ConditionExpression: '#working.#save = :save',
+        ConditionExpression: orGone
+          ? 'attribute_not_exists(#working) OR #working.#save = :save'
+          : '#working.#save = :save',
         ExpressionAttributeNames: { '#working': WORKING, '#save': SAVE },
         ExpressionAttributeValues: { ':save': save },
       },
