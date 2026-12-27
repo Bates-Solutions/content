@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.7](https://github.com/Bates-Solutions/content/compare/content-lambda-v0.1.6...content-lambda-v0.1.7) (2026-12-27)
+
+
+### Features
+
+* **content-lambda:** list, read and restore kept versions in the admin API ([21675db](https://github.com/Bates-Solutions/content/commit/21675dbdc046cd44e86e916c5591978f893c3b93))
+* **content-lambda:** save, read, drop and apply the working copy in the admin API ([27ff9e9](https://github.com/Bates-Solutions/content/commit/27ff9e9ebcc85fc142b09db15150817dace63105))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @bates-solutions/content-dynamodb bumped from ^0.6.8 to ^0.7.0
+
 ## [0.1.6](https://github.com/Bates-Solutions/content/compare/content-lambda-v0.1.5...content-lambda-v0.1.6) (2026-12-26)
 
 

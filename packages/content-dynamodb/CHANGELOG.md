@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.7.0](https://github.com/Bates-Solutions/content/compare/content-dynamodb-v0.6.8...content-dynamodb-v0.7.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **content-dynamodb:** the store keeps the last 20 versions of each article and page by default, so each content change writes two more items and storage grows with history.keep. Deploy with history: { keep: 0 } until every writer runs 0.7, then turn it on; see "Upgrading to 0.7" in the README. ItemRepository gains history, historyAt and restore, so host implementations and test fakes need them.
+
+### Features
+
+* **content-dynamodb:** keep earlier versions of articles and pages, with history, historyAt and restore ([03b982f](https://github.com/Bates-Solutions/content/commit/03b982f3c875dcba5022a0adf187ffd6efcdfc2b))
+* **content-dynamodb:** keep item history by default from 0.7, with upgrade and rollback notes ([84fe421](https://github.com/Bates-Solutions/content/commit/84fe421ed1299f61b10566de83c2a3dec0db4e43))
+* **content-dynamodb:** keep one working copy per article or page, applied as an update ([7e5f7cf](https://github.com/Bates-Solutions/content/commit/7e5f7cfb6a7298f6a1714246c577e0ee8a3efe39))
+
+
+### Bug Fixes
+
+* **content-dynamodb:** report a term write that meets a transaction in flight as a conflict ([1891447](https://github.com/Bates-Solutions/content/commit/1891447e2557d0cb8faeb4db8d325df300879ffe))
+* **content-dynamodb:** report a write that meets a transaction in flight as a conflict, and guard working copy discards ([f884bef](https://github.com/Bates-Solutions/content/commit/f884befb487249c8d3cf968f2e2c27def132fc67))
+
 ## [0.6.8](https://github.com/Bates-Solutions/content/compare/content-dynamodb-v0.6.7...content-dynamodb-v0.6.8) (2026-12-26)
 
 
