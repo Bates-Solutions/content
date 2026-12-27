@@ -50,6 +50,7 @@
     "@tiptap/extension-heading": "^3.32.3",
     "@tiptap/extension-image": "^3.32.3",
     "@tiptap/extension-link": "^3.32.3",
+    "@tiptap/extension-table": "^3.32.3",
     "@tiptap/extensions": "^3.32.3",
     "@tiptap/pm": "^3.32.3",
     "@tiptap/starter-kit": "^3.32.3"
@@ -60,6 +61,7 @@
     "@tiptap/extension-heading": "^3.35.3",
     "@tiptap/extension-image": "^3.35.3",
     "@tiptap/extension-link": "^3.35.3",
+    "@tiptap/extension-table": "^3.35.3",
     "@tiptap/extensions": "^3.35.3",
     "@tiptap/html": "^3.35.3",
     "@tiptap/pm": "^3.35.2",

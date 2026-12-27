@@ -3,18 +3,21 @@ import { generateHTML } from '@tiptap/html/server';
 import { describe, expect, it } from 'vitest';
 import { contentExtensions, editorContent, renderBody } from '../index.js';
 import { CORPUS } from './corpus.js';
-import { doc, image, link, node, p, text } from './fixtures.js';
+import { doc, image, link, node, p, table, td, text } from './fixtures.js';
 
 /**
  * Makes two HTML strings comparable: attributes sorted in each tag, `rel`
  * dropped (the renderer adds `noopener noreferrer` to external links, the
  * editor stores none), `"` unescaped in text and `'` everywhere (the renderer
  * escapes them, TipTap doesn't; both read the same), and boolean attributes
- * written bare (the renderer writes `muted`, TipTap `muted=""`). Everything
- * else must match exactly.
+ * written bare (the renderer writes `muted`, TipTap `muted=""`), and a
+ * table's `<colgroup>` and width style dropped (the renderer writes no widths).
+ * Everything else must match exactly.
  */
 function normalise(html: string): string {
   return html
+    .replace(/<table style="[^"]*">/g, '<table>')
+    .replace(/<colgroup>.*?<\/colgroup>/g, '')
     .replace(/ (controls|muted|loop|playsinline|autoplay|allowfullscreen)=""/g, ' $1')
     .replace(/&#39;/g, "'")
     .replace(
@@ -67,6 +70,20 @@ describe('deliberate differences', () => {
     const body = doc(node(type, attrs));
     expect(ours(body)).toBe('');
     expect(tiptap(body)).toBe(`<div data-dropped="${type}"></div>`);
+  });
+
+  it('writes no stored column width; TipTap writes it on the cell and the col', () => {
+    const body = doc(table([td('a', { colwidth: [120] })]));
+    expect(renderBody(body)).toBe('<table><tbody><tr><td><p>a</p></td></tr></tbody></table>');
+    const html = generateHTML(editorContent(body), contentExtensions());
+    expect(html).toContain('colwidth="120"');
+    expect(html).toContain('width: 120px');
+  });
+
+  it('writes no stored cell alignment, nor does the editor', () => {
+    const body = doc(table([td('a', { align: 'right' })]));
+    expect(ours(body)).toBe('<table><tbody><tr><td><p>a</p></td></tr></tbody></table>');
+    expect(tiptap(body)).toBe(ours(body));
   });
 
   it('adds rel to external links, which the normaliser hides', () => {

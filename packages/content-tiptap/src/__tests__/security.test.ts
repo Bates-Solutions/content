@@ -128,6 +128,43 @@ describe('attributes from content', () => {
   });
 });
 
+describe('tables', () => {
+  it('escapes text in cells', () => {
+    const html = renderBody(
+      doc(
+        node(
+          'table',
+          undefined,
+          node('tableRow', undefined, node('tableCell', undefined, p(text('<script>x</script>'))))
+        )
+      )
+    );
+    expect(html).toContain('&lt;script&gt;x&lt;/script&gt;');
+    expect(html).not.toContain('<script>');
+  });
+
+  it('writes nothing but spans from cell attributes', () => {
+    const html = renderBody(
+      doc(
+        node(
+          'table',
+          { style: 'x', class: 'y', onclick: 'alert(1)' },
+          node(
+            'tableRow',
+            { style: 'x' },
+            node(
+              'tableHeader',
+              { colwidth: ['"><script>'], align: '"><b>', onmouseover: 'alert(1)', colspan: 2 },
+              p(text('a'))
+            )
+          )
+        )
+      )
+    );
+    expect(html).toBe('<table><tbody><tr><th colspan="2"><p>a</p></th></tr></tbody></table>');
+  });
+});
+
 describe('unknown node types', () => {
   it.each(['script', 'iframe', 'style', 'object', 'embed', 'svg', 'html', 'rawHtml'])(
     'drops a %s node and its content',

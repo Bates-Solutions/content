@@ -10,6 +10,7 @@ import { CodeBlock } from '@tiptap/extension-code-block';
 import { Heading, type Level } from '@tiptap/extension-heading';
 import { Image } from '@tiptap/extension-image';
 import { Link } from '@tiptap/extension-link';
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { Plugin } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
@@ -40,6 +41,11 @@ export interface ContentExtensionsOptions {
    * pass `renderBody`. Default none added; `false` as for `figure`.
    */
   embeds?: readonly EmbedProvider[] | false | undefined;
+  /**
+   * Tables: `table`, `tableRow`, `tableHeader` and `tableCell`, with blocks in
+   * the cells and merged cells. Default on; `false` as for `figure`.
+   */
+  tables?: boolean | undefined;
   /**
    * Your own extensions, added after the built-in ones. Give `renderBody` a
    * renderer for each node or mark they add, or it leaves them out.
@@ -82,6 +88,31 @@ function clampedHeading(range: HeadingRange) {
 function switchedOff(block: Node): Node {
   return block.extend({ parseHTML: () => [], addCommands: () => ({}) });
 }
+
+/**
+ * A table cell or header as `renderBody` writes it: TipTap's, with the `align`
+ * attribute kept in the schema, so a stored body holding one still opens, but
+ * never read from a paste or shown. The renderer writes no inline styles, and
+ * TipTap shows alignment as one.
+ */
+function plainCell<T extends typeof TableCell | typeof TableHeader>(cell: T): T {
+  return cell.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        align: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
+      };
+    },
+  }) as T;
+}
+
+/** The table nodes, from the table down to its cells. */
+const TABLE_NODES: readonly Node[] = [
+  Table.configure({ resizable: false }),
+  TableRow,
+  plainCell(TableHeader),
+  plainCell(TableCell),
+];
 
 /** A URL scheme, as in `https:` or `javascript:`. */
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -247,7 +278,9 @@ const CheckedImage = Image.extend({
  * lists, quotes, code blocks, rules, line breaks, bold, italic, strike,
  * underline, code and links, plus undo and the editing helpers), Image, and
  * the media blocks: `figure`, `video` and `embed`, each with an insert command
- * (`setFigure`, `setVideo`, `setEmbed`, `setEmbedFromUrl`).
+ * (`setFigure`, `setVideo`, `setEmbed`, `setEmbedFromUrl`), and tables, with
+ * TipTap's table commands (`insertTable`, `addRowAfter`, `mergeCells` and the
+ * rest). Column resizing is off: the renderer writes no widths.
  *
  * Links follow the renderer's URL rule (`linkHref`): the editor refuses one
  * `renderBody` would drop. They don't open on click while editing, typed URLs
@@ -280,7 +313,9 @@ export function contentExtensions(options: ContentExtensionsOptions = {}): Exten
   extensions.push(
     options.figure === false ? switchedOff(Figure) : Figure,
     options.video === false ? switchedOff(Video) : Video,
-    options.embeds === false ? switchedOff(embedNode([], false)) : embedNode(options.embeds)
+    options.embeds === false ? switchedOff(embedNode([], false)) : embedNode(options.embeds),
+    // Every table node, not only the table: a pasted bare <tr> or <td> would otherwise wrap itself in one.
+    ...TABLE_NODES.map((table) => (options.tables === false ? switchedOff(table) : table))
   );
   if (options.placeholder !== undefined) {
     extensions.push(Placeholder.configure({ placeholder: options.placeholder }));

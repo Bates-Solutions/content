@@ -13,6 +13,7 @@
     "@tiptap/extension-heading": "npm:@tiptap/extension-heading@^3.32.3",
     "@tiptap/extension-image": "npm:@tiptap/extension-image@^3.32.3",
     "@tiptap/extension-link": "npm:@tiptap/extension-link@^3.32.3",
+    "@tiptap/extension-table": "npm:@tiptap/extension-table@^3.32.3",
     "@tiptap/extensions": "npm:@tiptap/extensions@^3.32.3",
     "@tiptap/pm": "npm:@tiptap/pm@^3.32.3",
     "@tiptap/starter-kit": "npm:@tiptap/starter-kit@^3.32.3"
