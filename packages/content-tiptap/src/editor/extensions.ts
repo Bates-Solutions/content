@@ -1,4 +1,4 @@
-import type { Body } from '@bates-solutions/content-core';
+import type { Body, BodyNode } from '@bates-solutions/content-core';
 import {
   isMarkActive,
   mergeAttributes,
@@ -10,12 +10,13 @@ import { CodeBlock } from '@tiptap/extension-code-block';
 import { Heading, type Level } from '@tiptap/extension-heading';
 import { Image } from '@tiptap/extension-image';
 import { Link } from '@tiptap/extension-link';
+import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
 import { Plugin } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
 import type { EmbedProvider } from '../render/blocks/embed.js';
 import { imageSrc, linkHref } from '../render/html.js';
-import { LANGUAGE, headingLevel } from '../render/nodes.js';
+import { LANGUAGE, MAX_SPAN, cellSpan, headingLevel } from '../render/nodes.js';
 import { DEFAULT_HEADINGS, checkHeadings } from '../render/render.js';
 import type { HeadingRange } from '../render/types.js';
 import { Figure, Video, embedNode } from './media.js';
@@ -40,6 +41,11 @@ export interface ContentExtensionsOptions {
    * pass `renderBody`. Default none added; `false` as for `figure`.
    */
   embeds?: readonly EmbedProvider[] | false | undefined;
+  /**
+   * Tables: `table`, `tableRow`, `tableHeader` and `tableCell`, with blocks in
+   * the cells and merged cells. Default on; `false` as for `figure`.
+   */
+  tables?: boolean | undefined;
   /**
    * Your own extensions, added after the built-in ones. Give `renderBody` a
    * renderer for each node or mark they add, or it leaves them out.
@@ -75,13 +81,58 @@ function clampedHeading(range: HeadingRange) {
 }
 
 /**
- * A media block that nothing can add: no paste rule and no insert commands.
+ * A block that nothing can add: no paste rule, no insert commands and no
+ * keyboard shortcuts (a table's Tab would call a command that is gone).
  * It stays in the schema, because TipTap throws away a whole document holding
  * a node it doesn't know, so a stored block of it is still shown and saved.
  */
 function switchedOff(block: Node): Node {
-  return block.extend({ parseHTML: () => [], addCommands: () => ({}) });
+  return block.extend({
+    parseHTML: () => [],
+    addCommands: () => ({}),
+    addKeyboardShortcuts: () => ({}),
+  });
 }
+
+/** A pasted `colspan` or `rowspan`, as a whole number from 1 to `MAX_SPAN`, the renderer's cap. */
+function pastedSpan(element: HTMLElement, name: string): number {
+  const value = Number.parseInt(element.getAttribute(name) ?? '', 10);
+  return Number.isSafeInteger(value) && value > 1 ? Math.min(value, MAX_SPAN) : 1;
+}
+
+/**
+ * A table cell or header as `renderBody` writes it: TipTap's, with pasted
+ * spans capped as the renderer caps them, and the `align` attribute kept in
+ * the schema, so a stored body holding one still opens, but never read from a
+ * paste or shown. The renderer writes no inline styles, and TipTap shows
+ * alignment as one.
+ */
+function plainCell<T extends typeof TableCell | typeof TableHeader>(cell: T): T {
+  return cell.extend({
+    addAttributes() {
+      return {
+        ...this.parent?.(),
+        colspan: {
+          default: 1,
+          parseHTML: (element: HTMLElement) => pastedSpan(element, 'colspan'),
+        },
+        rowspan: {
+          default: 1,
+          parseHTML: (element: HTMLElement) => pastedSpan(element, 'rowspan'),
+        },
+        align: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
+      };
+    },
+  }) as T;
+}
+
+/** The table nodes, from the table down to its cells. */
+const TABLE_NODES: readonly Node[] = [
+  Table.configure({ resizable: false }),
+  TableRow,
+  plainCell(TableHeader),
+  plainCell(TableCell),
+];
 
 /** A URL scheme, as in `https:` or `javascript:`. */
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -247,7 +298,9 @@ const CheckedImage = Image.extend({
  * lists, quotes, code blocks, rules, line breaks, bold, italic, strike,
  * underline, code and links, plus undo and the editing helpers), Image, and
  * the media blocks: `figure`, `video` and `embed`, each with an insert command
- * (`setFigure`, `setVideo`, `setEmbed`, `setEmbedFromUrl`).
+ * (`setFigure`, `setVideo`, `setEmbed`, `setEmbedFromUrl`), and tables, with
+ * TipTap's table commands (`insertTable`, `addRowAfter`, `mergeCells` and the
+ * rest). Column resizing is off: the renderer writes no widths.
  *
  * Links follow the renderer's URL rule (`linkHref`): the editor refuses one
  * `renderBody` would drop. They don't open on click while editing, typed URLs
@@ -280,7 +333,9 @@ export function contentExtensions(options: ContentExtensionsOptions = {}): Exten
   extensions.push(
     options.figure === false ? switchedOff(Figure) : Figure,
     options.video === false ? switchedOff(Video) : Video,
-    options.embeds === false ? switchedOff(embedNode([], false)) : embedNode(options.embeds)
+    options.embeds === false ? switchedOff(embedNode([], false)) : embedNode(options.embeds),
+    // Every table node, not only the table: a pasted bare <tr> or <td> would otherwise wrap itself in one.
+    ...TABLE_NODES.map((table) => (options.tables === false ? switchedOff(table) : table))
   );
   if (options.placeholder !== undefined) {
     extensions.push(Placeholder.configure({ placeholder: options.placeholder }));
@@ -288,11 +343,40 @@ export function contentExtensions(options: ContentExtensionsOptions = {}): Exten
   return [...extensions, ...(options.extra ?? [])];
 }
 
+const CELLS = new Set(['tableCell', 'tableHeader']);
+
+/**
+ * The node with every table cell's `colspan` and `rowspan` as the renderer
+ * writes them (a whole number from 1 to `MAX_SPAN`), or the same node when
+ * none needs changing.
+ */
+function cappedSpans(node: BodyNode): BodyNode {
+  let attrs = node.attrs;
+  if (attrs !== undefined && CELLS.has(node.type)) {
+    const capped: Record<string, unknown> = { ...attrs };
+    for (const name of ['colspan', 'rowspan']) {
+      if (name in capped) capped[name] = cellSpan(capped[name]) ?? 1;
+    }
+    if (capped['colspan'] !== attrs['colspan'] || capped['rowspan'] !== attrs['rowspan']) {
+      attrs = capped;
+    }
+  }
+  let content = node.content;
+  if (content !== undefined) {
+    const children = content.map(cappedSpans);
+    if (children.some((child, i) => child !== content?.[i])) content = children;
+  }
+  return attrs === node.attrs && content === node.content ? node : { ...node, attrs, content };
+}
+
 /**
  * A stored body as TipTap's `JSONContent`, for `new Editor({ content })` and
- * `setContent`. It is the same object: the types differ only in how strictly
- * they treat optional properties.
+ * `setContent`. It is the same object, unless a table cell spans more than
+ * `MAX_SPAN` columns or rows, or stores a span the renderer drops: then a copy
+ * with those spans as the renderer writes them, so the editor shows what the
+ * page will, and a huge span can't make it build a huge table. Otherwise the
+ * types differ only in how strictly they treat optional properties.
  */
 export function editorContent(body: Body): JSONContent {
-  return body as JSONContent;
+  return cappedSpans(body) as JSONContent;
 }

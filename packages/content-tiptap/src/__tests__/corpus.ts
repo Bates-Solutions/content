@@ -1,5 +1,5 @@
 import type { Body } from '@bates-solutions/content-core';
-import { doc, image, link, node, p, text } from './fixtures.js';
+import { doc, image, link, node, p, table, td, text, th } from './fixtures.js';
 
 const item = (value: string, ...rest: ReturnType<typeof node>[]) =>
   node('listItem', undefined, p(text(value)), ...rest);
@@ -114,4 +114,23 @@ export const CORPUS: [string, Body][] = [
       p(text('b'))
     ),
   ],
+  ['table', doc(table([th('A'), th('B')], [td('1'), td('2')]))],
+  ['table cells with the default spans', doc(table([td('a', { colspan: 1, rowspan: 1 })]))],
+  [
+    'table with merged cells',
+    doc(table([th('wide', { colspan: 2 }), th('tall', { rowspan: 2 })], [td('a'), td('b')])),
+  ],
+  [
+    'table with blocks in its cells',
+    doc(
+      table([
+        td([
+          p(text('x', 'bold'), text(' ', link('https://x.test')), node('hardBreak')),
+          node('bulletList', undefined, item('one')),
+        ]),
+        td([image({ src: 'https://cdn.test/a.png', alt: 'A' }), p()]),
+      ])
+    ),
+  ],
+  ['table inside a blockquote', doc(node('blockquote', undefined, table([td('q')])))],
 ];

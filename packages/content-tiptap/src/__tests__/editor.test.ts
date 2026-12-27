@@ -3,7 +3,7 @@ import type { Body, BodyNode } from '@bates-solutions/content-core';
 import { Editor, Node } from '@tiptap/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { contentExtensions, editorContent, parseBody, renderBody } from '../index.js';
-import { doc, image, link, node, p, text } from './fixtures.js';
+import { doc, image, link, node, p, table, td, text, th } from './fixtures.js';
 
 let editor: Editor | undefined;
 
@@ -48,6 +48,135 @@ const EVERYTHING: Body = doc(
   node('horizontalRule'),
   image({ src: 'https://cdn.test/a.png', alt: 'A', title: 'T', width: 10, height: 20 })
 );
+
+function typesIn(body: Body): Set<string> {
+  const types = new Set<string>();
+  const walk = (n: BodyNode): void => {
+    types.add(n.type);
+    n.content?.forEach(walk);
+  };
+  walk(body);
+  return types;
+}
+
+/** A body with a header row, merged cells and blocks in a cell. */
+const TABLE: Body = doc(
+  table(
+    [th('A', { colspan: 2 }), th('B')],
+    [
+      td([
+        p(text('one', 'bold')),
+        node('bulletList', undefined, node('listItem', undefined, p(text('i')))),
+      ]),
+      td('two'),
+      td('three'),
+    ]
+  )
+);
+
+describe('contentExtensions with tables', () => {
+  it('round-trips a stored table with the same HTML', () => {
+    const body = json(open(TABLE));
+    expect(renderBody(body)).toBe(renderBody(TABLE));
+  });
+
+  it('reads a pasted table, with its header cells and spans', () => {
+    const body = json(
+      open(
+        '<table><tr><th colspan="2">A</th></tr><tr><td>1</td><td rowspan="1">2</td></tr></table>'
+      )
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><th colspan="2"><p>A</p></th></tr>' +
+        '<tr><td><p>1</p></td><td><p>2</p></td></tr></tbody></table>'
+    );
+  });
+
+  it('keeps a pasted width as colwidth and drops a pasted alignment', () => {
+    const body = json(
+      open(
+        '<table><colgroup><col width="80"></colgroup><tr><td style="text-align: right" align="right">a</td></tr></table>'
+      )
+    );
+    const cell = body.content[0]?.content?.[0]?.content?.[0];
+    expect(cell?.attrs?.['align']).toBeNull();
+    expect(cell?.attrs?.['colwidth']).toEqual([80]);
+  });
+
+  it.each([
+    ['101', 100],
+    ['20000', 100],
+    ['0', 1],
+    ['-3', 1],
+    ['x', 1],
+  ])('stores a pasted colspan and rowspan of %s as %i', (value, stored) => {
+    const body = json(
+      open(`<table><tr><td colspan="${value}" rowspan="${value}">a</td></tr></table>`)
+    );
+    const cell = body.content[0]?.content?.[0]?.content?.[0];
+    expect(cell?.attrs?.['colspan']).toBe(stored);
+    expect(cell?.attrs?.['rowspan']).toBe(stored);
+  });
+
+  it('caps stored spans in editorContent, as the renderer writes them', () => {
+    const body = doc(
+      table([td('a', { colspan: 20000, rowspan: '2' }), td('b', { colspan: 3, rowspan: 0 })])
+    );
+    const cells = (editorContent(body) as Body).content[0]?.content?.[0]?.content;
+    expect(cells?.map((c) => c.attrs)).toEqual([
+      { colspan: 100, rowspan: 1 },
+      { colspan: 3, rowspan: 1 },
+    ]);
+    expect(body.content[0]?.content?.[0]?.content?.[0]?.attrs?.['colspan']).toBe(20000);
+    expect(renderBody(json(open(body)))).toBe(renderBody(body));
+  });
+
+  it('passes a table with good spans to the editor unchanged', () => {
+    expect(editorContent(TABLE)).toBe(TABLE);
+  });
+
+  it('inserts a table with insertTable', () => {
+    const e = open('');
+    expect(e.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true })).toBe(true);
+    expect(typesIn(json(e))).toEqual(
+      new Set(['doc', 'table', 'tableRow', 'tableHeader', 'tableCell', 'paragraph'])
+    );
+  });
+
+  describe('turned off', () => {
+    it('reads a pasted table, row or cell as its text', () => {
+      for (const html of [
+        '<table><tr><th>A</th><td>cell</td></tr></table>',
+        '<tr><td>cell</td></tr>',
+        '<td>cell</td>',
+        '<th>cell</th>',
+      ]) {
+        const body = json(open(html, { tables: false }));
+        expect([...typesIn(body)].filter((t) => t.startsWith('table'))).toEqual([]);
+        expect(renderBody(body)).toContain('cell');
+      }
+    });
+
+    it('leaves Tab and Shift-Tab to the rest of the editor', () => {
+      const e = open('<p>a</p>', { tables: false });
+      for (const shiftKey of [false, true]) {
+        const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true });
+        expect(() => e.view.dom.dispatchEvent(event)).not.toThrow();
+        expect(() => e.view.someProp('handleKeyDown', (f) => f(e.view, event))).not.toThrow();
+      }
+    });
+
+    it('has no insertTable', () => {
+      const e = open('', { tables: false });
+      expect('insertTable' in e.commands).toBe(false);
+    });
+
+    it('keeps a stored table, which still renders', () => {
+      const body = json(open(TABLE, { tables: false }));
+      expect(renderBody(body)).toBe(renderBody(TABLE));
+    });
+  });
+});
 
 describe('contentExtensions in an editor', () => {
   it('round-trips a body through getJSON and parseBody with the same HTML', () => {
@@ -266,15 +395,11 @@ describe('contentExtensions in an editor', () => {
     expect(json(e).content.some((n: BodyNode) => n.type === 'image')).toBe(true);
   });
 
-  it('leaves out tables and other types the renderer does not know', () => {
-    const e = open('<table><tr><td>cell</td></tr></table><ul data-type="taskList"><li>t</li></ul>');
-    const types = new Set<string>();
-    const walk = (n: BodyNode): void => {
-      types.add(n.type);
-      n.content?.forEach(walk);
-    };
-    walk(json(e));
-    expect([...types].filter((t) => /table|task/i.test(t))).toEqual([]);
+  it('leaves out task lists and other types the renderer does not know', () => {
+    const e = open(
+      '<ul data-type="taskList"><li>t</li></ul><details><summary>s</summary>d</details>'
+    );
+    expect([...typesIn(json(e))].filter((t) => /task|details/i.test(t))).toEqual([]);
   });
 
   it('adds a placeholder only when asked', () => {

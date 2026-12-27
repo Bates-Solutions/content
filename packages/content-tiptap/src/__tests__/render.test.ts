@@ -1,7 +1,7 @@
 import type { BodyNode } from '@bates-solutions/content-core';
 import { describe, expect, it, vi } from 'vitest';
 import { renderBody, type UnknownType } from '../render/index.js';
-import { doc, image, link, node, p, text } from './fixtures.js';
+import { doc, image, link, node, p, table, td, text, th } from './fixtures.js';
 
 const render = (...content: BodyNode[]): string => renderBody(doc(...content));
 
@@ -301,6 +301,74 @@ describe('renderBody marks', () => {
   });
 });
 
+describe('renderBody tables', () => {
+  it('renders a table as TipTap does, less widths', () => {
+    expect(render(table([th('A'), th('B')], [td('1'), td('2')]))).toBe(
+      '<table><tbody><tr><th><p>A</p></th><th><p>B</p></th></tr>' +
+        '<tr><td><p>1</p></td><td><p>2</p></td></tr></tbody></table>'
+    );
+  });
+
+  it('writes merged cells and leaves out spans of 1', () => {
+    expect(
+      render(table([th('a', { colspan: 2, rowspan: 1 }), td('b', { colspan: 1, rowspan: 3 })]))
+    ).toBe(
+      '<table><tbody><tr><th colspan="2"><p>a</p></th><td rowspan="3"><p>b</p></td></tr></tbody></table>'
+    );
+  });
+
+  it.each([
+    ['zero', 0],
+    ['negative', -2],
+    ['fractional', 2.5],
+    ['a string', '2'],
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['null', null],
+    ['an array', [2]],
+  ])('leaves out a span that is %s', (_label, value) => {
+    expect(render(table([td('a', { colspan: value, rowspan: value })]))).toBe(
+      '<table><tbody><tr><td><p>a</p></td></tr></tbody></table>'
+    );
+  });
+
+  it('caps a span at 100', () => {
+    expect(render(table([td('a', { colspan: 101, rowspan: 1e9 })]))).toBe(
+      '<table><tbody><tr><td colspan="100" rowspan="100"><p>a</p></td></tr></tbody></table>'
+    );
+  });
+
+  it('renders blocks and marks inside cells', () => {
+    expect(
+      render(
+        table([
+          td([
+            node('heading', { level: 3 }, text('H')),
+            p(text('b', 'bold'), text('l', link('/x'))),
+            node('bulletList', undefined, node('listItem', undefined, p(text('i')))),
+          ]),
+        ])
+      )
+    ).toBe(
+      '<table><tbody><tr><td><h3>H</h3><p><strong>b</strong><a href="/x">l</a></p>' +
+        '<ul><li><p>i</p></li></ul></td></tr></tbody></table>'
+    );
+  });
+
+  it('writes no width, alignment or style a cell stores', () => {
+    const html = render(
+      table([td('a', { colwidth: [200], align: 'center', style: 'color:red', class: 'x' })])
+    );
+    expect(html).toBe('<table><tbody><tr><td><p>a</p></td></tr></tbody></table>');
+  });
+
+  it('renders an empty table and row as their elements', () => {
+    expect(render(node('table'), node('table', undefined, node('tableRow')))).toBe(
+      '<table><tbody></tbody></table><table><tbody><tr></tr></tbody></table>'
+    );
+  });
+});
+
 describe('renderBody options', () => {
   it('renders your own node types, with their children', () => {
     const callout = node('callout', { tone: 'warn' }, p(text('Hot', 'bold')));
@@ -346,13 +414,13 @@ describe('renderBody options', () => {
     const html = renderBody(
       doc(
         p(text('a')),
-        node('table', undefined, node('tableRow', undefined, p(text('cell')))),
+        node('taskList', undefined, node('taskItem', undefined, p(text('item')))),
         p(text('b'))
       ),
       { onUnknown }
     );
     expect(html).toBe('<p>a</p><p>b</p>');
-    expect(onUnknown.mock.calls).toEqual([[{ kind: 'node', type: 'table' }]]);
+    expect(onUnknown.mock.calls).toEqual([[{ kind: 'node', type: 'taskList' }]]);
   });
 
   it('drops unknown marks, keeps their text and reports them', () => {

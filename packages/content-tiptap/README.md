@@ -23,8 +23,13 @@ deno add jsr:@bates-solutions/content-tiptap  # Deno
 
 # For the editor, TipTap 3.32.3 or later:
 npm install @tiptap/core @tiptap/pm @tiptap/starter-kit @tiptap/extension-heading \
-  @tiptap/extension-image @tiptap/extension-link @tiptap/extension-code-block @tiptap/extensions
+  @tiptap/extension-image @tiptap/extension-link @tiptap/extension-code-block @tiptap/extensions \
+  @tiptap/extension-table
 ```
+
+Upgrading from 0.2: the editor and `htmlToBody` now need `@tiptap/extension-table` too, at the same
+version as your other TipTap packages, even with tables turned off. The editor offers tables by
+default; pass `tables: false` to keep them out (see [Tables](#tables)).
 
 JSR has no peer dependencies, so the package lists these TipTap packages as ordinary dependencies
 with the range `^3.32.3`. Keep your own TipTap on 3.32.3 or later and the package manager installs
@@ -65,7 +70,8 @@ What they include:
   `editor.commands.setImage({ src, alt })` with its URL.
 - Media blocks: `figure` (an image with a caption), `video` (a self-hosted video file) and `embed`
   (a YouTube or Vimeo player). See [Media blocks](#media-blocks).
-- No tables, task lists or other types the renderer doesn't write.
+- Tables, with blocks in the cells and merged cells. See [Tables](#tables).
+- No task lists or other types the renderer doesn't write.
 
 How they behave:
 
@@ -98,6 +104,7 @@ Options:
 | `figure`      | `true`   | `false` turns the figure block off (see below)                               |
 | `video`       | `true`   | `false` turns the video block off (see below)                                |
 | `embeds`      | none     | Embed providers besides YouTube and Vimeo; `false` turns the embed block off |
+| `tables`      | `true`   | `false` turns tables off (see below)                                         |
 | `extra`       | none     | Your own extensions, added after the built-in ones                           |
 
 A block turned off can't be pasted or inserted, and its insert commands are gone. It stays in the
@@ -109,7 +116,8 @@ bring it back: a figure comes back as an image and a paragraph, a video or embed
 An extension in `extra` that adds a node or mark needs a renderer in `renderBody`'s `nodes` or
 `marks` too (see [Your own blocks](#your-own-blocks)), or the renderer leaves it out.
 
-`editorContent(body)` hands a stored body to TipTap. It returns the same object: TipTap's
+`editorContent(body)` hands a stored body to TipTap. It caps table cell spans as the renderer does
+(see [Tables](#tables)) and otherwise returns the same object: TipTap's
 `JSONContent` type is only stricter about optional properties than content-core's `Body`.
 
 ## Checking a body
@@ -317,6 +325,40 @@ so pasted HTML reads back. `src` returns an absolute https URL, or undefined to 
 renderer drops the block for anything else. Names are lower case letters, digits and hyphens. A
 provider with a built-in's name replaces it.
 
+## Tables
+
+A table is four node types, as TipTap names them: `table` holds `tableRow`s, and a row holds
+`tableHeader` and `tableCell` cells. A cell holds blocks, not text: paragraphs, lists, images and
+the rest.
+
+```html
+<table>
+  <tbody>
+    <tr>
+      <th colspan="2"><p>Opening hours</p></th>
+    </tr>
+    <tr>
+      <td><p>Monday</p></td>
+      <td><p>9 to 5</p></td>
+    </tr>
+  </tbody>
+</table>
+```
+
+The renderer writes what TipTap writes, less the `<colgroup>` and the width style: style the table
+with your page's CSS. A cell's `colspan` and `rowspan` are written when they are a whole number
+above 1, and capped at 100. Its stored column width (`colwidth`, from a pasted table's
+`<colgroup>`) is kept in the body but not written. Cell alignment is not kept: the editor reads no
+`text-align` or `align` from a paste and shows none, as the renderer writes no inline styles.
+
+In the editor, use TipTap's table commands from your toolbar: `insertTable({ rows, cols,
+withHeaderRow })`, `addRowAfter`, `addColumnAfter`, `deleteRow`, `mergeCells`, `splitCell`,
+`toggleHeaderRow`, `deleteTable` and the rest. Column resizing is off. `tables: false` turns tables
+off the way `figure: false` turns figures off: a pasted table comes in as its text, and a stored one
+still opens and renders.
+
+`htmlToBody` still flattens tables to paragraphs, with a warning.
+
 ## Safety
 
 The output is built from an allowlist. Nothing in a stored body can add markup the renderer
@@ -336,6 +378,7 @@ doesn't write itself:
   `noreferrer`, `sponsored` and `ugc` only. Links to an http or https URL, and links that open a new
   tab, always get `rel="noopener noreferrer"`.
 - **Code languages** are kept only as lower case letters, digits and `+ # -`.
+- **Table cells** keep only `colspan` and `rowspan`, as whole numbers up to 100.
 - **Video URLs** must be absolute https, and a video never autoplays with sound.
 - **Iframes** are written only for an embed from an allowed provider, with a URL the provider
   builds from a checked id. A stored URL is never used.

@@ -169,8 +169,8 @@ class Renderer {
 
 /**
  * Renders a stored body to HTML. Only the built-in node and mark types (TipTap's
- * StarterKit set plus images and the media blocks, without tables) and the ones
- * you pass renderers for are written; anything else is left out. Every text and
+ * StarterKit set plus images, the media blocks and tables) and the ones you
+ * pass renderers for are written; anything else is left out. Every text and
  * attribute value is escaped, and link and image URLs are checked (see
  * `linkHref` and `imageSrc`). An embed's iframe URL is built by its provider,
  * never taken from the body.

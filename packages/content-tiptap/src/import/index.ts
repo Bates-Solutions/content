@@ -15,7 +15,10 @@ export interface HtmlParser {
   parseFromString(source: string, type: 'text/html'): { body: unknown };
 }
 
-export interface HtmlToBodyOptions extends Omit<ContentExtensionsOptions, 'placeholder'> {
+export interface HtmlToBodyOptions extends Omit<
+  ContentExtensionsOptions,
+  'placeholder' | 'tables'
+> {
   /** Parses the HTML. The caller owns it, so close a server-side DOM's window when done. */
   parser: HtmlParser;
 }
@@ -48,7 +51,8 @@ const DOCUMENT = /^\s*(?:<!doctype\b|<html\b)/i;
  */
 export function htmlToBody(html: string, options: HtmlToBodyOptions): ImportedBody {
   const { parser, ...extensionOptions } = options;
-  const schema = getSchema(contentExtensions(extensionOptions));
+  // Tables are flattened for now: reading them is still to come.
+  const schema = getSchema(contentExtensions({ ...extensionOptions, tables: false }));
   const source = DOCUMENT.test(html) ? html : `<!DOCTYPE html><html><body>${html}</body></html>`;
   const root = parser.parseFromString(source, 'text/html').body;
   if (typeof root !== 'object' || root === null) {

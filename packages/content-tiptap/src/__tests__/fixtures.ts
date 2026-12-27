@@ -30,6 +30,25 @@ export function link(href: unknown, attrs: Record<string, unknown> = {}): BodyMa
   return { type: 'link', attrs: { href, ...attrs } };
 }
 
+/** A table of rows, each a list of cells. */
+export function table(...rows: BodyNode[][]): BodyNode {
+  return node('table', undefined, ...rows.map((cells) => node('tableRow', undefined, ...cells)));
+}
+
+/** A table cell holding one paragraph of text, or the blocks given. */
+export function td(content: string | BodyNode[], attrs?: Record<string, unknown>): BodyNode {
+  return node('tableCell', attrs, ...(typeof content === 'string' ? [p(text(content))] : content));
+}
+
+/** A table header cell, as `td`. */
+export function th(content: string | BodyNode[], attrs?: Record<string, unknown>): BodyNode {
+  return node(
+    'tableHeader',
+    attrs,
+    ...(typeof content === 'string' ? [p(text(content))] : content)
+  );
+}
+
 export function image(attrs: Record<string, unknown>): BodyNode {
   return node('image', attrs);
 }

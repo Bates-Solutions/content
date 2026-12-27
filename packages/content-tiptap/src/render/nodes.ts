@@ -36,13 +36,35 @@ export function headingLevel(value: unknown, { min, max }: HeadingRange): number
 /** Code block languages: lower case letters, digits and `+ # -`, as in `c++` or `c#`. */
 export const LANGUAGE = /^[a-z0-9+#-]{1,32}$/;
 
+/** The most columns or rows one cell spans, so a stored body can't ask for a huge table. */
+export const MAX_SPAN = 100;
+
+/** A cell's `colspan` or `rowspan`: a whole number above 1, at most `MAX_SPAN`; otherwise left out. */
+export function cellSpan(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 1) return undefined;
+  return Math.min(value, MAX_SPAN);
+}
+
+/** A table cell or header: only its spans. Its stored width and alignment are not written. */
+function cell(tag: 'td' | 'th'): BuiltInNode {
+  return (node, { children }) => {
+    const attributes = htmlAttributes({
+      colspan: cellSpan(node.attrs?.['colspan']),
+      rowspan: cellSpan(node.attrs?.['rowspan']),
+    });
+    return `<${tag}${attributes}>${children()}</${tag}>`;
+  };
+}
+
 /** List markers HTML's `type` attribute on `<ol>` accepts. */
 const LIST_TYPES = new Set(['1', 'a', 'A', 'i', 'I']);
 
 /**
  * The built-in node types, named as TipTap's StarterKit and Image extension
  * name them, with markup to match TipTap's own HTML output, plus the media
- * blocks (`figure`, `video`, `embed`) this package's editor adds.
+ * blocks (`figure`, `video`, `embed`) this package's editor adds and the table
+ * nodes. A table is written as TipTap writes it less the `<colgroup>` and the
+ * width style: the page's CSS sizes the columns.
  */
 export const BUILT_IN_NODES: ReadonlyMap<string, BuiltInNode> = new Map<string, BuiltInNode>([
   ['text', (node) => escapeHtml(node.text ?? '')],
@@ -84,6 +106,10 @@ export const BUILT_IN_NODES: ReadonlyMap<string, BuiltInNode> = new Map<string, 
   ],
   ['horizontalRule', () => '<hr>'],
   ['hardBreak', () => '<br>'],
+  ['table', (_node, { children }) => `<table><tbody>${children()}</tbody></table>`],
+  ['tableRow', element('tr')],
+  ['tableHeader', cell('th')],
+  ['tableCell', cell('td')],
   [
     'image',
     (node, { imageLoading }) => {
