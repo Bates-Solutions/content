@@ -37,7 +37,7 @@ export function headingLevel(value: unknown, { min, max }: HeadingRange): number
 export const LANGUAGE = /^[a-z0-9+#-]{1,32}$/;
 
 /** The most columns or rows one cell spans, so a stored body can't ask for a huge table. */
-const MAX_SPAN = 100;
+export const MAX_SPAN = 100;
 
 /** A cell's `colspan` or `rowspan`: a whole number above 1, at most `MAX_SPAN`; otherwise left out. */
 function span(value: unknown): number | undefined {

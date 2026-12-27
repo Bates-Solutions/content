@@ -103,6 +103,21 @@ describe('contentExtensions with tables', () => {
     expect(cell?.attrs?.['colwidth']).toEqual([80]);
   });
 
+  it.each([
+    ['101', 100],
+    ['20000', 100],
+    ['0', 1],
+    ['-3', 1],
+    ['x', 1],
+  ])('stores a pasted colspan and rowspan of %s as %i', (value, stored) => {
+    const body = json(
+      open(`<table><tr><td colspan="${value}" rowspan="${value}">a</td></tr></table>`)
+    );
+    const cell = body.content[0]?.content?.[0]?.content?.[0];
+    expect(cell?.attrs?.['colspan']).toBe(stored);
+    expect(cell?.attrs?.['rowspan']).toBe(stored);
+  });
+
   it('inserts a table with insertTable', () => {
     const e = open('');
     expect(e.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true })).toBe(true);
@@ -122,6 +137,15 @@ describe('contentExtensions with tables', () => {
         const body = json(open(html, { tables: false }));
         expect([...typesIn(body)].filter((t) => t.startsWith('table'))).toEqual([]);
         expect(renderBody(body)).toContain('cell');
+      }
+    });
+
+    it('leaves Tab and Shift-Tab to the rest of the editor', () => {
+      const e = open('<p>a</p>', { tables: false });
+      for (const shiftKey of [false, true]) {
+        const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true });
+        expect(() => e.view.dom.dispatchEvent(event)).not.toThrow();
+        expect(() => e.view.someProp('handleKeyDown', (f) => f(e.view, event))).not.toThrow();
       }
     });
 

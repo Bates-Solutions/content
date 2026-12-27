@@ -16,7 +16,7 @@ import { Plugin } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
 import type { EmbedProvider } from '../render/blocks/embed.js';
 import { imageSrc, linkHref } from '../render/html.js';
-import { LANGUAGE, headingLevel } from '../render/nodes.js';
+import { LANGUAGE, MAX_SPAN, headingLevel } from '../render/nodes.js';
 import { DEFAULT_HEADINGS, checkHeadings } from '../render/render.js';
 import type { HeadingRange } from '../render/types.js';
 import { Figure, Video, embedNode } from './media.js';
@@ -81,25 +81,45 @@ function clampedHeading(range: HeadingRange) {
 }
 
 /**
- * A media block that nothing can add: no paste rule and no insert commands.
+ * A block that nothing can add: no paste rule, no insert commands and no
+ * keyboard shortcuts (a table's Tab would call a command that is gone).
  * It stays in the schema, because TipTap throws away a whole document holding
  * a node it doesn't know, so a stored block of it is still shown and saved.
  */
 function switchedOff(block: Node): Node {
-  return block.extend({ parseHTML: () => [], addCommands: () => ({}) });
+  return block.extend({
+    parseHTML: () => [],
+    addCommands: () => ({}),
+    addKeyboardShortcuts: () => ({}),
+  });
+}
+
+/** A pasted `colspan` or `rowspan`, as a whole number from 1 to `MAX_SPAN`, the renderer's cap. */
+function pastedSpan(element: HTMLElement, name: string): number {
+  const value = Number.parseInt(element.getAttribute(name) ?? '', 10);
+  return Number.isSafeInteger(value) && value > 1 ? Math.min(value, MAX_SPAN) : 1;
 }
 
 /**
- * A table cell or header as `renderBody` writes it: TipTap's, with the `align`
- * attribute kept in the schema, so a stored body holding one still opens, but
- * never read from a paste or shown. The renderer writes no inline styles, and
- * TipTap shows alignment as one.
+ * A table cell or header as `renderBody` writes it: TipTap's, with pasted
+ * spans capped as the renderer caps them, and the `align` attribute kept in
+ * the schema, so a stored body holding one still opens, but never read from a
+ * paste or shown. The renderer writes no inline styles, and TipTap shows
+ * alignment as one.
  */
 function plainCell<T extends typeof TableCell | typeof TableHeader>(cell: T): T {
   return cell.extend({
     addAttributes() {
       return {
         ...this.parent?.(),
+        colspan: {
+          default: 1,
+          parseHTML: (element: HTMLElement) => pastedSpan(element, 'colspan'),
+        },
+        rowspan: {
+          default: 1,
+          parseHTML: (element: HTMLElement) => pastedSpan(element, 'rowspan'),
+        },
         align: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
       };
     },
