@@ -45,6 +45,17 @@ const MANAGED = ['status', 'scheduledFor', 'publishedAt', 'ownerId', 'createdAt'
 function fakeRepo(schema: Schema) {
   const items = new Map<string, Stored<Item>>();
   const versions = new Map<string, Stored<Item>[]>();
+  let saves = 0;
+  const working = new Map<
+    string,
+    {
+      changes: Record<string, unknown>;
+      baseRev: number;
+      savedAt: string;
+      savedBy: string;
+      saveId: string;
+    }
+  >();
   const parse = parser<Item>(schema);
 
   /** Writes `base`'s content over the item at `found`, keeping the version it replaces. */
@@ -97,6 +108,43 @@ function fakeRepo(schema: Schema) {
       }));
       return Promise.resolve({ items: kept.slice(0, options.limit ?? 20) });
     },
+    getWorking(id: string) {
+      return Promise.resolve(items.has(id) ? working.get(id) : undefined);
+    },
+    saveWorking(
+      id: string,
+      rev: number,
+      changes: Record<string, unknown>,
+      savedBy: string,
+      now: string
+    ) {
+      if (!items.has(id)) return Promise.resolve({ ok: false, error: 'not_found' });
+      const saveId = `save-${String(++saves)}`;
+      const copy = { changes: { ...changes }, baseRev: rev, savedAt: now, savedBy, saveId };
+      working.set(id, copy);
+      return Promise.resolve({ ok: true, value: copy });
+    },
+    discardWorking(id: string, saveId?: string) {
+      const copy = working.get(id);
+      if (saveId !== undefined && copy !== undefined && copy.saveId !== saveId)
+        return Promise.resolve({ ok: false, error: 'conflict' });
+      working.delete(id);
+      return Promise.resolve({ ok: true, value: null });
+    },
+    async applyWorking(id: string, rev: number, now: string, saveId?: string) {
+      const found = at(id, rev);
+      if (!found.ok) return found;
+      const copy = working.get(id);
+      if (copy === undefined) return { ok: false, error: 'not_found' };
+      if (copy.baseRev !== rev) return { ok: false, error: 'conflict' };
+      if (saveId !== undefined && copy.saveId !== saveId) return { ok: false, error: 'conflict' };
+      const changes = Object.fromEntries(
+        Object.entries(copy.changes).map(([k, v]) => [k, v ?? undefined])
+      );
+      const result = await rewrite(found.value, { ...found.value.item, ...changes }, now);
+      if (result.ok) working.delete(id);
+      return result;
+    },
     historyAt(id: string, rev: number) {
       return Promise.resolve(versions.get(id)?.find((v) => v.rev === rev));
     },
@@ -128,6 +176,7 @@ function fakeRepo(schema: Schema) {
       if (!found.ok) return Promise.resolve(found);
       items.delete(id);
       versions.delete(id);
+      working.delete(id);
       return Promise.resolve({ ok: true, value: null });
     },
     list(status: string | readonly string[], options: { limit?: number; cursor?: string } = {}) {

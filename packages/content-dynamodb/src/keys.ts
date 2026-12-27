@@ -65,6 +65,11 @@ export function historyPartition(prefix: string, kind: ItemKind, id: string): st
   return `${prefix}#history#${kind}#${part(id)}`;
 }
 
+/** An article's or page's working copy: `<prefix>#working#<kind>#<id>`, sort key `working`. */
+export function workingKey(prefix: string, kind: ItemKind, id: string): Key {
+  return { pk: `${prefix}#working#${kind}#${part(id)}`, sk: 'working' };
+}
+
 /**
  * The item as it was at `rev`. The sort key is the revision padded to 16
  * digits (past `Number.MAX_SAFE_INTEGER`), so versions sort in order as text.

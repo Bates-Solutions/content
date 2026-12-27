@@ -323,7 +323,7 @@ export async function batchGet(
   return found;
 }
 
-function sleep(ms: number): Promise<void> {
+export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
@@ -353,6 +353,11 @@ function errorName(error: unknown): string | undefined {
 
 export function isConditionFailure(error: unknown): boolean {
   return errorName(error) === 'ConditionalCheckFailedException';
+}
+
+/** A single write refused because a transaction in flight holds the same item. */
+export function isWriteConflict(error: unknown): boolean {
+  return errorName(error) === 'TransactionConflictException';
 }
 
 /**

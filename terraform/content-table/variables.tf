@@ -44,7 +44,7 @@ variable "key_names" {
         "name", "order",
         "ownerId", "parentId", "publishedAt", "refVersion", "removed", "retired", "rev",
         "scheduledFor", "seo", "slug", "status", "tagIds", "title", "to", "updatedAt", "userId",
-        "version",
+        "version", "working",
       ],
     )) == 0
     error_message = "An attribute name can't be an item field (such as id, slug, title or createdAt) or an attribute the store writes (such as kind or rev): content-dynamodb refuses it."
