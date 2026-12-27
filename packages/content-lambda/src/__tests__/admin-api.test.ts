@@ -785,6 +785,9 @@ describe('createAdminApi: working copy', () => {
         })
       ).status
     ).toBe(204);
+    expect((await call('au', 'DELETE', path, undefined, { query: { saveId: '' } })).status).toBe(
+      400
+    );
     await call('au', 'PUT', path, { rev, title: 'Again' });
     expect((await call('au', 'DELETE', path)).status).toBe(204);
     expect((await call('au', 'GET', path)).status).toBe(404);
@@ -799,6 +802,13 @@ describe('createAdminApi: working copy', () => {
 
     expect((await call('co', 'POST', '/articles/a1/working/apply', { rev })).status).toBe(403);
     expect((await call('au', 'POST', '/articles/a1/working/apply', {})).status).toBe(428);
+    expect(
+      (await call('au', 'POST', '/articles/a1/working/apply', { rev, saveId: 7 })).status
+    ).toBe(400);
+    // Only the save the client saw.
+    expect(
+      (await call('au', 'POST', '/articles/a1/working/apply', { rev, saveId: 'unseen' })).status
+    ).toBe(409);
     expect((await call('au', 'POST', '/articles/a1/working/apply', { rev: rev + 1 })).status).toBe(
       409
     );

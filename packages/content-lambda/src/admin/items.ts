@@ -333,11 +333,15 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     if (found === undefined) return storeError({ ok: false, error: 'not_found' });
     if (!canEdit(actor, found.item)) return storeError({ ok: false, error: 'forbidden' });
     const saveId = request.query['saveId'];
-    const result = await repo.discardWorking(id, saveId === '' ? undefined : saveId);
+    if (saveId === '') return problem(400, 'bad_request', 'saveId must not be empty');
+    const result = await repo.discardWorking(id, saveId);
     return result.ok ? noContent() : storeError(result);
   }
 
-  /** Applies the working copy to the item at the body's `rev` (or `If-Match`), as a `PATCH`. */
+  /**
+   * Applies the working copy to the item at the body's `rev` (or `If-Match`), as
+   * a `PATCH`; with the body's `saveId`, only that save of it (409 otherwise).
+   */
   async function applyWorking(
     repo: Repo,
     tag: (item: Item) => ContentItem,
@@ -349,10 +353,14 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     if (!body.ok) return body.response;
     const rev = revisionOf(request, body.value['rev']);
     if (typeof rev !== 'number') return rev;
+    const saveId = body.value['saveId'];
+    if (saveId !== undefined && (typeof saveId !== 'string' || saveId === '')) {
+      return problem(400, 'bad_request', 'saveId must be a non-empty string');
+    }
     const before = await current(repo, id, rev);
     if (!before.ok) return before.response;
     if (!canEdit(actor, before.item)) return storeError({ ok: false, error: 'forbidden' });
-    const result = await repo.applyWorking(id, rev, now);
+    const result = await repo.applyWorking(id, rev, now, saveId);
     if (!result.ok) return storeError(result);
     await announceEdit(tag, before.item, result.value.item);
     return json(200, result.value);

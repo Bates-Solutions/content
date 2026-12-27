@@ -131,12 +131,13 @@ function fakeRepo(schema: Schema) {
       working.delete(id);
       return Promise.resolve({ ok: true, value: null });
     },
-    async applyWorking(id: string, rev: number, now: string) {
+    async applyWorking(id: string, rev: number, now: string, saveId?: string) {
       const found = at(id, rev);
       if (!found.ok) return found;
       const copy = working.get(id);
       if (copy === undefined) return { ok: false, error: 'not_found' };
       if (copy.baseRev !== rev) return { ok: false, error: 'conflict' };
+      if (saveId !== undefined && copy.saveId !== saveId) return { ok: false, error: 'conflict' };
       const changes = Object.fromEntries(
         Object.entries(copy.changes).map(([k, v]) => [k, v ?? undefined])
       );
