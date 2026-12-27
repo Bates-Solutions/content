@@ -267,7 +267,10 @@ export interface WorkingCopy<C> {
   savedAt: string;
   /** Who saved it, as the caller names them (an author id, say). */
   savedBy: string;
-  /** New on each save: `discardWorking` with it drops this save and no newer one. */
+  /**
+   * New on each save: `applyWorking` and `discardWorking` with it act on this
+   * save and no newer one.
+   */
   saveId: string;
 }
 

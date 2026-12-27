@@ -139,7 +139,7 @@ or another server. CORS is left to API Gateway.
 | `GET /{kind}/{id}/working`                   | The working copy                                 | 200 working copy         |
 | `PUT /{kind}/{id}/working`                   | Saves it, `{ rev, ...fields }`                   | 200 working copy         |
 | `DELETE /{kind}/{id}/working?saveId=`        | Drops it, or only that save                      | 204                      |
-| `POST /{kind}/{id}/working/apply`            | Applies it to the item, `{ rev, saveId? }`       | 200 `{ item, rev }`      |
+| `POST /{kind}/{id}/working/apply`            | Applies it to the item, `{ rev, saveId }`        | 200 `{ item, rev }`      |
 | `DELETE /{kind}/{id}?rev=`                   | Removes an item that isn't live                  | 204                      |
 
 ### Articles and pages
@@ -178,7 +178,7 @@ or another server. CORS is left to API Gateway.
   it busy; send it again. `DELETE` with `?saveId=` drops only that save, and is 409 when a newer
   one has replaced it (400 when empty); a 409 without it means writes kept the item busy. Saving, dropping and applying need the right to edit
   the item. Applying is a content change like `PATCH`: the body's `rev` (or `If-Match`, with no
-  body needed) is the item's current revision, a copy made from another one is 409, and it is refused as a `PATCH` would be. A `saveId` in the body applies only that save: 409 when a newer one replaced it, 400 when it isn't a non-empty string. A refused apply keeps the copy. Applying when there is no copy, as
+  body needed) is the item's current revision, a copy made from another one is 409, and it is refused as a `PATCH` would be. A `saveId` (in the body, or `?saveId=` beside `If-Match`) applies only that save: 409 when a newer one replaced it, 400 when it isn't a non-empty string. Send the `saveId` of the copy the editor saw, so another editor's later autosave is never applied unseen. A refused apply keeps the copy. Applying when there is no copy, as
   when another editor applied or dropped it first, is 404 like a missing item; `GET` the item to
   tell them apart.
 - **Events.** `publish` fires `published`; `unpublish`, or `archive` from published, fires

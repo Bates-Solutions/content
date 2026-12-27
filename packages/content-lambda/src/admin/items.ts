@@ -340,7 +340,8 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
 
   /**
    * Applies the working copy to the item at the body's `rev` (or `If-Match`), as
-   * a `PATCH`; with the body's `saveId`, only that save of it (409 otherwise).
+   * a `PATCH`; with a `saveId` (in the body, or `?saveId=` beside `If-Match`),
+   * only that save of it (409 otherwise).
    */
   async function applyWorking(
     repo: Repo,
@@ -353,7 +354,7 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     if (!body.ok) return body.response;
     const rev = revisionOf(request, body.value['rev']);
     if (typeof rev !== 'number') return rev;
-    const saveId = body.value['saveId'];
+    const saveId = body.value['saveId'] ?? request.query['saveId'];
     if (saveId !== undefined && (typeof saveId !== 'string' || saveId === '')) {
       return problem(400, 'bad_request', 'saveId must be a non-empty string');
     }

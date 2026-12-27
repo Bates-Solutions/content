@@ -812,8 +812,19 @@ describe('createAdminApi: working copy', () => {
     expect((await call('au', 'POST', '/articles/a1/working/apply', { rev: rev + 1 })).status).toBe(
       409
     );
+    expect(
+      (
+        await call('au', 'POST', '/articles/a1/working/apply', undefined, {
+          headers: { 'if-match': String(rev) },
+          query: { saveId: '' },
+        })
+      ).status
+    ).toBe(400);
+    // The save the client read, beside If-Match.
+    const { saveId } = (await call('au', 'GET', '/articles/a1/working')).body;
     const applied = await call('au', 'POST', '/articles/a1/working/apply', undefined, {
       headers: { 'if-match': String(rev) },
+      query: { saveId: String(saveId) },
     });
     expect(applied.status).toBe(200);
     expect(applied.body).toMatchObject({ rev: rev + 1, item: { title: 'Draft', slug: 'moved' } });
