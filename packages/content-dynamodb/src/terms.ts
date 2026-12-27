@@ -27,6 +27,7 @@ import {
   claimable,
   fail,
   isConditionFailure,
+  isWriteConflict,
   keyOf as keyFor,
   limitOf,
   live,
@@ -311,7 +312,8 @@ function termRepository<T extends Term, C extends object>(
             new PutCommand({ TableName: table, Item: record(item, rev + 1, token), ...revIs(rev) })
           );
         } catch (error) {
-          if (isConditionFailure(error)) return fail('conflict');
+          // An article write in flight checks this term: report it as any other race.
+          if (isConditionFailure(error) || isWriteConflict(error)) return fail('conflict');
           throw error;
         }
       } else {
