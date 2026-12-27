@@ -363,7 +363,8 @@ export interface ItemRepository<T, N, C> {
   ): Promise<StoreResult<WorkingCopy<C>>>;
   /**
    * Drops the item's working copy, if there is one. With `saveId`, only that
-   * save: `conflict` when a newer one has replaced it, which stays.
+   * save: `conflict` when a newer one has replaced it, which stays. A discard
+   * that meets another write to the item is retried a few times, then `conflict`.
    */
   discardWorking(id: string, saveId?: string): Promise<StoreResult<null>>;
   /**
@@ -371,9 +372,16 @@ export interface ItemRepository<T, N, C> {
    * changes (the same checks, and the version it replaces kept), and drops the
    * copy, in one write. `conflict` when the item isn't at `rev`, the copy was
    * made from another revision, or a newer save of it landed meanwhile;
-   * `not_found` when the item or its working copy isn't there.
+   * `not_found` when the item or its working copy isn't there. With `saveId`,
+   * only that save is applied: `conflict` when another has replaced it, so a
+   * client never applies changes it hasn't seen.
    */
-  applyWorking(id: string, rev: number, now: string): Promise<StoreResult<Stored<T>>>;
+  applyWorking(
+    id: string,
+    rev: number,
+    now: string,
+    saveId?: string
+  ): Promise<StoreResult<Stored<T>>>;
   /**
    * One status's items from the index: newest first, except `scheduled`, which
    * lists the soonest first. Index reads are eventually consistent, so a write
@@ -955,21 +963,27 @@ function repository<T extends Item, N extends object, C extends object>(
 
     async discardWorking(id, saveId) {
       const { Delete } = workingDelete(ctx, kind, id, saveId, true).write;
-      try {
-        await client.send(new DeleteCommand(Delete as DeleteCommandInput));
-      } catch (error) {
-        if (isConditionFailure(error) || isWriteConflict(error)) return fail('conflict');
-        throw error;
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await client.send(new DeleteCommand(Delete as DeleteCommandInput));
+          return { ok: true, value: null };
+        } catch (error) {
+          if (isConditionFailure(error)) return fail('conflict');
+          if (!isWriteConflict(error)) throw error;
+          // A save or apply in flight: wait it out, as saves do.
+          if (attempt === SAVE_ATTEMPTS) return fail('conflict');
+          await sleep(25 * 2 ** attempt);
+        }
       }
-      return { ok: true, value: null };
     },
 
-    async applyWorking(id, rev, now) {
+    async applyWorking(id, rev, now, saveId) {
       const found = await current(id, rev);
       if (!found.ok) return found;
       const read = await readWorking(ctx, kind, id, found.value.token);
       if (read === undefined) return fail('not_found');
       if (read.baseRev !== rev) return fail('conflict');
+      if (saveId !== undefined && read.saveId !== saveId) return fail('conflict');
       const changes = changesOf(read.changes);
       return rewrite(found.value, { ...found.value.item, ...changes }, now, [
         workingDelete(ctx, kind, id, read.saveId),

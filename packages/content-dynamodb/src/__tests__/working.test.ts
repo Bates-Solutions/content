@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { GetCommand, PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Actor } from '@bates-solutions/content-core';
 import type { ContentStore, NewArticle } from '../index.js';
@@ -261,6 +261,52 @@ describe.skipIf(endpoint === undefined)('working copies (DynamoDB Local)', () =>
       ok: true,
       value: null,
     });
+  });
+
+  it('applies only the save named, refusing one the client has not seen', async () => {
+    const s = await store();
+    await s.articles.create(article('a1'), T0);
+    const seen = await s.articles.saveWorking('a1', 1, { title: 'Seen' }, 'au-1', T1);
+    const unseen = await s.articles.saveWorking('a1', 1, { title: 'Unseen' }, 'ed-1', T2);
+    if (!seen.ok || !unseen.ok) throw new Error('saves failed');
+
+    expect(await s.articles.applyWorking('a1', 1, T3, seen.value.saveId)).toEqual({
+      ok: false,
+      error: 'conflict',
+    });
+    expect((await s.articles.get('a1'))?.item.title).toBe('Title a1');
+    expect((await s.articles.getWorking('a1'))?.changes).toEqual({ title: 'Unseen' });
+    const applied = await s.articles.applyWorking('a1', 1, T3, unseen.value.saveId);
+    expect(applied).toMatchObject({ ok: true, value: { rev: 2, item: { title: 'Unseen' } } });
+  });
+
+  it('retries a discard that meets a write to the item in flight', async () => {
+    const prefix = `working${String(++n)}`;
+    const plain = await store(prefix);
+    await plain.articles.create(article('a1'), T0);
+    await plain.articles.saveWorking('a1', 1, { title: 'X' }, 'au-1', T1);
+    let refusals = 2;
+    const real = documentClient();
+    const client = {
+      send: (command: unknown) => {
+        if (command instanceof DeleteCommand && refusals > 0) {
+          refusals -= 1;
+          return Promise.reject(
+            Object.assign(new Error('in flight'), { name: 'TransactionConflictException' })
+          );
+        }
+        return real.send(command as GetCommand);
+      },
+    } as unknown as DynamoDBDocumentClient;
+    const s = await store(prefix, client);
+    expect(await s.articles.discardWorking('a1')).toEqual({ ok: true, value: null });
+    expect(refusals).toBe(0);
+    expect(await s.articles.getWorking('a1')).toBeUndefined();
+
+    await plain.articles.saveWorking('a1', 1, { title: 'Y' }, 'au-1', T1);
+    refusals = 3;
+    expect(await s.articles.discardWorking('a1')).toEqual({ ok: false, error: 'conflict' });
+    expect((await s.articles.getWorking('a1'))?.changes).toEqual({ title: 'Y' });
   });
 
   it('retries a save that meets a write to the item in flight', async () => {

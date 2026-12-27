@@ -358,7 +358,7 @@ wins.
 ```ts
 await store.articles.saveWorking('a1', rev, { title: 'New title', body }, authorId, now);
 const copy = await store.articles.getWorking('a1'); // { changes, baseRev, savedAt, savedBy, saveId }
-const applied = await store.articles.applyWorking('a1', rev, now); // as an update with copy.changes
+const applied = await store.articles.applyWorking('a1', rev, now, copy.saveId); // as an update
 await store.articles.discardWorking('a1', copy.saveId); // only that save
 ```
 
@@ -370,11 +370,13 @@ await store.articles.discardWorking('a1', copy.saveId); // only that save
 - **Applying.** `applyWorking(id, rev, now)` writes the changes over the item at `rev` as an
   `update` does (the same checks, and the version it replaces kept in history) and drops the copy,
   in one transaction. `conflict` when the item isn't at `rev`, the copy was made from another
-  revision, or someone saved it again meanwhile; the copy stays. A refused change (`slug_taken`,
+  revision, or someone saved it again meanwhile; the copy stays. Pass the `saveId` the client read
+  to apply only that save: another editor's newer save is then a `conflict`, never applied unseen. A refused change (`slug_taken`,
   `invalid`, ...) leaves it too.
 - **Discarding.** `discardWorking(id)` drops the copy. With a `saveId`, it drops only that save:
   `conflict` when a newer one has replaced it, which stays, so dropping what one editor saw never
-  loses another's later work. No copy at all is done either way.
+  loses another's later work. No copy at all is done either way. A discard that meets a save or
+  apply in flight is tried again a few times, then `conflict`.
 - **What leaves it alone.** Workflow actions and scheduled publishing don't touch the copy, but
   they move the item's revision, so a copy made before them applies as a `conflict`: read it,
   then save it again from the new revision. `remove` deletes it, and an item created again under
