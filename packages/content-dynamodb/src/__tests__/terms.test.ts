@@ -194,6 +194,32 @@ describe.skipIf(endpoint === undefined)('term repositories (DynamoDB Local)', ()
       expect((await terms.get(input.id))?.item.name).toBe('Theirs');
     });
 
+    // Categories always write in a transaction (their children entry), so never a lone Put.
+    it.skipIf(repo === 'categories')(
+      'reports a write that meets a transaction in flight as a conflict',
+      async () => {
+        const prefix = `terms${String(++n)}`;
+        const terms = store(prefix)[repo] as unknown as ContentStore['tags'];
+        await terms.create(input);
+        const real = documentClient();
+        const client = {
+          send: (command: unknown) =>
+            command instanceof PutCommand
+              ? Promise.reject(
+                  Object.assign(new Error('in flight'), { name: 'TransactionConflictException' })
+                )
+              : real.send(command as PutCommand),
+        } as unknown as DynamoDBDocumentClient;
+        const busy = createContentStore({ client, tableName, prefix })[
+          repo
+        ] as unknown as ContentStore['tags'];
+        expect(await busy.update(input.id, 1, { name: 'Mine' })).toEqual({
+          ok: false,
+          error: 'conflict',
+        });
+      }
+    );
+
     it('refuses a slug move when another write lands between its read and write', async () => {
       const prefix = `terms${String(++n)}`;
       const terms = store(prefix)[repo] as unknown as ContentStore['tags'];
