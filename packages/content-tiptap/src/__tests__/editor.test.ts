@@ -118,6 +118,23 @@ describe('contentExtensions with tables', () => {
     expect(cell?.attrs?.['rowspan']).toBe(stored);
   });
 
+  it('caps stored spans in editorContent, as the renderer writes them', () => {
+    const body = doc(
+      table([td('a', { colspan: 20000, rowspan: '2' }), td('b', { colspan: 3, rowspan: 0 })])
+    );
+    const cells = (editorContent(body) as Body).content[0]?.content?.[0]?.content;
+    expect(cells?.map((c) => c.attrs)).toEqual([
+      { colspan: 100, rowspan: 1 },
+      { colspan: 3, rowspan: 1 },
+    ]);
+    expect(body.content[0]?.content?.[0]?.content?.[0]?.attrs?.['colspan']).toBe(20000);
+    expect(renderBody(json(open(body)))).toBe(renderBody(body));
+  });
+
+  it('passes a table with good spans to the editor unchanged', () => {
+    expect(editorContent(TABLE)).toBe(TABLE);
+  });
+
   it('inserts a table with insertTable', () => {
     const e = open('');
     expect(e.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true })).toBe(true);

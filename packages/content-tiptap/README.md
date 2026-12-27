@@ -27,9 +27,9 @@ npm install @tiptap/core @tiptap/pm @tiptap/starter-kit @tiptap/extension-headin
   @tiptap/extension-table
 ```
 
-Upgrading from 0.2: the editor now needs `@tiptap/extension-table` too, and offers tables by
-default. Install it, or pass `tables: false` to keep tables out of the editor (see
-[Tables](#tables)).
+Upgrading from 0.2: the editor and `htmlToBody` now need `@tiptap/extension-table` too, at the same
+version as your other TipTap packages, even with tables turned off. The editor offers tables by
+default; pass `tables: false` to keep them out (see [Tables](#tables)).
 
 JSR has no peer dependencies, so the package lists these TipTap packages as ordinary dependencies
 with the range `^3.32.3`. Keep your own TipTap on 3.32.3 or later and the package manager installs
@@ -116,7 +116,8 @@ bring it back: a figure comes back as an image and a paragraph, a video or embed
 An extension in `extra` that adds a node or mark needs a renderer in `renderBody`'s `nodes` or
 `marks` too (see [Your own blocks](#your-own-blocks)), or the renderer leaves it out.
 
-`editorContent(body)` hands a stored body to TipTap. It returns the same object: TipTap's
+`editorContent(body)` hands a stored body to TipTap. It caps table cell spans as the renderer does
+(see [Tables](#tables)) and otherwise returns the same object: TipTap's
 `JSONContent` type is only stricter about optional properties than content-core's `Body`.
 
 ## Checking a body

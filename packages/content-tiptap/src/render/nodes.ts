@@ -40,7 +40,7 @@ export const LANGUAGE = /^[a-z0-9+#-]{1,32}$/;
 export const MAX_SPAN = 100;
 
 /** A cell's `colspan` or `rowspan`: a whole number above 1, at most `MAX_SPAN`; otherwise left out. */
-function span(value: unknown): number | undefined {
+export function cellSpan(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 1) return undefined;
   return Math.min(value, MAX_SPAN);
 }
@@ -49,8 +49,8 @@ function span(value: unknown): number | undefined {
 function cell(tag: 'td' | 'th'): BuiltInNode {
   return (node, { children }) => {
     const attributes = htmlAttributes({
-      colspan: span(node.attrs?.['colspan']),
-      rowspan: span(node.attrs?.['rowspan']),
+      colspan: cellSpan(node.attrs?.['colspan']),
+      rowspan: cellSpan(node.attrs?.['rowspan']),
     });
     return `<${tag}${attributes}>${children()}</${tag}>`;
   };

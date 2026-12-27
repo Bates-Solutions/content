@@ -1,4 +1,4 @@
-import type { Body } from '@bates-solutions/content-core';
+import type { Body, BodyNode } from '@bates-solutions/content-core';
 import {
   isMarkActive,
   mergeAttributes,
@@ -16,7 +16,7 @@ import { Plugin } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
 import type { EmbedProvider } from '../render/blocks/embed.js';
 import { imageSrc, linkHref } from '../render/html.js';
-import { LANGUAGE, MAX_SPAN, headingLevel } from '../render/nodes.js';
+import { LANGUAGE, MAX_SPAN, cellSpan, headingLevel } from '../render/nodes.js';
 import { DEFAULT_HEADINGS, checkHeadings } from '../render/render.js';
 import type { HeadingRange } from '../render/types.js';
 import { Figure, Video, embedNode } from './media.js';
@@ -343,11 +343,40 @@ export function contentExtensions(options: ContentExtensionsOptions = {}): Exten
   return [...extensions, ...(options.extra ?? [])];
 }
 
+const CELLS = new Set(['tableCell', 'tableHeader']);
+
+/**
+ * The node with every table cell's `colspan` and `rowspan` as the renderer
+ * writes them (a whole number from 1 to `MAX_SPAN`), or the same node when
+ * none needs changing.
+ */
+function cappedSpans(node: BodyNode): BodyNode {
+  let attrs = node.attrs;
+  if (attrs !== undefined && CELLS.has(node.type)) {
+    const capped: Record<string, unknown> = { ...attrs };
+    for (const name of ['colspan', 'rowspan']) {
+      if (name in capped) capped[name] = cellSpan(capped[name]) ?? 1;
+    }
+    if (capped['colspan'] !== attrs['colspan'] || capped['rowspan'] !== attrs['rowspan']) {
+      attrs = capped;
+    }
+  }
+  let content = node.content;
+  if (content !== undefined) {
+    const children = content.map(cappedSpans);
+    if (children.some((child, i) => child !== content?.[i])) content = children;
+  }
+  return attrs === node.attrs && content === node.content ? node : { ...node, attrs, content };
+}
+
 /**
  * A stored body as TipTap's `JSONContent`, for `new Editor({ content })` and
- * `setContent`. It is the same object: the types differ only in how strictly
- * they treat optional properties.
+ * `setContent`. It is the same object, unless a table cell spans more than
+ * `MAX_SPAN` columns or rows, or stores a span the renderer drops: then a copy
+ * with those spans as the renderer writes them, so the editor shows what the
+ * page will, and a huge span can't make it build a huge table. Otherwise the
+ * types differ only in how strictly they treat optional properties.
  */
 export function editorContent(body: Body): JSONContent {
-  return body as JSONContent;
+  return cappedSpans(body) as JSONContent;
 }
