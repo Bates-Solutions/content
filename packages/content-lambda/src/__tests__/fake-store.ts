@@ -33,14 +33,31 @@ function compact(value: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined));
 }
 
+/** Fields a content change leaves as they are. */
+const MANAGED = ['status', 'scheduledFor', 'publishedAt', 'ownerId', 'createdAt'] as const;
+
 /**
  * An in-memory stand-in for the article and page repositories, with the
- * store's revision checks, schema parsing and real workflow transitions.
- * Enough to drive the admin API without DynamoDB.
+ * store's revision checks, schema parsing, real workflow transitions and
+ * every version a content change replaces. Enough to drive the admin API
+ * without DynamoDB.
  */
 function fakeRepo(schema: Schema) {
   const items = new Map<string, Stored<Item>>();
+  const versions = new Map<string, Stored<Item>[]>();
   const parse = parser<Item>(schema);
+
+  /** Writes `base`'s content over the item at `found`, keeping the version it replaces. */
+  function rewrite(found: Stored<Item>, base: Record<string, unknown>, now: string) {
+    const next: Record<string, unknown> = { ...base, id: found.item.id, updatedAt: now };
+    for (const field of MANAGED) next[field] = found.item[field];
+    const parsed = parse(compact(next));
+    if (!parsed.ok) return Promise.resolve(parsed);
+    const stored = { item: parsed.value, rev: found.rev + 1 };
+    versions.set(found.item.id, [found, ...(versions.get(found.item.id) ?? [])]);
+    items.set(found.item.id, stored);
+    return Promise.resolve({ ok: true, value: stored });
+  }
 
   function at(id: string, rev: number): StoreResult<Stored<Item>> {
     const found = items.get(id);
@@ -65,11 +82,30 @@ function fakeRepo(schema: Schema) {
     update(id: string, rev: number, changes: Record<string, unknown>, now: string) {
       const found = at(id, rev);
       if (!found.ok) return Promise.resolve(found);
-      const parsed = parse(compact({ ...found.value.item, ...changes, updatedAt: now }));
-      if (!parsed.ok) return Promise.resolve(parsed);
-      const stored = { item: parsed.value, rev: rev + 1 };
-      items.set(id, stored);
-      return Promise.resolve({ ok: true, value: stored });
+      return rewrite(found.value, { ...found.value.item, ...changes }, now);
+    },
+    history(id: string, options: { limit?: number; cursor?: string } = {}) {
+      if (options.cursor !== undefined && options.cursor !== 'next') {
+        return Promise.reject(new RangeError('cursor is not from this list'));
+      }
+      const kept = (versions.get(id) ?? []).map(({ item, rev }) => ({
+        rev,
+        updatedAt: item.updatedAt,
+        title: item.title,
+        slug: item.slug,
+        status: item.status,
+      }));
+      return Promise.resolve({ items: kept.slice(0, options.limit ?? 20) });
+    },
+    historyAt(id: string, rev: number) {
+      return Promise.resolve(versions.get(id)?.find((v) => v.rev === rev));
+    },
+    restore(id: string, rev: number, from: number, now: string) {
+      const found = at(id, rev);
+      if (!found.ok) return Promise.resolve(found);
+      const version = versions.get(id)?.find((v) => v.rev === from);
+      if (version === undefined) return Promise.resolve({ ok: false, error: 'not_found' });
+      return rewrite(found.value, version.item, now);
     },
     act(id: string, rev: number, action: never, actor: never, now: string) {
       const found = at(id, rev);
@@ -91,6 +127,7 @@ function fakeRepo(schema: Schema) {
       const found = at(id, rev);
       if (!found.ok) return Promise.resolve(found);
       items.delete(id);
+      versions.delete(id);
       return Promise.resolve({ ok: true, value: null });
     },
     list(status: string | readonly string[], options: { limit?: number; cursor?: string } = {}) {

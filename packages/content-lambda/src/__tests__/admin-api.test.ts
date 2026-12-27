@@ -629,6 +629,101 @@ describe('createAdminApi: actions', () => {
   });
 });
 
+describe('createAdminApi: history', () => {
+  it('lists kept versions, newest first, with limit and cursor checked', async () => {
+    const { call, seed } = setup();
+    const rev = await seed('a1', 'au');
+    const first = await call('au', 'PATCH', '/articles/a1', { rev, title: 'Second' });
+    await call('au', 'PATCH', '/articles/a1', { rev: first.body['rev'], title: 'Third' });
+
+    const listed = await call('co', 'GET', '/articles/a1/history');
+    expect(listed.status).toBe(200);
+    expect((listed.body['items'] as { rev: number; title: string }[]).map((e) => e.title)).toEqual([
+      'Second',
+      'a1',
+    ]);
+    expect(
+      (await call('au', 'GET', '/articles/a1/history', undefined, { query: { limit: '1' } })).body
+    ).toMatchObject({ items: [{ title: 'Second' }] });
+    expect(
+      (await call('au', 'GET', '/articles/a1/history', undefined, { query: { limit: '0' } })).status
+    ).toBe(400);
+    expect(
+      (await call('au', 'GET', '/articles/a1/history', undefined, { query: { cursor: 'x' } }))
+        .status
+    ).toBe(400);
+    expect((await call('au', 'GET', '/articles/gone/history')).body).toEqual({ items: [] });
+  });
+
+  it('gets one version, 404 when it is not kept and 400 for a rev that is not a number', async () => {
+    const { call, seed } = setup();
+    const rev = await seed('a1', 'au');
+    await call('au', 'PATCH', '/articles/a1', { rev, title: 'Second' });
+    const got = await call('au', 'GET', `/articles/a1/history/${String(rev)}`);
+    expect(got.status).toBe(200);
+    expect(got.body).toMatchObject({ rev, item: { title: 'a1' } });
+    expect((await call('au', 'GET', '/articles/a1/history/9')).status).toBe(404);
+    for (const bad of ['0', 'x', '1.5']) {
+      expect((await call('au', 'GET', `/articles/a1/history/${bad}`)).status).toBe(400);
+    }
+  });
+
+  it('restores a version as a new revision, for those who may edit it', async () => {
+    const { call, seed } = setup();
+    const rev = await seed('a1', 'au');
+    const edited = await call('au', 'PATCH', '/articles/a1', { rev, title: 'Second' });
+    const now = edited.body['rev'] as number;
+    const path = `/articles/a1/history/${String(rev)}/restore`;
+
+    expect((await call('co', 'POST', path, { rev: now })).status).toBe(403);
+    expect((await call('au', 'POST', path, {})).status).toBe(428);
+    expect((await call('au', 'POST', path, { rev: rev })).status).toBe(409);
+    expect((await call('au', 'POST', '/articles/a1/history/9/restore', { rev: now })).status).toBe(
+      404
+    );
+    expect((await call('au', 'POST', '/articles/a1/history/x/restore', { rev: now })).status).toBe(
+      400
+    );
+
+    // If-Match alone, with no body.
+    const restored = await call('au', 'POST', path, undefined, {
+      headers: { 'if-match': `"${String(now)}"` },
+    });
+    expect(restored.status).toBe(200);
+    expect(restored.body).toMatchObject({ rev: now + 1, item: { title: 'a1', status: 'draft' } });
+    const listed = await call('au', 'GET', '/articles/a1/history');
+    expect((listed.body['items'] as { title: string }[]).map((e) => e.title)).toEqual([
+      'Second',
+      'a1',
+    ]);
+  });
+
+  it('announces a restore to a live item as an edit: published, or urlChanged for a move', async () => {
+    const urlFor = ({ item }: ContentItem) => `/${item.slug}`;
+    const { call, seed, published, urlChanged } = setup({ urlFor });
+    const live = await seed('a1', 'au', 'published');
+    const moved = await call('au', 'PATCH', '/articles/a1', { rev: live, slug: 'moved' });
+    urlChanged.mockClear();
+
+    const back = await call('au', 'POST', `/articles/a1/history/${String(live)}/restore`, {
+      rev: moved.body['rev'],
+    });
+    expect(back.status).toBe(200);
+    expect(urlChanged.mock.calls.map(([event, previous]) => [event.item.slug, previous])).toEqual([
+      ['a1', '/moved'],
+    ]);
+    const again = await call('au', 'PATCH', '/articles/a1', {
+      rev: back.body['rev'],
+      title: 'Retitled',
+    });
+    published.mockClear();
+    await call('au', 'POST', `/articles/a1/history/${String(back.body['rev'])}/restore`, {
+      rev: again.body['rev'],
+    });
+    expect(published.mock.calls.map(([event]) => event.item.title)).toEqual(['a1']);
+  });
+});
+
 describe('createAdminApi: remove', () => {
   it.each([
     ['co', 'co', 'draft', 204],

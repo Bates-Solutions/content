@@ -53,8 +53,11 @@ async function store(prefix = `members${String(++n)}`): Promise<ContentStore> {
   return s;
 }
 
-/** A store on `prefix` whose client records every command it sends. */
-function recording(prefix: string): { store: ContentStore; sent: unknown[] } {
+/**
+ * A store on `prefix` whose client records every command it sends. History is
+ * off unless `keep` says otherwise, so its writes are the memberships alone.
+ */
+function recording(prefix: string, keep = 0): { store: ContentStore; sent: unknown[] } {
   const real = documentClient();
   const sent: unknown[] = [];
   const client = {
@@ -63,7 +66,7 @@ function recording(prefix: string): { store: ContentStore; sent: unknown[] } {
       return real.send(command as PutCommand);
     },
   } as unknown as DynamoDBDocumentClient;
-  return { store: createContentStore({ client, tableName, prefix }), sent };
+  return { store: createContentStore({ client, tableName, prefix, history: { keep } }), sent };
 }
 
 /**
@@ -408,8 +411,8 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
   });
 
   describe('writes', () => {
-    it('swaps every term of an article at the cap in one transaction of at most 100 items', async () => {
-      const prefix = `members${String(++n)}`;
+    /** Two sets of terms at the caps, and article a1 published with the first. */
+    async function atTheCaps(prefix: string) {
       const s = await store(prefix);
       const ids = (tag: string, count: number) =>
         Array.from({ length: count }, (_, i) => `${tag}${String(i)}`);
@@ -426,21 +429,47 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       const [before, after] = sets as [(typeof sets)[0], (typeof sets)[0]];
       expect((await s.articles.create(article('a1', before), T0)).ok).toBe(true);
       await publish(s, 'a1', T1);
+      return { s, before, after };
+    }
 
-      const { store: watched, sent } = recording(prefix);
-      const result = await watched.articles.update('a1', 2, { ...after, slug: 'moved' }, T2);
-      expect(result.ok).toBe(true);
+    /** The items of the one transaction `sent` holds. */
+    function transactionItems(sent: unknown[]): unknown[] {
       const transactions = sent.filter((c) => c instanceof TransactWriteCommand);
       expect(transactions).toHaveLength(1);
-      const items = (transactions[0] as TransactWriteCommand).input.TransactItems ?? [];
-      // The article, the slug claim and its release, 30 term checks, 30 new and 30 dropped memberships.
-      expect(items).toHaveLength(93);
-      expect(items.length).toBeLessThanOrEqual(100);
+      return (transactions[0] as TransactWriteCommand).input.TransactItems ?? [];
+    }
+
+    it('swaps every term of an article at the cap in one transaction of at most 100 items', async () => {
+      const prefix = `members${String(++n)}`;
+      const { s, after } = await atTheCaps(prefix);
+
+      // An edit keeps rev 2. Keeping one version, rev 3's write then keeps rev 3 and
+      // drops rev 2: the most history adds.
+      expect((await s.articles.update('a1', 2, { title: 'Edited' }, T1)).ok).toBe(true);
+      const { store: watched, sent } = recording(prefix, 1);
+      const result = await watched.articles.update('a1', 3, { ...after, slug: 'moved' }, T2);
+      expect(result.ok).toBe(true);
+      // The article, the slug claim and its release, 30 term checks, 30 new and
+      // 30 dropped memberships, the kept version and the dropped one.
+      expect(transactionItems(sent)).toHaveLength(95);
 
       expect(await archive(s, 'tag', 't-x0')).toEqual([]);
       expect(await archive(s, 'category', 'c-y9')).toEqual(['a1']);
       expect((await removeTag(s, 't-x0')).ok).toBe(true);
       expect(await removeTag(s, 't-y0')).toEqual({ ok: false, error: 'in_use' });
+    });
+
+    it('stays within 100 items while a lowered keep catches up', async () => {
+      const prefix = `members${String(++n)}`;
+      const { s, after } = await atTheCaps(prefix);
+      // Keeping 20, two edits keep revs 2 and 3.
+      expect((await s.articles.update('a1', 2, { title: 'One' }, T1)).ok).toBe(true);
+      expect((await s.articles.update('a1', 3, { title: 'Two' }, T1)).ok).toBe(true);
+      // Keeping one, the swap keeps rev 4 and drops two of the three older ones.
+      const { store: watched, sent } = recording(prefix, 1);
+      const result = await watched.articles.update('a1', 4, { ...after, slug: 'moved' }, T2);
+      expect(result.ok).toBe(true);
+      expect(transactionItems(sent)).toHaveLength(96);
     });
 
     it('writes no memberships when an edit leaves them as they were', async () => {

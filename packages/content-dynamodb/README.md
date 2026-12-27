@@ -315,6 +315,39 @@ await store.redirects.put({ from: '/?p=123', to: '/blog/summer-events-2025' }, n
 
 An import needs the same permissions as any writer (see Permissions).
 
+## Item history
+
+Every content change to an article or page (`update`, `restore`) keeps the version it replaces.
+Workflow actions and scheduled publishing change no content, so they keep nothing. The store keeps
+the last 20 versions per item; set `history.keep` to keep from 0 (none) to 50:
+
+```ts
+const store = createContentStore({ client, tableName, prefix: 'blog', history: { keep: 30 } });
+
+const { items, cursor } = await store.articles.history('a1'); // newest first, no bodies
+const old = await store.articles.historyAt('a1', items[0].rev); // { item, rev }, body included
+const back = await store.articles.restore('a1', rev, items[0].rev, new Date().toISOString());
+```
+
+- **Entries.** `history(id, { limit, cursor })` gives `{ rev, updatedAt, title, slug, status }`
+  for each version, newest first; `rev` is the item's revision when that version was current.
+  An item that doesn't exist has none.
+- **Restore.** `restore(id, rev, from, now)` writes the content of the version kept at `from` over
+  the item at `rev`, as an `update` would: a new revision, the same checks (`slug_taken`,
+  `term_missing`, `invalid` against the store's fields schema now), and the version it replaces
+  kept. The workflow fields, the owner and `createdAt` stay as they are now, so restoring a
+  published article keeps it published. `not_found` when the item or that version is gone.
+- **Cost.** With history on, each content change writes two more items in its transaction: the
+  kept version, and the delete of the oldest one once the item has `keep`. That is a full copy of the item,
+  body included, so storage grows to about `keep + 1` times the item's size. The largest write,
+  an article swapping every term at the caps and moving its slug, is 95 of DynamoDB's 100
+  transaction items, or 96 while a lowered `keep` catches up.
+- **Changing `keep`.** Each item's record lists the revs it has kept, so pruning and `remove`
+  follow the list, whatever workflow actions did to the revision in between. A larger `keep`
+  applies from the next change. A smaller one drops at most two of the oldest versions per change
+  until the item is within it, so a transaction never grows by more than that. `remove` deletes
+  every version the item lists.
+
 ## The table
 
 The store needs a string partition key and sort key, and one global secondary index with a string
@@ -322,26 +355,27 @@ partition and sort key that **projects ALL attributes**. The default names are `
 index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames`, for example
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
 names must differ, and none may be an item field (such as `id`, or a redirect's `from`, `to` and
-`status`) or `kind`, `rev`, `version`, `articleId`, `refVersion`, `retired`, `incarnation` or
-`removed`.
+`status`) or `kind`, `rev`, `version`, `articleId`, `refVersion`, `retired`, `incarnation`,
+`removed` or `keptRevs`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
 
 Items it writes, for prefix `<p>`:
 
-| Item                    | Partition key                                            | Sort key      | Index partition                        | Index sort key |
-| ----------------------- | -------------------------------------------------------- | ------------- | -------------------------------------- | -------------- |
-| Article or page         | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>`           | `<time>#<id>`  |
-| Article slug claim      | `<p>#slug#article#<slug>`                                | `slug`        |                                        |                |
-| Page slug claim         | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                                        |                |
-| Category, tag or author | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`                       | `<name>#<id>`  |
-| Term slug claim         | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                                        |                |
-| Category child entry    | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                                        |                |
-| Category tree version   | `<p>#category#tree`                                      | `tree`        |                                        |                |
-| Term membership         | `<p>#terms#<kind>#<termId>`                              | `<articleId>` | `<p>#article#<kind>#<termId>#<status>` | `<time>#<id>`  |
-| Path redirect           | `<p>#redirect#<from>`                                    | `redirect`    | `<p>#redirect#to#<to>`                 | `<from>`       |
-| Redirect list entry     | `<p>#redirect#all`                                       | `<from>`      |                                        |                |
+| Item                         | Partition key                                            | Sort key      | Index partition                        | Index sort key |
+| ---------------------------- | -------------------------------------------------------- | ------------- | -------------------------------------- | -------------- |
+| Article or page              | `<p>#article#<id>` / `<p>#page#<id>`                     | `item`        | `<p>#<kind>#status#<status>`           | `<time>#<id>`  |
+| Article slug claim           | `<p>#slug#article#<slug>`                                | `slug`        |                                        |                |
+| Page slug claim              | `<p>#slug#page#<parentId>#<slug>`                        | `slug`        |                                        |                |
+| Category, tag or author      | `<p>#category#<id>` / `<p>#tag#<id>` / `<p>#author#<id>` | `item`        | `<p>#<kind>#all`                       | `<name>#<id>`  |
+| Term slug claim              | `<p>#slug#<kind>#<slug>`                                 | `slug`        |                                        |                |
+| Category child entry         | `<p>#category#children#<parentId>`                       | `<name>#<id>` |                                        |                |
+| Category tree version        | `<p>#category#tree`                                      | `tree`        |                                        |                |
+| Term membership              | `<p>#terms#<kind>#<termId>`                              | `<articleId>` | `<p>#article#<kind>#<termId>#<status>` | `<time>#<id>`  |
+| Path redirect                | `<p>#redirect#<from>`                                    | `redirect`    | `<p>#redirect#to#<to>`                 | `<from>`       |
+| Redirect list entry          | `<p>#redirect#all`                                       | `<from>`      |                                        |                |
+| Kept article or page version | `<p>#history#article#<id>` / `<p>#history#page#<id>`     | `<rev>`       |                                        |                |
 
 Ids and slugs in keys are URI-encoded. A prefix may hold only letters, digits and `_ . : -`, so one
 site's keys can never fall inside another's. The index sort time is `publishedAt` for published
@@ -365,6 +399,8 @@ article has referenced carries `refVersion`, which each new reference moves on.
 Removing an article, page, term or redirect leaves a tombstone at its key: `kind`, `rev` (one past
 the removed item's last) and `removed: true`, plus `from` for a redirect, and no index keys. Reads
 treat it as missing. It stays for good, one small item per removed id or path.
+An article or page with kept versions lists their revs in `keptRevs`, oldest first. A kept version
+is the item as it was, with `kind: 'history'`, the `rev` it had and its `incarnation`; `<rev>` in its sort key is the number padded to 16 digits, so versions sort by it.
 
 ## Behaviour
 
@@ -492,6 +528,24 @@ see content-lambda's "Scheduled publishing".
 
 The repo's [`terraform/content-table`](../../terraform/content-table) module creates the table and
 outputs an IAM policy for each of these processes.
+
+## Upgrading to 0.7
+
+0.7 keeps earlier versions of articles and pages (see "Item history"), and history is on by
+default: each content change writes two more items, and storage grows with `keep`. The article and
+page repositories also gain `history`, `historyAt` and `restore`, so a host's own implementation
+or test fake of `ItemRepository` needs them.
+
+Only 0.7 keeps the list of kept versions (`keptRevs`) on each item. A writer still on 0.6 that
+edits an item drops that list, and the versions it named are then never pruned or removed. So
+deploy with `history: { keep: 0 }` first, and turn history on once every process that writes the
+table (admin API, publish runner, import tools) runs 0.7. A reader on 0.6 shows `keptRevs` as an
+extra field on items with history.
+
+Rolling back to 0.6 after history was on strands the same way: every item 0.6 edits keeps its
+versions for good, still listed by `history` and restorable once 0.7 is back, and `remove` leaves
+them in the table. To roll back cleanly, set `history: { keep: 0 }` and let edits drain the lists
+first, or accept the stray versions; they cost storage only.
 
 ## Upgrading from 0.6.7 or earlier
 

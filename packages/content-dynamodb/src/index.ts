@@ -6,6 +6,8 @@ export type {
   ContentStore,
   ContentStoreConfig,
   FieldsSchemas,
+  HistoryEntry,
+  HistoryPage,
   Issue,
   ItemRepository,
   ListOptions,

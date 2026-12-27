@@ -60,6 +60,19 @@ export function itemKey(prefix: string, kind: ItemKind | TermKind, id: string): 
   return { pk: `${prefix}#${kind}#${part(id)}`, sk: 'item' };
 }
 
+/** An article's or page's kept versions: `<prefix>#history#<kind>#<id>`. */
+export function historyPartition(prefix: string, kind: ItemKind, id: string): string {
+  return `${prefix}#history#${kind}#${part(id)}`;
+}
+
+/**
+ * The item as it was at `rev`. The sort key is the revision padded to 16
+ * digits (past `Number.MAX_SAFE_INTEGER`), so versions sort in order as text.
+ */
+export function historyKey(prefix: string, kind: ItemKind, id: string, rev: number): Key {
+  return { pk: historyPartition(prefix, kind, id), sk: String(rev).padStart(16, '0') };
+}
+
 /**
  * The claim that makes a slug unique: one item per key, written in the same
  * transaction as the item. Articles share one slug space, as does each kind of
