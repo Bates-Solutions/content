@@ -2,6 +2,7 @@ import type { Body, BodyNode } from '@bates-solutions/content-core';
 import {
   isMarkActive,
   mergeAttributes,
+  type Attribute,
   type Extensions,
   type JSONContent,
   type Node,
@@ -110,8 +111,11 @@ function pastedSpan(element: HTMLElement, name: string): number {
 function plainCell<T extends typeof TableCell | typeof TableHeader>(cell: T): T {
   return cell.extend({
     addAttributes() {
+      const parent: Record<string, Attribute> = this.parent?.() ?? {};
       return {
-        ...this.parent?.(),
+        ...parent,
+        // Resizing is off and the renderer writes no widths, so a pasted one isn't kept.
+        colwidth: { ...parent['colwidth'], parseHTML: () => null },
         colspan: {
           default: 1,
           parseHTML: (element: HTMLElement) => pastedSpan(element, 'colspan'),
@@ -347,8 +351,8 @@ const CELLS = new Set(['tableCell', 'tableHeader']);
 
 /**
  * The node with every table cell's `colspan` and `rowspan` as the renderer
- * writes them (a whole number from 1 to `MAX_SPAN`), or the same node when
- * none needs changing.
+ * writes them (a whole number from 1 to `MAX_SPAN`) and no `colwidth`, or the
+ * same node when none needs changing.
  */
 function cappedSpans(node: BodyNode): BodyNode {
   let attrs = node.attrs;
@@ -357,7 +361,9 @@ function cappedSpans(node: BodyNode): BodyNode {
     for (const name of ['colspan', 'rowspan']) {
       if (name in capped) capped[name] = cellSpan(capped[name]) ?? 1;
     }
-    if (capped['colspan'] !== attrs['colspan'] || capped['rowspan'] !== attrs['rowspan']) {
+    // The renderer writes no widths, so the editor shows none either.
+    if (capped['colwidth'] != null) capped['colwidth'] = null;
+    if (['colspan', 'rowspan', 'colwidth'].some((name) => capped[name] !== node.attrs?.[name])) {
       attrs = capped;
     }
   }
@@ -372,9 +378,10 @@ function cappedSpans(node: BodyNode): BodyNode {
 /**
  * A stored body as TipTap's `JSONContent`, for `new Editor({ content })` and
  * `setContent`. It is the same object, unless a table cell spans more than
- * `MAX_SPAN` columns or rows, or stores a span the renderer drops: then a copy
- * with those spans as the renderer writes them, so the editor shows what the
- * page will, and a huge span can't make it build a huge table. Otherwise the
+ * `MAX_SPAN` columns or rows, stores a span the renderer drops, or stores a
+ * column width: then a copy with those spans as the renderer writes them and
+ * no widths, so the editor shows what the page will, and a huge span can't
+ * make it build a huge table. Otherwise the
  * types differ only in how strictly they treat optional properties.
  */
 export function editorContent(body: Body): JSONContent {

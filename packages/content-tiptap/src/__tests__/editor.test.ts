@@ -92,7 +92,7 @@ describe('contentExtensions with tables', () => {
     );
   });
 
-  it('keeps a pasted width as colwidth and drops a pasted alignment', () => {
+  it('drops a pasted width and alignment', () => {
     const body = json(
       open(
         '<table><colgroup><col width="80"></colgroup><tr><td style="text-align: right" align="right">a</td></tr></table>'
@@ -100,7 +100,7 @@ describe('contentExtensions with tables', () => {
     );
     const cell = body.content[0]?.content?.[0]?.content?.[0];
     expect(cell?.attrs?.['align']).toBeNull();
-    expect(cell?.attrs?.['colwidth']).toEqual([80]);
+    expect(cell?.attrs?.['colwidth']).toBeNull();
   });
 
   it.each([
@@ -129,6 +129,15 @@ describe('contentExtensions with tables', () => {
     ]);
     expect(body.content[0]?.content?.[0]?.content?.[0]?.attrs?.['colspan']).toBe(20000);
     expect(renderBody(json(open(body)))).toBe(renderBody(body));
+  });
+
+  it('leaves a stored column width out of editorContent, as the renderer does', () => {
+    const body = doc(table([td('a', { colwidth: [80] }), td('b', { colwidth: null })]));
+    const cells = (editorContent(body) as Body).content[0]?.content?.[0]?.content;
+    expect(cells?.map((c) => c.attrs?.['colwidth'])).toEqual([null, null]);
+    const e = open(body);
+    expect(e.getHTML()).not.toContain('80');
+    expect(json(e).content[0]?.content?.[0]?.content?.[0]?.attrs?.['colwidth']).toBeNull();
   });
 
   it('passes a table with good spans to the editor unchanged', () => {

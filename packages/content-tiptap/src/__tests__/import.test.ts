@@ -1,6 +1,7 @@
-import { Mark, Node } from '@tiptap/core';
+import { Mark, Node, getSchema } from '@tiptap/core';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
+import { contentExtensions } from '../editor/extensions.js';
 import { htmlToBody, type HtmlToBodyOptions, type ImportWarning } from '../import/index.js';
 import { EMPTY_BODY, parseBody, renderBody, type EmbedProvider } from '../render/index.js';
 import { CORPUS } from './corpus.js';
@@ -257,13 +258,200 @@ describe('htmlToBody', () => {
     ]);
   });
 
-  it('flattens a table to paragraphs, with one warning', () => {
+  it('keeps a table, its row groups read as one run of rows in order', () => {
     const { body, warnings } = convert(
-      '<table><caption>T</caption><thead><tr><th>h</th></tr></thead><tbody><tr><td><p>a</p></td><td>b <a href="https://x.test">l</a></td></tr></tbody></table>'
+      '<table><thead><tr><th>h1</th><th>h2</th></tr></thead>' +
+        '<tbody><tr><td><p>a</p></td><td>b <a href="https://x.test">l</a></td></tr></tbody>' +
+        '<tfoot><tr><td colspan="2">f</td></tr></tfoot></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><th><p>h1</p></th><th><p>h2</p></th></tr>' +
+        '<tr><td><p>a</p></td><td><p>b <a href="https://x.test" rel="noopener noreferrer">l</a></p></td></tr>' +
+        '<tr><td colspan="2"><p>f</p></td></tr></tbody></table>'
+    );
+    expect(body.content[0]?.content?.[0]?.content?.map((c) => c.type)).toEqual([
+      'tableHeader',
+      'tableHeader',
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('keeps merged cells, blocks and images in cells, and ragged rows', () => {
+    const { body, warnings } = convert(
+      '<table><tr><td rowspan="2"><img src="https://cdn.test/a.png"></td><td><ul><li>i</li></ul></td></tr>' +
+        '<tr><td><h2>h</h2>text</td><td>extra</td></tr><tr><td>short</td></tr></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><td rowspan="2"><img src="https://cdn.test/a.png" loading="lazy"></td>' +
+        '<td><ul><li><p>i</p></li></ul></td></tr>' +
+        '<tr><td><h2>h</h2><p>text</p></td><td><p>extra</p></td></tr>' +
+        '<tr><td><p>short</p></td></tr></tbody></table>'
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('caps spans and drops widths, alignment and styles, with no warning', () => {
+    const { body, warnings } = convert(
+      '<table style="width:100%" border="1" class="t"><colgroup><col width="80"></colgroup>' +
+        '<tr><td style="text-align:right" align="right" width="50%" colspan="500">a</td></tr></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><td colspan="100"><p>a</p></td></tr></tbody></table>'
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('moves a caption out before the table, with a warning', () => {
+    const { body, warnings } = convert(
+      '<table><caption>Results <b>2024</b></caption><tr><td>a</td></tr></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<p>Results <strong>2024</strong></p><table><tbody><tr><td><p>a</p></td></tr></tbody></table>'
+    );
+    expect(warnings).toEqual([
+      {
+        tag: 'caption',
+        reason: 'formatting',
+        message: 'Table caption moved out of the table, as a paragraph before it.',
+      },
+    ]);
+  });
+
+  it('flattens a table inside a cell to paragraphs, with one warning', () => {
+    const { body, warnings } = convert(
+      '<table><tr><td>a<table><caption>c</caption><colgroup><col></colgroup>' +
+        '<tr><td>x</td><td>y<table><tr><td>z</td></tr></table></td></tr></table></td><td>b</td></tr></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><td><p>a</p><p>c</p><p>x</p><p>y</p><p>z</p></td><td><p>b</p></td></tr></tbody></table>'
+    );
+    expect(warnings).toEqual([
+      {
+        tag: 'table',
+        reason: 'table',
+        message: "Table inside a table cell flattened to paragraphs: a cell can't hold a table.",
+      },
+    ]);
+  });
+
+  it('drops a table or row with no cells, with no warning', () => {
+    const { body, warnings } = convert(
+      '<table></table><table><tr></tr></table><table><tr></tr><tr><td>a</td></tr></table><p>z</p>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><td><p>a</p></td></tr></tbody></table><p>z</p>'
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it("keeps a table in a quote or after a list item's text", () => {
+    const { body } = convert(
+      '<blockquote><table><tr><td>q</td></tr></table></blockquote>' +
+        '<ul><li>x<table><tr><td>t</td></tr></table></li></ul>'
+    );
+    expect(renderBody(body)).toBe(
+      '<blockquote><table><tbody><tr><td><p>q</p></td></tr></tbody></table></blockquote>' +
+        '<ul><li><p>x</p><table><tbody><tr><td><p>t</p></td></tr></tbody></table></li></ul>'
+    );
+  });
+
+  it('flattens tables to paragraphs with tables off, with one warning each', () => {
+    const { body, warnings } = convert(
+      '<table><caption>T</caption><thead><tr><th>h</th></tr></thead><tbody><tr><td><p>a</p></td><td>b <a href="https://x.test">l</a></td></tr></tbody></table>',
+      { tables: false }
     );
     expect(body.content.every((n) => n.type === 'paragraph')).toBe(true);
     expect(JSON.stringify(body)).toContain('https://x.test');
-    expect(reasons(warnings)).toEqual(['table:table']);
+    expect(warnings).toEqual([
+      {
+        tag: 'table',
+        reason: 'table',
+        message: 'Table flattened to paragraphs: tables are switched off.',
+      },
+    ]);
+  });
+
+  it('returns ragged and merged tables the editor schema accepts', () => {
+    const schema = getSchema(contentExtensions());
+    for (const html of [
+      '<table><tr><th colspan="2">h</th></tr><tr><td>a</td><td>b</td></tr></table>',
+      '<table><tr><td>a</td><td>b</td><td>c</td></tr><tr><td rowspan="3">d</td></tr></table>',
+    ]) {
+      expect(() => {
+        schema.nodeFromJSON(convert(html).body).check();
+      }).not.toThrow();
+    }
+  });
+
+  it.each([{}, { tables: false }])(
+    'flattens a table inside a code block to its text, with a warning (%o)',
+    (options) => {
+      const { body, warnings } = convert(
+        '<pre><code>before<table><caption>c</caption><tr><td>x</td><td>y<table><tr><td>z</td></tr></table></td></tr><tr></tr></table>after</code></pre>',
+        options
+      );
+      expect(body.content.map((n) => n.type)).toEqual(['codeBlock']);
+      expect(renderBody(body)).toBe('<pre><code>beforecxyzafter</code></pre>');
+      expect(warnings).toEqual([
+        {
+          tag: 'table',
+          reason: 'table',
+          message: 'Table inside the <pre> flattened to its text: it holds plain text.',
+        },
+      ]);
+    }
+  );
+
+  it('keeps a table that starts a list item in the item', () => {
+    const { body, warnings } = convert(
+      '<ul><li> <table><tr><td>t</td></tr></table>x</li><li>y</li></ul>'
+    );
+    expect(renderBody(body)).toBe(
+      '<ul><li><p></p><table><tbody><tr><td><p>t</p></td></tr></tbody></table><p>x</p></li>' +
+        '<li><p>y</p></li></ul>'
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it.each([
+    ['inside a wrapper', '<div><table><tr><td>t</td></tr></table></div>'],
+    [
+      'a WordPress figure',
+      '<figure class="wp-block-table"><table><tr><td>t</td></tr></table></figure>',
+    ],
+    ['after a comment', '<!-- c --><table><tr><td>t</td></tr></table>'],
+    ['after an empty anchor', '<a id="t"></a><table><tr><td>t</td></tr></table>'],
+  ])('keeps a table %s at the start of a list item in the item', (_, start) => {
+    const { body } = convert(`<ul><li>${start}x</li><li>y</li></ul>`);
+    expect(renderBody(body)).toBe(
+      '<ul><li><p></p><table><tbody><tr><td><p>t</p></td></tr></tbody></table><p>x</p></li>' +
+        '<li><p>y</p></li></ul>'
+    );
+  });
+
+  it.each([
+    ['an empty paragraph', '<p></p>', '<p></p>'],
+    ['a no-break space', '<p>&nbsp;</p>', '<p>\u00a0</p>'],
+    ['a bare no-break space', '&nbsp;', '<p>\u00a0</p>'],
+  ])('adds no second paragraph to an item that starts with %s', (_, start, kept) => {
+    const { body } = convert(`<ul><li>${start}<table><tr><td>t</td></tr></table></li></ul>`);
+    expect(renderBody(body)).toBe(
+      `<ul><li>${kept}<table><tbody><tr><td><p>t</p></td></tr></tbody></table></li></ul>`
+    );
+  });
+
+  it('adds no paragraph before a table that follows text in a wrapper', () => {
+    const { body } = convert('<ul><li><div>x<table><tr><td>t</td></tr></table></div></li></ul>');
+    expect(renderBody(body)).toBe(
+      '<ul><li><p>x</p><table><tbody><tr><td><p>t</p></td></tr></tbody></table></li></ul>'
+    );
+  });
+
+  it('keeps no pasted column width', () => {
+    const { body } = convert(
+      '<table><colgroup><col width="80"></colgroup><tr><td colwidth="99999">a</td></tr></table>'
+    );
+    expect(body.content[0]?.content?.[0]?.content?.[0]?.attrs?.['colwidth']).toBeNull();
   });
 
   it('drops styles, classes and layout wrappers without a warning', () => {
@@ -583,14 +771,11 @@ describe('htmlToBody', () => {
  */
 describe('renderBody output reads back', () => {
   // Inline code takes no other mark in the editor, so it can't make that body; the
-  // test above shows what an import does with one. Import flattens tables for now.
-  it.each(CORPUS.filter(([label]) => label !== 'every mark at once' && !label.startsWith('table')))(
-    '%s',
-    (_label, body) => {
-      const html = renderBody(body);
-      const imported = convert(html);
-      expect(imported.warnings).toEqual([]);
-      expect(renderBody(imported.body)).toBe(html);
-    }
-  );
+  // test above shows what an import does with one.
+  it.each(CORPUS.filter(([label]) => label !== 'every mark at once'))('%s', (_label, body) => {
+    const html = renderBody(body);
+    const imported = convert(html);
+    expect(imported.warnings).toEqual([]);
+    expect(renderBody(imported.body)).toBe(html);
+  });
 });

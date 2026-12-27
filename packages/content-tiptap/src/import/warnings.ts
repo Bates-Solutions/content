@@ -14,10 +14,15 @@ export type ImportWarningReason =
    * Formatting lost where the body can't carry it: any mark around or inside
    * inline code, which takes no other mark; and a link (or another mark that
    * carries data) around an image, media block or code block, or inside a
-   * figure caption or code block, which hold plain text.
+   * figure caption or code block, which hold plain text. Also a table's
+   * caption, moved out as a paragraph before the table.
    */
   | 'formatting'
-  /** A table, flattened: its text is kept as paragraphs, its rows and columns lost. */
+  /**
+   * A table flattened, because tables are switched off, it sits in another
+   * table's cell, or it sits in a code block or figure caption: its text is
+   * kept, as paragraphs or as plain text, its rows and columns lost.
+   */
   | 'table'
   /** An element with no counterpart in the body: its text is kept, its markup lost. */
   | 'unsupported';
@@ -64,7 +69,8 @@ const METADATA = new Set(['head', 'title', 'meta', 'link', 'base']);
 /**
  * Wrappers whose loss changes nothing a reader sees once the body is rendered
  * by the site: layout containers, a figure's parts read on their own, a
- * picture's alternative sources, and a table's parts (the table itself warns).
+ * picture's alternative sources, and a table's row groups and columns (a
+ * flattened table warns once, for the whole table).
  */
 const SILENT = new Set([
   'html',
@@ -97,6 +103,7 @@ const SILENT = new Set([
 
 /** `Node.ELEMENT_NODE`, spelled out: Node has no DOM globals. */
 const ELEMENT_NODE = 1;
+const TEXT_NODE = 3;
 
 type Rule = { type: NodeType | MarkType; rule: TagParseRule };
 
@@ -236,7 +243,7 @@ function refused(
     }
     case 'table':
       return [
-        warning(tag, 'table', "Table flattened to paragraphs: tables aren't supported."),
+        warning(tag, 'table', 'Table flattened to paragraphs: tables are switched off.'),
         true,
       ];
     default:
@@ -302,6 +309,47 @@ export function prepare(
       }
       if (typeof how === 'object') {
         const { type } = how;
+        if (!(type instanceof MarkType) && type.spec['tableRole'] === 'table') {
+          if (element.parentElement?.closest('table')) {
+            found.push({
+              order: place,
+              warning: warning(
+                tag,
+                'table',
+                "Table inside a table cell flattened to paragraphs: a cell can't hold a table."
+              ),
+            });
+            visit(flattened(element), marks);
+            continue;
+          }
+          for (const caption of [...element.children].filter((c) => tagOf(c) === 'caption')) {
+            found.push({
+              order: place,
+              warning: warning(
+                'caption',
+                'formatting',
+                'Table caption moved out of the table, as a paragraph before it.'
+              ),
+            });
+            const moved = renamed(caption);
+            element.before(moved);
+            visit(moved, marks);
+          }
+          // A row with no cells, or a table with none, shows nothing: it goes.
+          for (const row of [...element.querySelectorAll('tr')]) {
+            if (row.querySelector('td, th') === null) row.remove();
+          }
+          if (element.querySelector('td, th') === null) {
+            element.remove();
+            continue;
+          }
+          // A list item starts with a paragraph: without one, the parse would
+          // move the table, and what follows it, out of the list.
+          const item = element.parentElement?.closest('li');
+          if (item && startsItem(item, element)) {
+            item.prepend(element.ownerDocument.createElement('p'));
+          }
+        }
         if (type instanceof MarkType) {
           const mark: ActiveMark = { type, element, order: place };
           for (const outer of marks) {
@@ -349,6 +397,19 @@ export function prepare(
               continue;
             }
             if (!element.contains(inner)) continue;
+            // Tables on or off, one here can only keep its text.
+            if (innerTag === 'table') {
+              found.push({
+                order: place,
+                warning: warning(
+                  innerTag,
+                  'table',
+                  `Table inside the <${tag}> flattened to its text: it holds plain text.`
+                ),
+              });
+              flattened(inner as HTMLElement, 'span');
+              continue;
+            }
             const innerReading = reading(rules, inner as HTMLElement);
             if (
               typeof innerReading === 'object' &&
@@ -385,6 +446,59 @@ interface ActiveMark {
 }
 
 const tagOf = (element: Element): string => element.tagName.toLowerCase();
+
+/**
+ * The element replaced by a `div` (or `span`) holding its content: the parse
+ * reads a `div`'s as paragraphs and a `span`'s as text.
+ */
+function renamed(element: Element, tag: 'div' | 'span' = 'div'): HTMLElement {
+  const replacement = element.ownerDocument.createElement(tag);
+  replacement.append(...element.childNodes);
+  element.replaceWith(replacement);
+  return replacement;
+}
+
+/**
+ * Whether `table` comes first in the list item `item`: no paragraph, text,
+ * image or line break before it, at any depth. Comments, white space and
+ * elements with nothing in them don't count.
+ */
+function startsItem(item: Element, table: Element): boolean {
+  // 'table' when the walk reaches it first, 'shown' when a paragraph, text or an image does.
+  const first = (node: Node): 'table' | 'shown' | undefined => {
+    for (let child = node.firstChild; child !== null; child = child.nextSibling) {
+      if (child === table) return 'table';
+      if (child.nodeType === ELEMENT_NODE) {
+        // A paragraph, even an empty one, already starts the item.
+        if (SHOWN.has(tagOf(child as Element))) return 'shown';
+        const inner = first(child);
+        if (inner !== undefined) return inner;
+      } else if (child.nodeType === TEXT_NODE && SHOWS.test(child.textContent ?? '')) {
+        return 'shown';
+      }
+    }
+    return undefined;
+  };
+  return first(item) === 'table';
+}
+
+/** Elements that start the item's paragraph before a table, with or without text. */
+const SHOWN = new Set(['p', 'img', 'br']);
+
+/** Text the parse keeps: anything but the white space it collapses, so a no-break space counts. */
+const SHOWS = /[^ \t\r\n\f]/;
+
+/** Table parts a flattened table turns into plain `div`s, tables inside it included. */
+const TABLE_PARTS = 'table, thead, tbody, tfoot, tr, td, th, caption';
+
+/** A table turned into `div`s (or `span`s), one per row and cell, with its columns removed. */
+function flattened(table: HTMLElement, tag: 'div' | 'span' = 'div'): HTMLElement {
+  for (const column of [...table.querySelectorAll('colgroup, col')]) column.remove();
+  const parts = [...table.querySelectorAll(TABLE_PARTS)];
+  const replacement = renamed(table, tag);
+  for (const part of parts) renamed(part, tag);
+  return replacement;
+}
 
 function cantCombine(loser: Element, winner: Element): string {
   return `<${tagOf(loser)}> lost: it can't be combined with the <${tagOf(winner)}> it is in or around. Its text is kept.`;
