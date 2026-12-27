@@ -348,6 +348,36 @@ const back = await store.articles.restore('a1', rev, items[0].rev, new Date().to
   until the item is within it, so a transaction never grows by more than that. `remove` deletes
   every version the item lists.
 
+## Working copy
+
+An article or page can have one working copy: changes saved apart from the item, which stays as it
+is until they are applied. It is for autosave, so an editor's unsaved work survives a closed tab
+without touching the live item. One copy per item, shared by everyone editing it; the newest save
+wins.
+
+```ts
+await store.articles.saveWorking('a1', rev, { title: 'New title', body }, authorId, now);
+const copy = await store.articles.getWorking('a1'); // { changes, baseRev, savedAt, savedBy }
+const applied = await store.articles.applyWorking('a1', rev, now); // as an update with copy.changes
+await store.articles.discardWorking('a1');
+```
+
+- **Saving.** `changes` are content fields as for `update`, `null` clearing an optional one; they
+  aren't checked until applied. `rev` is the item's revision they were made from. A save is kept
+  even when the item has moved on since, so no work is lost. `not_found` when the item isn't there.
+- **Applying.** `applyWorking(id, rev, now)` writes the changes over the item at `rev` as an
+  `update` does (the same checks, and the version it replaces kept in history) and drops the copy,
+  in one transaction. `conflict` when the item isn't at `rev`, the copy was made from another
+  revision, or someone saved it again meanwhile; the copy stays. A refused change (`slug_taken`,
+  `invalid`, ...) leaves it too.
+- **What leaves it alone.** Workflow actions and scheduled publishing don't touch the copy, but
+  they move the item's revision, so a copy made before them applies as a `conflict`: read it,
+  then save it again from the new revision. `remove` deletes it, and an item created again under
+  the same id never sees the old one.
+- **Cost.** One item per copy, up to the item's size. Applying adds one delete to the update's
+  transaction (96 of 100 at most, 97 while a lowered `keep` catches up), and `remove` one more
+  (83 at most).
+
 ## The table
 
 The store needs a string partition key and sort key, and one global secondary index with a string
@@ -356,7 +386,7 @@ index `gsi1` on `gsi1pk` and `gsi1sk`. A table with other names passes `keyNames
 `{ pk: 'PK', sk: 'SK', gsi1: 'GSI1', gsi1pk: 'GSI1PK', gsi1sk: 'GSI1SK' }`. The four attribute
 names must differ, and none may be an item field (such as `id`, or a redirect's `from`, `to` and
 `status`) or `kind`, `rev`, `version`, `articleId`, `refVersion`, `retired`, `incarnation`,
-`removed` or `keptRevs`.
+`removed`, `keptRevs` or `working`.
 
 The document client must keep default unmarshalling: `wrapNumbers` is refused, since revisions and
 numeric fields have to come back as numbers.
@@ -376,6 +406,7 @@ Items it writes, for prefix `<p>`:
 | Path redirect                | `<p>#redirect#<from>`                                    | `redirect`    | `<p>#redirect#to#<to>`                 | `<from>`       |
 | Redirect list entry          | `<p>#redirect#all`                                       | `<from>`      |                                        |                |
 | Kept article or page version | `<p>#history#article#<id>` / `<p>#history#page#<id>`     | `<rev>`       |                                        |                |
+| Working copy                 | `<p>#working#article#<id>` / `<p>#working#page#<id>`     | `working`     |                                        |                |
 
 Ids and slugs in keys are URI-encoded. A prefix may hold only letters, digits and `_ . : -`, so one
 site's keys can never fall inside another's. The index sort time is `publishedAt` for published
@@ -401,6 +432,8 @@ the removed item's last) and `removed: true`, plus `from` for a redirect, and no
 treat it as missing. It stays for good, one small item per removed id or path.
 An article or page with kept versions lists their revs in `keptRevs`, oldest first. A kept version
 is the item as it was, with `kind: 'history'`, the `rev` it had and its `incarnation`; `<rev>` in its sort key is the number padded to 16 digits, so versions sort by it.
+A working copy holds its `changes`, `baseRev`, `savedAt` and `savedBy` under `working`, with the
+item's `incarnation`; a copy whose incarnation isn't the item's is ignored.
 
 ## Behaviour
 

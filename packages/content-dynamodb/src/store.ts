@@ -1,4 +1,4 @@
-import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
   CONTENT_STATUSES,
@@ -30,6 +30,7 @@ import {
   decodeCursor,
   encodeCursor,
   itemKey,
+  workingKey,
   slugKey,
   statusPartition,
   statusSortKey,
@@ -44,6 +45,15 @@ import {
   snapshotSteps,
   versionAt,
 } from './history.js';
+import {
+  WORKING,
+  changesOf,
+  liveAs,
+  readWorking,
+  storable,
+  workingDelete,
+  workingRecord,
+} from './working.js';
 import { mergedPage, statusesOf } from './lists.js';
 import {
   REF_VERSION,
@@ -239,6 +249,22 @@ export interface ListPage<T> {
   cursor?: string;
 }
 
+/**
+ * Changes for an item, as `update` takes them, with `null` for a field to
+ * clear: a working copy is stored, and stored values can't be `undefined`.
+ */
+export type WorkingChanges<C> = { [K in keyof C]?: Exclude<C[K], undefined> | null };
+
+/** Changes saved apart from an item until applied: see {@link ItemRepository.saveWorking}. */
+export interface WorkingCopy<C> {
+  changes: WorkingChanges<C>;
+  /** The item's revision the changes were made from: applying needs the item still at it. */
+  baseRev: number;
+  savedAt: string;
+  /** Who saved it, as the caller names them (an author id, say). */
+  savedBy: string;
+}
+
 /** One kept version of an item, without its body: `historyAt` reads it in full. */
 export interface HistoryEntry {
   rev: number;
@@ -308,6 +334,36 @@ export interface ItemRepository<T, N, C> {
    * that version is gone.
    */
   restore(id: string, rev: number, from: number, now: string): Promise<StoreResult<Stored<T>>>;
+  /**
+   * The item's working copy, if it has one: changes saved apart from the item,
+   * which stays as it is until they are applied. Strongly consistent.
+   */
+  getWorking(id: string): Promise<WorkingCopy<C> | undefined>;
+  /**
+   * Saves the item's working copy, replacing the one there: one per item,
+   * shared by everyone editing it, and the newest save wins. `rev` is the
+   * item's revision the changes were made from; a save is kept even when the
+   * item has moved on since, so no work is lost, and applying it is then a
+   * `conflict`. The changes aren't checked until applied. `not_found` when the
+   * item isn't there.
+   */
+  saveWorking(
+    id: string,
+    rev: number,
+    changes: WorkingChanges<C>,
+    savedBy: string,
+    now: string
+  ): Promise<StoreResult<WorkingCopy<C>>>;
+  /** Drops the item's working copy, if there is one. */
+  discardWorking(id: string): Promise<StoreResult<null>>;
+  /**
+   * Applies the working copy to the item at `rev`, as an `update` with its
+   * changes (the same checks, and the version it replaces kept), and drops the
+   * copy, in one write. `conflict` when the item isn't at `rev`, the copy was
+   * made from another revision, or a newer save of it landed meanwhile;
+   * `not_found` when the item or its working copy isn't there.
+   */
+  applyWorking(id: string, rev: number, now: string): Promise<StoreResult<Stored<T>>>;
   /**
    * One status's items from the index: newest first, except `scheduled`, which
    * lists the soonest first. Index reads are eventually consistent, so a write
@@ -455,6 +511,7 @@ export const RESERVED_KEY_NAMES: ReadonlySet<string> = new Set([
   TOKEN,
   REMOVED,
   KEPT,
+  WORKING,
 ]);
 
 /**
@@ -665,7 +722,9 @@ function repository<T extends Item, N extends object, C extends object>(
   async function rewrite(
     found: Stored<T> & Meta,
     base: Record<string, unknown>,
-    now: string
+    now: string,
+    /** More writes for the same transaction, such as dropping the working copy. */
+    extra: Step[] = []
   ): Promise<StoreResult<Stored<T>>> {
     const { item: before, rev, token } = found;
     const { id } = before;
@@ -683,7 +742,7 @@ function repository<T extends Item, N extends object, C extends object>(
 
     const from = claimKey(before);
     const to = claimKey(item);
-    if (from.pk === to.pk) return save(before, item, rev, meta, history.steps);
+    if (from.pk === to.pk) return save(before, item, rev, meta, [...history.steps, ...extra]);
     // The old claim stays, retired, so the old slug redirects to the item. The
     // revision check covers it: at rev, it is this item's live claim.
     return save(before, item, rev, meta, [
@@ -698,6 +757,7 @@ function repository<T extends Item, N extends object, C extends object>(
         onFail: 'slug_taken',
       },
       ...history.steps,
+      ...extra,
     ]);
   }
 
@@ -837,6 +897,64 @@ function repository<T extends Item, N extends object, C extends object>(
       return rewrite(found.value, version.item as Record<string, unknown>, now);
     },
 
+    async getWorking(id) {
+      const rec = await fetch(id);
+      if (rec === undefined) return undefined;
+      const read = await readWorking(ctx, kind, id, tokenOf(rec));
+      return read?.copy;
+    },
+
+    async saveWorking(id, rev, changes, savedBy, now) {
+      const rec = await fetch(id);
+      if (rec === undefined) return fail('not_found');
+      const token = tokenOf(rec);
+      const copy: WorkingCopy<C> = {
+        changes: storable(changes) as WorkingChanges<C>,
+        baseRev: rev,
+        savedAt: utc(now),
+        savedBy,
+      };
+      // Checked against the item in the same write, so a copy never outlives a remove.
+      const written = await transact(client, [
+        {
+          write: {
+            ConditionCheck: {
+              TableName: table,
+              Key: keyOf(itemKey(prefix, kind, id)),
+              ...liveAs(names, token),
+            },
+          },
+          onFail: 'not_found',
+        },
+        {
+          write: {
+            Put: { TableName: table, Item: workingRecord(ctx, kind, id, copy, token) },
+          },
+          onFail: 'conflict',
+        },
+      ]);
+      return written.ok ? { ok: true, value: copy } : written;
+    },
+
+    async discardWorking(id) {
+      await client.send(
+        new DeleteCommand({ TableName: table, Key: keyOf(workingKey(prefix, kind, id)) })
+      );
+      return { ok: true, value: null };
+    },
+
+    async applyWorking(id, rev, now) {
+      const found = await current(id, rev);
+      if (!found.ok) return found;
+      const read = await readWorking(ctx, kind, id, found.value.token);
+      if (read === undefined) return fail('not_found');
+      if (read.copy.baseRev !== rev) return fail('conflict');
+      const changes = changesOf(read.copy.changes);
+      return rewrite(found.value, { ...found.value.item, ...changes }, now, [
+        workingDelete(ctx, kind, id, read.save),
+      ]);
+    },
+
     async act(id, rev, action, actor, now) {
       const found = await current(id, rev);
       if (!found.ok) return found;
@@ -867,6 +985,7 @@ function repository<T extends Item, N extends object, C extends object>(
         },
         ...linked(found.value.item, undefined),
         ...historyDeletes(ctx, kind, id, found.value.kept),
+        workingDelete(ctx, kind, id),
       ]);
     },
 

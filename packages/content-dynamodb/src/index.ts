@@ -8,6 +8,8 @@ export type {
   FieldsSchemas,
   HistoryEntry,
   HistoryPage,
+  WorkingChanges,
+  WorkingCopy,
   Issue,
   ItemRepository,
   ListOptions,
