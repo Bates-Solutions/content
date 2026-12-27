@@ -472,6 +472,48 @@ describe.skipIf(endpoint === undefined)('article term memberships (DynamoDB Loca
       expect(transactionItems(sent)).toHaveLength(96);
     });
 
+    it('applies a working copy that swaps every term within 100 items', async () => {
+      const prefix = `members${String(++n)}`;
+      const { s, after } = await atTheCaps(prefix);
+      expect((await s.articles.update('a1', 2, { title: 'Edited' }, T1)).ok).toBe(true);
+      const saved = await s.articles.saveWorking('a1', 3, { ...after, slug: 'moved' }, 'au-1', T1);
+      expect(saved.ok).toBe(true);
+      const { store: watched, sent } = recording(prefix, 1);
+      expect((await watched.articles.applyWorking('a1', 3, T2)).ok).toBe(true);
+      // The largest update, and the working copy's delete.
+      expect(transactionItems(sent)).toHaveLength(96);
+    });
+
+    it('applies a working copy within 100 items while a lowered keep catches up', async () => {
+      const prefix = `members${String(++n)}`;
+      const { s, after } = await atTheCaps(prefix);
+      expect((await s.articles.update('a1', 2, { title: 'One' }, T1)).ok).toBe(true);
+      expect((await s.articles.update('a1', 3, { title: 'Two' }, T1)).ok).toBe(true);
+      const saved = await s.articles.saveWorking('a1', 4, { ...after, slug: 'moved' }, 'au-1', T1);
+      expect(saved.ok).toBe(true);
+      const { store: watched, sent } = recording(prefix, 1);
+      expect((await watched.articles.applyWorking('a1', 4, T2)).ok).toBe(true);
+      expect(transactionItems(sent)).toHaveLength(97);
+    });
+
+    it('removes an article at the caps with the most history in one transaction', async () => {
+      const prefix = `members${String(++n)}`;
+      const { s } = await atTheCaps(prefix);
+      const keeping = recording(prefix, 50).store;
+      for (let rev = 2; rev < 52; rev++) {
+        expect(
+          (await keeping.articles.update('a1', rev, { title: `Edit ${String(rev)}` }, T1)).ok
+        ).toBe(true);
+      }
+      expect((await s.articles.saveWorking('a1', 52, { title: 'Draft' }, 'au-1', T1)).ok).toBe(
+        true
+      );
+      const { store: watched, sent } = recording(prefix, 50);
+      expect((await watched.articles.remove('a1', 52)).ok).toBe(true);
+      // The tombstone, the slug claim, 30 memberships, 50 kept versions and the working copy.
+      expect(transactionItems(sent)).toHaveLength(83);
+    });
+
     it('writes no memberships when an edit leaves them as they were', async () => {
       const prefix = `members${String(++n)}`;
       const s = await store(prefix);
