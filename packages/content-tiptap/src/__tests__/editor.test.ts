@@ -131,6 +131,15 @@ describe('contentExtensions with tables', () => {
     expect(renderBody(json(open(body)))).toBe(renderBody(body));
   });
 
+  it('leaves a stored column width out of editorContent, as the renderer does', () => {
+    const body = doc(table([td('a', { colwidth: [80] }), td('b', { colwidth: null })]));
+    const cells = (editorContent(body) as Body).content[0]?.content?.[0]?.content;
+    expect(cells?.map((c) => c.attrs?.['colwidth'])).toEqual([null, null]);
+    const e = open(body);
+    expect(e.getHTML()).not.toContain('80');
+    expect(json(e).content[0]?.content?.[0]?.content?.[0]?.attrs?.['colwidth']).toBeNull();
+  });
+
   it('passes a table with good spans to the editor unchanged', () => {
     expect(editorContent(TABLE)).toBe(TABLE);
   });

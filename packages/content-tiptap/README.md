@@ -349,7 +349,8 @@ The renderer writes what TipTap writes, less the `<colgroup>` and the width styl
 with your page's CSS. A cell's `colspan` and `rowspan` are written when they are a whole number
 above 1, and capped at 100. Column widths and cell alignment are not kept: the editor reads no
 width, `text-align` or `align` from a paste and shows none, as the renderer writes no inline styles.
-A `colwidth` already stored in a body is kept but not written.
+A `colwidth` already stored in a body isn't written, and `editorContent` leaves it out, so the editor
+shows none and drops it on the next save.
 
 In the editor, use TipTap's table commands from your toolbar: `insertTable({ rows, cols,
 withHeaderRow })`, `addRowAfter`, `addColumnAfter`, `deleteRow`, `mergeCells`, `splitCell`,
@@ -508,7 +509,7 @@ Each warning has the element's `tag`, a `reason`, the refused `url` where there 
 | `embed`        | An iframe dropped because no embed provider takes its URL                                                                                                                                                                                                                                                                     |
 | `switched-off` | A video or iframe dropped because `video` or `embeds` is `false`                                                                                                                                                                                                                                                              |
 | `formatting`   | Formatting lost where the body can't carry it: any mark around or inside inline code (`<a><code>fn()</code></a>`), and a link around an image, media block or code block, or inside a figure caption or code block. Bold or italics there are dropped without a warning. Also a table `<caption>`, moved out before its table |
-| `table`        | A table flattened to paragraphs, because it sits in another table's cell or `tables` is `false`: its text is kept, its rows and columns lost                                                                                                                                                                                  |
+| `table`        | A table flattened, because it sits in another table's cell or `tables` is `false` (to paragraphs), or in a `<pre>` or figure caption (to its text): its text is kept, its rows and columns lost                                                                                                                               |
 | `unsupported`  | Another element with no counterpart, such as `sup` or `dl`: its text is kept, its markup lost                                                                                                                                                                                                                                 |
 
 HTML `renderBody` wrote for a body the editor made reads back with no warnings, and renders the same.

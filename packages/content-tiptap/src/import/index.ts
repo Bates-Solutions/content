@@ -39,7 +39,8 @@ const DOCUMENT = /^\s*(?:<!doctype\b|<html\b)/i;
  * What it can't keep is listed in `warnings`: scripts, styles and forms
  * (removed with their content), images and videos with refused URLs, iframes
  * no embed provider takes, table captions (moved out before the table), tables
- * inside a table cell or with `tables: false` (flattened to paragraphs) and
+ * inside a table cell or with `tables: false` (flattened to paragraphs), tables
+ * in a `<pre>` or figure caption (flattened to their text) and
  * other elements with no counterpart (text kept, markup lost). Inline styles, classes and ids
  * are dropped without a warning, as are layout wrappers such as `div`.
  *

@@ -103,6 +103,7 @@ const SILENT = new Set([
 
 /** `Node.ELEMENT_NODE`, spelled out: Node has no DOM globals. */
 const ELEMENT_NODE = 1;
+const TEXT_NODE = 3;
 
 type Rule = { type: NodeType | MarkType; rule: TagParseRule };
 
@@ -344,8 +345,9 @@ export function prepare(
           }
           // A list item starts with a paragraph: without one, the parse would
           // move the table, and what follows it, out of the list.
-          if (element.parentElement !== null && tagOf(element.parentElement) === 'li') {
-            if (startsItem(element)) element.before(element.ownerDocument.createElement('p'));
+          const item = element.parentElement?.closest('li');
+          if (item && startsItem(item, element)) {
+            item.prepend(element.ownerDocument.createElement('p'));
           }
         }
         if (type instanceof MarkType) {
@@ -395,12 +397,8 @@ export function prepare(
               continue;
             }
             if (!element.contains(inner)) continue;
-            const innerReading = reading(rules, inner as HTMLElement);
-            if (
-              typeof innerReading === 'object' &&
-              !(innerReading.type instanceof MarkType) &&
-              innerReading.type.spec['tableRole'] === 'table'
-            ) {
+            // Tables on or off, one here can only keep its text.
+            if (innerTag === 'table') {
               found.push({
                 order: place,
                 warning: warning(
@@ -412,6 +410,7 @@ export function prepare(
               flattened(inner as HTMLElement, 'span');
               continue;
             }
+            const innerReading = reading(rules, inner as HTMLElement);
             if (
               typeof innerReading === 'object' &&
               innerReading.type instanceof MarkType &&
@@ -460,12 +459,26 @@ function renamed(element: Element, tag: 'div' | 'span' = 'div'): HTMLElement {
 }
 
 /** Whether nothing but white space comes before the element in its parent. */
-function startsItem(element: Element): boolean {
-  for (let node = element.previousSibling; node !== null; node = node.previousSibling) {
-    if (node.nodeType === ELEMENT_NODE || (node.textContent ?? '').trim() !== '') return false;
-  }
-  return true;
+function startsItem(item: Element, table: Element): boolean {
+  // 'table' when the walk reaches it first, 'shown' when text or an image does.
+  const first = (node: Node): 'table' | 'shown' | undefined => {
+    for (let child = node.firstChild; child !== null; child = child.nextSibling) {
+      if (child === table) return 'table';
+      if (child.nodeType === ELEMENT_NODE) {
+        if (SHOWN.has(tagOf(child as Element))) return 'shown';
+        const inner = first(child);
+        if (inner !== undefined) return inner;
+      } else if (child.nodeType === TEXT_NODE && (child.textContent ?? '').trim() !== '') {
+        return 'shown';
+      }
+    }
+    return undefined;
+  };
+  return first(item) === 'table';
 }
+
+/** Inline elements that show without any text: one before a table starts the item's paragraph. */
+const SHOWN = new Set(['img', 'br']);
 
 /** Table parts a flattened table turns into plain `div`s, tables inside it included. */
 const TABLE_PARTS = 'table, thead, tbody, tfoot, tr, td, th, caption';

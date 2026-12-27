@@ -72,12 +72,11 @@ describe('deliberate differences', () => {
     expect(tiptap(body)).toBe(`<div data-dropped="${type}"></div>`);
   });
 
-  it('writes no stored column width; TipTap writes it on the cell and the col', () => {
+  it('writes no stored column width, nor does the editor', () => {
     const body = doc(table([td('a', { colwidth: [120] })]));
-    expect(renderBody(body)).toBe('<table><tbody><tr><td><p>a</p></td></tr></tbody></table>');
+    expect(ours(body)).toBe('<table><tbody><tr><td><p>a</p></td></tr></tbody></table>');
     const html = generateHTML(editorContent(body), contentExtensions());
-    expect(html).toContain('colwidth="120"');
-    expect(html).toContain('width: 120px');
+    expect(html).not.toContain('120');
   });
 
   it('writes no stored cell alignment, nor does the editor', () => {

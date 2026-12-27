@@ -383,20 +383,24 @@ describe('htmlToBody', () => {
     }
   });
 
-  it('flattens a table inside a code block to its text, with a warning', () => {
-    const { body, warnings } = convert(
-      '<pre><code>before<table><caption>c</caption><tr><td>x</td><td>y<table><tr><td>z</td></tr></table></td></tr><tr></tr></table>after</code></pre>'
-    );
-    expect(body.content.map((n) => n.type)).toEqual(['codeBlock']);
-    expect(renderBody(body)).toBe('<pre><code>beforecxyzafter</code></pre>');
-    expect(warnings).toEqual([
-      {
-        tag: 'table',
-        reason: 'table',
-        message: 'Table inside the <pre> flattened to its text: it holds plain text.',
-      },
-    ]);
-  });
+  it.each([{}, { tables: false }])(
+    'flattens a table inside a code block to its text, with a warning (%o)',
+    (options) => {
+      const { body, warnings } = convert(
+        '<pre><code>before<table><caption>c</caption><tr><td>x</td><td>y<table><tr><td>z</td></tr></table></td></tr><tr></tr></table>after</code></pre>',
+        options
+      );
+      expect(body.content.map((n) => n.type)).toEqual(['codeBlock']);
+      expect(renderBody(body)).toBe('<pre><code>beforecxyzafter</code></pre>');
+      expect(warnings).toEqual([
+        {
+          tag: 'table',
+          reason: 'table',
+          message: 'Table inside the <pre> flattened to its text: it holds plain text.',
+        },
+      ]);
+    }
+  );
 
   it('keeps a table that starts a list item in the item', () => {
     const { body, warnings } = convert(
@@ -407,6 +411,29 @@ describe('htmlToBody', () => {
         '<li><p>y</p></li></ul>'
     );
     expect(warnings).toEqual([]);
+  });
+
+  it.each([
+    ['inside a wrapper', '<div><table><tr><td>t</td></tr></table></div>'],
+    [
+      'a WordPress figure',
+      '<figure class="wp-block-table"><table><tr><td>t</td></tr></table></figure>',
+    ],
+    ['after a comment', '<!-- c --><table><tr><td>t</td></tr></table>'],
+    ['after an empty anchor', '<a id="t"></a><table><tr><td>t</td></tr></table>'],
+  ])('keeps a table %s at the start of a list item in the item', (_, start) => {
+    const { body } = convert(`<ul><li>${start}x</li><li>y</li></ul>`);
+    expect(renderBody(body)).toBe(
+      '<ul><li><p></p><table><tbody><tr><td><p>t</p></td></tr></tbody></table><p>x</p></li>' +
+        '<li><p>y</p></li></ul>'
+    );
+  });
+
+  it('adds no paragraph before a table that follows text in a wrapper', () => {
+    const { body } = convert('<ul><li><div>x<table><tr><td>t</td></tr></table></div></li></ul>');
+    expect(renderBody(body)).toBe(
+      '<ul><li><p>x</p><table><tbody><tr><td><p>t</p></td></tr></tbody></table></li></ul>'
+    );
   });
 
   it('keeps no pasted column width', () => {
