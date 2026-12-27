@@ -257,13 +257,124 @@ describe('htmlToBody', () => {
     ]);
   });
 
-  it('flattens a table to paragraphs, with one warning', () => {
+  it('keeps a table, its row groups read as one run of rows in order', () => {
     const { body, warnings } = convert(
-      '<table><caption>T</caption><thead><tr><th>h</th></tr></thead><tbody><tr><td><p>a</p></td><td>b <a href="https://x.test">l</a></td></tr></tbody></table>'
+      '<table><thead><tr><th>h1</th><th>h2</th></tr></thead>' +
+        '<tbody><tr><td><p>a</p></td><td>b <a href="https://x.test">l</a></td></tr></tbody>' +
+        '<tfoot><tr><td colspan="2">f</td></tr></tfoot></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><th><p>h1</p></th><th><p>h2</p></th></tr>' +
+        '<tr><td><p>a</p></td><td><p>b <a href="https://x.test" rel="noopener noreferrer">l</a></p></td></tr>' +
+        '<tr><td colspan="2"><p>f</p></td></tr></tbody></table>'
+    );
+    expect(body.content[0]?.content?.[0]?.content?.map((c) => c.type)).toEqual([
+      'tableHeader',
+      'tableHeader',
+    ]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('keeps merged cells, blocks and images in cells, and ragged rows', () => {
+    const { body, warnings } = convert(
+      '<table><tr><td rowspan="2"><img src="https://cdn.test/a.png"></td><td><ul><li>i</li></ul></td></tr>' +
+        '<tr><td><h2>h</h2>text</td><td>extra</td></tr><tr><td>short</td></tr></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><td rowspan="2"><img src="https://cdn.test/a.png" loading="lazy"></td>' +
+        '<td><ul><li><p>i</p></li></ul></td></tr>' +
+        '<tr><td><h2>h</h2><p>text</p></td><td><p>extra</p></td></tr>' +
+        '<tr><td><p>short</p></td></tr></tbody></table>'
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('caps spans and drops widths, alignment and styles, with no warning', () => {
+    const { body, warnings } = convert(
+      '<table style="width:100%" border="1" class="t"><colgroup><col width="80"></colgroup>' +
+        '<tr><td style="text-align:right" align="right" width="50%" colspan="500">a</td></tr></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><td colspan="100"><p>a</p></td></tr></tbody></table>'
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('moves a caption out before the table, with a warning', () => {
+    const { body, warnings } = convert(
+      '<table><caption>Results <b>2024</b></caption><tr><td>a</td></tr></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<p>Results <strong>2024</strong></p><table><tbody><tr><td><p>a</p></td></tr></tbody></table>'
+    );
+    expect(warnings).toEqual([
+      {
+        tag: 'caption',
+        reason: 'formatting',
+        message: 'Table caption moved out of the table, as a paragraph before it.',
+      },
+    ]);
+  });
+
+  it('flattens a table inside a cell to paragraphs, with one warning', () => {
+    const { body, warnings } = convert(
+      '<table><tr><td>a<table><caption>c</caption><colgroup><col></colgroup>' +
+        '<tr><td>x</td><td>y<table><tr><td>z</td></tr></table></td></tr></table></td><td>b</td></tr></table>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><td><p>a</p><p>c</p><p>x</p><p>y</p><p>z</p></td><td><p>b</p></td></tr></tbody></table>'
+    );
+    expect(warnings).toEqual([
+      {
+        tag: 'table',
+        reason: 'table',
+        message: "Table inside a table cell flattened to paragraphs: a cell can't hold a table.",
+      },
+    ]);
+  });
+
+  it('drops a table or row with no cells, with no warning', () => {
+    const { body, warnings } = convert(
+      '<table></table><table><tr></tr></table><table><tr></tr><tr><td>a</td></tr></table><p>z</p>'
+    );
+    expect(renderBody(body)).toBe(
+      '<table><tbody><tr><td><p>a</p></td></tr></tbody></table><p>z</p>'
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it("keeps a table in a quote or after a list item's text", () => {
+    const { body } = convert(
+      '<blockquote><table><tr><td>q</td></tr></table></blockquote>' +
+        '<ul><li>x<table><tr><td>t</td></tr></table></li></ul>'
+    );
+    expect(renderBody(body)).toBe(
+      '<blockquote><table><tbody><tr><td><p>q</p></td></tr></tbody></table></blockquote>' +
+        '<ul><li><p>x</p><table><tbody><tr><td><p>t</p></td></tr></tbody></table></li></ul>'
+    );
+  });
+
+  it('flattens tables to paragraphs with tables off, with one warning each', () => {
+    const { body, warnings } = convert(
+      '<table><caption>T</caption><thead><tr><th>h</th></tr></thead><tbody><tr><td><p>a</p></td><td>b <a href="https://x.test">l</a></td></tr></tbody></table>',
+      { tables: false }
     );
     expect(body.content.every((n) => n.type === 'paragraph')).toBe(true);
     expect(JSON.stringify(body)).toContain('https://x.test');
-    expect(reasons(warnings)).toEqual(['table:table']);
+    expect(warnings).toEqual([
+      {
+        tag: 'table',
+        reason: 'table',
+        message: 'Table flattened to paragraphs: tables are switched off.',
+      },
+    ]);
+  });
+
+  it('returns a table body parseBody accepts and the editor opens unchanged', () => {
+    const { body } = convert(
+      '<table><tr><th colspan="2">h</th></tr><tr><td>a</td><td>b</td></tr></table>'
+    );
+    expect(parseBody(body)).toEqual(body);
   });
 
   it('drops styles, classes and layout wrappers without a warning', () => {
@@ -583,14 +694,11 @@ describe('htmlToBody', () => {
  */
 describe('renderBody output reads back', () => {
   // Inline code takes no other mark in the editor, so it can't make that body; the
-  // test above shows what an import does with one. Import flattens tables for now.
-  it.each(CORPUS.filter(([label]) => label !== 'every mark at once' && !label.startsWith('table')))(
-    '%s',
-    (_label, body) => {
-      const html = renderBody(body);
-      const imported = convert(html);
-      expect(imported.warnings).toEqual([]);
-      expect(renderBody(imported.body)).toBe(html);
-    }
-  );
+  // test above shows what an import does with one.
+  it.each(CORPUS.filter(([label]) => label !== 'every mark at once'))('%s', (_label, body) => {
+    const html = renderBody(body);
+    const imported = convert(html);
+    expect(imported.warnings).toEqual([]);
+    expect(renderBody(imported.body)).toBe(html);
+  });
 });

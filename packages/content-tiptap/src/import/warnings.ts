@@ -17,7 +17,10 @@ export type ImportWarningReason =
    * figure caption or code block, which hold plain text.
    */
   | 'formatting'
-  /** A table, flattened: its text is kept as paragraphs, its rows and columns lost. */
+  /**
+   * A table flattened, because tables are switched off or it sits in another
+   * table's cell: its text is kept as paragraphs, its rows and columns lost.
+   */
   | 'table'
   /** An element with no counterpart in the body: its text is kept, its markup lost. */
   | 'unsupported';
@@ -64,7 +67,8 @@ const METADATA = new Set(['head', 'title', 'meta', 'link', 'base']);
 /**
  * Wrappers whose loss changes nothing a reader sees once the body is rendered
  * by the site: layout containers, a figure's parts read on their own, a
- * picture's alternative sources, and a table's parts (the table itself warns).
+ * picture's alternative sources, and a table's row groups and columns (a
+ * flattened table warns once, for the whole table).
  */
 const SILENT = new Set([
   'html',
@@ -236,7 +240,7 @@ function refused(
     }
     case 'table':
       return [
-        warning(tag, 'table', "Table flattened to paragraphs: tables aren't supported."),
+        warning(tag, 'table', 'Table flattened to paragraphs: tables are switched off.'),
         true,
       ];
     default:
@@ -302,6 +306,41 @@ export function prepare(
       }
       if (typeof how === 'object') {
         const { type } = how;
+        if (!(type instanceof MarkType) && type.spec['tableRole'] === 'table') {
+          if (element.parentElement?.closest('table')) {
+            found.push({
+              order: place,
+              warning: warning(
+                tag,
+                'table',
+                "Table inside a table cell flattened to paragraphs: a cell can't hold a table."
+              ),
+            });
+            visit(flattened(element), marks);
+            continue;
+          }
+          for (const caption of [...element.children].filter((c) => tagOf(c) === 'caption')) {
+            found.push({
+              order: place,
+              warning: warning(
+                'caption',
+                'formatting',
+                'Table caption moved out of the table, as a paragraph before it.'
+              ),
+            });
+            const moved = renamed(caption);
+            element.before(moved);
+            visit(moved, marks);
+          }
+          // A row with no cells, or a table with none, shows nothing: it goes.
+          for (const row of [...element.querySelectorAll('tr')]) {
+            if (row.querySelector('td, th') === null) row.remove();
+          }
+          if (element.querySelector('td, th') === null) {
+            element.remove();
+            continue;
+          }
+        }
         if (type instanceof MarkType) {
           const mark: ActiveMark = { type, element, order: place };
           for (const outer of marks) {
@@ -385,6 +424,26 @@ interface ActiveMark {
 }
 
 const tagOf = (element: Element): string => element.tagName.toLowerCase();
+
+/** The element replaced by a `div` holding its content, which the parse reads as paragraphs. */
+function renamed(element: Element): HTMLElement {
+  const div = element.ownerDocument.createElement('div');
+  div.append(...element.childNodes);
+  element.replaceWith(div);
+  return div;
+}
+
+/** Table parts a flattened table turns into plain `div`s, tables inside it included. */
+const TABLE_PARTS = 'table, thead, tbody, tfoot, tr, td, th, caption';
+
+/** A table turned into `div`s, one per row and cell, with its columns removed. */
+function flattened(table: HTMLElement): HTMLElement {
+  for (const column of [...table.querySelectorAll('colgroup, col')]) column.remove();
+  const parts = [...table.querySelectorAll(TABLE_PARTS)];
+  const div = renamed(table);
+  for (const part of parts) renamed(part);
+  return div;
+}
 
 function cantCombine(loser: Element, winner: Element): string {
   return `<${tagOf(loser)}> lost: it can't be combined with the <${tagOf(winner)}> it is in or around. Its text is kept.`;

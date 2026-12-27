@@ -357,7 +357,7 @@ withHeaderRow })`, `addRowAfter`, `addColumnAfter`, `deleteRow`, `mergeCells`, `
 off the way `figure: false` turns figures off: a pasted table comes in as its text, and a stored one
 still opens and renders.
 
-`htmlToBody` still flattens tables to paragraphs, with a warning.
+`htmlToBody` keeps tables too: see [Importing HTML](#importing-html).
 
 ## Safety
 
@@ -478,29 +478,38 @@ script, install a server-side DOM such as `happy-dom` (`npm install --save-dev h
 its `DOMParser`, set up as above so the old HTML can't run or fetch anything; close its window when
 you're done. In a browser, pass `new DOMParser()`, whose documents never run or load anything.
 
-Pass the same `headings`, `figure`, `video`, `embeds` and `extra` options as your editor and
+Pass the same `headings`, `figure`, `video`, `embeds`, `tables` and `extra` options as your editor and
 renderer, so the import accepts the same blocks. A whole document (`<!DOCTYPE html>` or `<html>`)
 is read from its `<body>`; anything else is read as a fragment.
 
 What it keeps: paragraphs, headings (moved into the heading range), lists, quotes, code blocks,
 rules, line breaks, bold, italic, strike, underline, inline code, links the renderer keeps, images
 with absolute http or https URLs, figures with one image and a caption, videos with an absolute
-https URL (from `src` or the first https `<source>`), and iframes an embed provider takes, as embed
-blocks. Inline styles, classes, ids and layout wrappers (`div`, `span`, `section` and the like) are
-dropped with no warning.
+https URL (from `src` or the first https `<source>`), iframes an embed provider takes, as embed
+blocks, and tables. Inline styles, classes, ids and layout wrappers (`div`, `span`, `section` and the
+like) are dropped with no warning.
+
+Tables keep their rows and cells. The rows of `<thead>`, `<tbody>` and `<tfoot>` become one run of
+rows in document order, `<th>` cells stay header cells, and inline text in a cell is wrapped in a
+paragraph. `colspan` and `rowspan` are kept, capped at 100; widths, alignment and styles are dropped
+with no warning, as are rows and tables with no cells. A `<caption>` moves out of the table as a
+paragraph before it, and a table inside a cell is flattened to paragraphs; each warns. A table that is
+the first thing in a list item is moved out after the list, as a list item starts with a paragraph:
+the editor does the same with a paste. With `tables: false`, every table is flattened to paragraphs,
+with a warning.
 
 Each warning has the element's `tag`, a `reason`, the refused `url` where there is one, and a
 `message` for a migration report. You decide whether a warning stops a post's import.
 
-| `reason`       | What happened                                                                                                                                                                                                                                                           |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `removed`      | A `script`, `style`, `noscript`, `template`, `form` (and its controls), `object`, `embed`, `svg`, `canvas`, `audio` or `map`, removed with its content                                                                                                                  |
-| `url`          | A link kept as text, or an image or video dropped, because the renderer refuses its URL                                                                                                                                                                                 |
-| `embed`        | An iframe dropped because no embed provider takes its URL                                                                                                                                                                                                               |
-| `switched-off` | A video or iframe dropped because `video` or `embeds` is `false`                                                                                                                                                                                                        |
-| `formatting`   | Formatting lost where the body can't carry it: any mark around or inside inline code (`<a><code>fn()</code></a>`), and a link around an image, media block or code block, or inside a figure caption or code block. Bold or italics there are dropped without a warning |
-| `table`        | A table, flattened to paragraphs: its text is kept, its rows and columns lost                                                                                                                                                                                           |
-| `unsupported`  | Another element with no counterpart, such as `sup` or `dl`: its text is kept, its markup lost                                                                                                                                                                           |
+| `reason`       | What happened                                                                                                                                                                                                                                                                                                                                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `removed`      | A `script`, `style`, `noscript`, `template`, `form` (and its controls), `object`, `embed`, `svg`, `canvas`, `audio` or `map`, removed with its content                                                                                                                                                                                                                              |
+| `url`          | A link kept as text, or an image or video dropped, because the renderer refuses its URL                                                                                                                                                                                                                                                                                             |
+| `embed`        | An iframe dropped because no embed provider takes its URL                                                                                                                                                                                                                                                                                                                           |
+| `switched-off` | A video or iframe dropped because `video` or `embeds` is `false`                                                                                                                                                                                                                                                                                                                    |
+| `formatting`   | Formatting lost where the body can't carry it: any mark around or inside inline code (`<a><code>fn()</code></a>`), and a link around an image, media block or code block, or inside a figure caption or code block. Bold or italics there are dropped without a warning. Also a table `<caption>`, moved out before its table. Also a table `<caption>`, moved out before its table |
+| `table`        | A table flattened to paragraphs, because it sits in another table's cell or `tables` is `false`: its text is kept, its rows and columns lost                                                                                                                                                                                                                                        |
+| `unsupported`  | Another element with no counterpart, such as `sup` or `dl`: its text is kept, its markup lost                                                                                                                                                                                                                                                                                       |
 
 HTML `renderBody` wrote for a body the editor made reads back with no warnings, and renders the same.
 

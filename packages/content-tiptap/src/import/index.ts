@@ -15,10 +15,7 @@ export interface HtmlParser {
   parseFromString(source: string, type: 'text/html'): { body: unknown };
 }
 
-export interface HtmlToBodyOptions extends Omit<
-  ContentExtensionsOptions,
-  'placeholder' | 'tables'
-> {
+export interface HtmlToBodyOptions extends Omit<ContentExtensionsOptions, 'placeholder'> {
   /** Parses the HTML. The caller owns it, so close a server-side DOM's window when done. */
   parser: HtmlParser;
 }
@@ -41,8 +38,9 @@ const DOCUMENT = /^\s*(?:<!doctype\b|<html\b)/i;
  *
  * What it can't keep is listed in `warnings`: scripts, styles and forms
  * (removed with their content), images and videos with refused URLs, iframes
- * no embed provider takes, tables (flattened to paragraphs) and other elements
- * with no counterpart (text kept, markup lost). Inline styles, classes and ids
+ * no embed provider takes, table captions (moved out before the table), tables
+ * inside a table cell or with `tables: false` (flattened to paragraphs) and
+ * other elements with no counterpart (text kept, markup lost). Inline styles, classes and ids
  * are dropped without a warning, as are layout wrappers such as `div`.
  *
  * Throws a `TypeError` when the parser returns no body, or when the result is
@@ -51,8 +49,7 @@ const DOCUMENT = /^\s*(?:<!doctype\b|<html\b)/i;
  */
 export function htmlToBody(html: string, options: HtmlToBodyOptions): ImportedBody {
   const { parser, ...extensionOptions } = options;
-  // Tables are flattened for now: reading them is still to come.
-  const schema = getSchema(contentExtensions({ ...extensionOptions, tables: false }));
+  const schema = getSchema(contentExtensions(extensionOptions));
   const source = DOCUMENT.test(html) ? html : `<!DOCTYPE html><html><body>${html}</body></html>`;
   const root = parser.parseFromString(source, 'text/html').body;
   if (typeof root !== 'object' || root === null) {
