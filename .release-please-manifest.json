@@ -4,6 +4,6 @@
   "packages/content-indexnow": "0.1.2",
   "packages/content-lambda": "0.1.7",
   "packages/content-seo": "0.3.6",
-  "packages/content-tiptap": "0.2.5",
+  "packages/content-tiptap": "0.3.0",
   "terraform/content-table": "0.1.0"
 }
