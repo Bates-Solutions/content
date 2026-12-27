@@ -177,7 +177,9 @@ or another server. CORS is left to API Gateway.
   stale; `savedBy` is the actor's author id. Saving, dropping and applying need the right to edit
   the item. Applying is a content change like `PATCH`: the body's `rev` (or `If-Match`, with no
   body needed) is the item's current revision, a copy made from another one is 409, and it is
-  refused as a `PATCH` would be. A refused apply keeps the copy.
+  refused as a `PATCH` would be. A refused apply keeps the copy. Applying when there is no copy, as
+  when another editor applied or dropped it first, is 404 like a missing item; `GET` the item to
+  tell them apart.
 - **Events.** `publish` fires `published`; `unpublish`, or `archive` from published, fires
   `unpublished`. A change to a published item (an update, a restore or an applied working copy) fires `published`, or `urlChanged` with the old URL
   when its slug (or a page's parent) changed and both `urlFor` and a `urlChanged` handler are given.

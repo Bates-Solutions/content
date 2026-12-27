@@ -374,7 +374,9 @@ await store.articles.discardWorking('a1');
   they move the item's revision, so a copy made before them applies as a `conflict`: read it,
   then save it again from the new revision. `remove` deletes it, and an item created again under
   the same id never sees the old one.
-- **Cost.** One item per copy, up to the item's size. Applying adds one delete to the update's
+- **Cost.** One item per copy, up to the item's size, rewritten whole on every save (a transaction, so
+  about twice a plain write, plus a check on the item): space autosaves out, say on a pause in
+  typing or every few seconds, rather than on every keystroke. Applying adds one delete to the update's
   transaction (96 of 100 at most, 97 while a lowered `keep` catches up), and `remove` one more
   (83 at most).
 
