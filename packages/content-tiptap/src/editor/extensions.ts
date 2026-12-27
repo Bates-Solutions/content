@@ -2,6 +2,7 @@ import type { Body, BodyNode } from '@bates-solutions/content-core';
 import {
   isMarkActive,
   mergeAttributes,
+  type Attribute,
   type Extensions,
   type JSONContent,
   type Node,
@@ -110,8 +111,11 @@ function pastedSpan(element: HTMLElement, name: string): number {
 function plainCell<T extends typeof TableCell | typeof TableHeader>(cell: T): T {
   return cell.extend({
     addAttributes() {
+      const parent: Record<string, Attribute> = this.parent?.() ?? {};
       return {
-        ...this.parent?.(),
+        ...parent,
+        // Resizing is off and the renderer writes no widths, so a pasted one isn't kept.
+        colwidth: { ...parent['colwidth'], parseHTML: () => null },
         colspan: {
           default: 1,
           parseHTML: (element: HTMLElement) => pastedSpan(element, 'colspan'),

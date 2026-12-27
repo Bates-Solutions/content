@@ -1,6 +1,7 @@
-import { Mark, Node } from '@tiptap/core';
+import { Mark, Node, getSchema } from '@tiptap/core';
 import { Window } from 'happy-dom';
 import { afterAll, describe, expect, it } from 'vitest';
+import { contentExtensions } from '../editor/extensions.js';
 import { htmlToBody, type HtmlToBodyOptions, type ImportWarning } from '../import/index.js';
 import { EMPTY_BODY, parseBody, renderBody, type EmbedProvider } from '../render/index.js';
 import { CORPUS } from './corpus.js';
@@ -370,11 +371,49 @@ describe('htmlToBody', () => {
     ]);
   });
 
-  it('returns a table body parseBody accepts and the editor opens unchanged', () => {
-    const { body } = convert(
-      '<table><tr><th colspan="2">h</th></tr><tr><td>a</td><td>b</td></tr></table>'
+  it('returns ragged and merged tables the editor schema accepts', () => {
+    const schema = getSchema(contentExtensions());
+    for (const html of [
+      '<table><tr><th colspan="2">h</th></tr><tr><td>a</td><td>b</td></tr></table>',
+      '<table><tr><td>a</td><td>b</td><td>c</td></tr><tr><td rowspan="3">d</td></tr></table>',
+    ]) {
+      expect(() => {
+        schema.nodeFromJSON(convert(html).body).check();
+      }).not.toThrow();
+    }
+  });
+
+  it('flattens a table inside a code block to its text, with a warning', () => {
+    const { body, warnings } = convert(
+      '<pre><code>before<table><caption>c</caption><tr><td>x</td><td>y<table><tr><td>z</td></tr></table></td></tr><tr></tr></table>after</code></pre>'
     );
-    expect(parseBody(body)).toEqual(body);
+    expect(body.content.map((n) => n.type)).toEqual(['codeBlock']);
+    expect(renderBody(body)).toBe('<pre><code>beforecxyzafter</code></pre>');
+    expect(warnings).toEqual([
+      {
+        tag: 'table',
+        reason: 'table',
+        message: 'Table inside the <pre> flattened to its text: it holds plain text.',
+      },
+    ]);
+  });
+
+  it('keeps a table that starts a list item in the item', () => {
+    const { body, warnings } = convert(
+      '<ul><li> <table><tr><td>t</td></tr></table>x</li><li>y</li></ul>'
+    );
+    expect(renderBody(body)).toBe(
+      '<ul><li><p></p><table><tbody><tr><td><p>t</p></td></tr></tbody></table><p>x</p></li>' +
+        '<li><p>y</p></li></ul>'
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('keeps no pasted column width', () => {
+    const { body } = convert(
+      '<table><colgroup><col width="80"></colgroup><tr><td colwidth="99999">a</td></tr></table>'
+    );
+    expect(body.content[0]?.content?.[0]?.content?.[0]?.attrs?.['colwidth']).toBeNull();
   });
 
   it('drops styles, classes and layout wrappers without a warning', () => {

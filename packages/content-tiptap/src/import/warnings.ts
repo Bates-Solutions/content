@@ -14,12 +14,14 @@ export type ImportWarningReason =
    * Formatting lost where the body can't carry it: any mark around or inside
    * inline code, which takes no other mark; and a link (or another mark that
    * carries data) around an image, media block or code block, or inside a
-   * figure caption or code block, which hold plain text.
+   * figure caption or code block, which hold plain text. Also a table's
+   * caption, moved out as a paragraph before the table.
    */
   | 'formatting'
   /**
-   * A table flattened, because tables are switched off or it sits in another
-   * table's cell: its text is kept as paragraphs, its rows and columns lost.
+   * A table flattened, because tables are switched off, it sits in another
+   * table's cell, or it sits in a code block or figure caption: its text is
+   * kept, as paragraphs or as plain text, its rows and columns lost.
    */
   | 'table'
   /** An element with no counterpart in the body: its text is kept, its markup lost. */
@@ -340,6 +342,11 @@ export function prepare(
             element.remove();
             continue;
           }
+          // A list item starts with a paragraph: without one, the parse would
+          // move the table, and what follows it, out of the list.
+          if (element.parentElement !== null && tagOf(element.parentElement) === 'li') {
+            if (startsItem(element)) element.before(element.ownerDocument.createElement('p'));
+          }
         }
         if (type instanceof MarkType) {
           const mark: ActiveMark = { type, element, order: place };
@@ -391,6 +398,22 @@ export function prepare(
             const innerReading = reading(rules, inner as HTMLElement);
             if (
               typeof innerReading === 'object' &&
+              !(innerReading.type instanceof MarkType) &&
+              innerReading.type.spec['tableRole'] === 'table'
+            ) {
+              found.push({
+                order: place,
+                warning: warning(
+                  innerTag,
+                  'table',
+                  `Table inside the <${tag}> flattened to its text: it holds plain text.`
+                ),
+              });
+              flattened(inner as HTMLElement, 'span');
+              continue;
+            }
+            if (
+              typeof innerReading === 'object' &&
               innerReading.type instanceof MarkType &&
               carriesData(innerReading.type)
             ) {
@@ -425,24 +448,35 @@ interface ActiveMark {
 
 const tagOf = (element: Element): string => element.tagName.toLowerCase();
 
-/** The element replaced by a `div` holding its content, which the parse reads as paragraphs. */
-function renamed(element: Element): HTMLElement {
-  const div = element.ownerDocument.createElement('div');
-  div.append(...element.childNodes);
-  element.replaceWith(div);
-  return div;
+/**
+ * The element replaced by a `div` (or `span`) holding its content: the parse
+ * reads a `div`'s as paragraphs and a `span`'s as text.
+ */
+function renamed(element: Element, tag: 'div' | 'span' = 'div'): HTMLElement {
+  const replacement = element.ownerDocument.createElement(tag);
+  replacement.append(...element.childNodes);
+  element.replaceWith(replacement);
+  return replacement;
+}
+
+/** Whether nothing but white space comes before the element in its parent. */
+function startsItem(element: Element): boolean {
+  for (let node = element.previousSibling; node !== null; node = node.previousSibling) {
+    if (node.nodeType === ELEMENT_NODE || (node.textContent ?? '').trim() !== '') return false;
+  }
+  return true;
 }
 
 /** Table parts a flattened table turns into plain `div`s, tables inside it included. */
 const TABLE_PARTS = 'table, thead, tbody, tfoot, tr, td, th, caption';
 
-/** A table turned into `div`s, one per row and cell, with its columns removed. */
-function flattened(table: HTMLElement): HTMLElement {
+/** A table turned into `div`s (or `span`s), one per row and cell, with its columns removed. */
+function flattened(table: HTMLElement, tag: 'div' | 'span' = 'div'): HTMLElement {
   for (const column of [...table.querySelectorAll('colgroup, col')]) column.remove();
   const parts = [...table.querySelectorAll(TABLE_PARTS)];
-  const div = renamed(table);
-  for (const part of parts) renamed(part);
-  return div;
+  const replacement = renamed(table, tag);
+  for (const part of parts) renamed(part, tag);
+  return replacement;
 }
 
 function cantCombine(loser: Element, winner: Element): string {
