@@ -529,14 +529,23 @@ see content-lambda's "Scheduled publishing".
 The repo's [`terraform/content-table`](../../terraform/content-table) module creates the table and
 outputs an IAM policy for each of these processes.
 
-## Upgrading to item history
+## Upgrading to 0.7
 
-History is on by default, and only this version keeps the list of kept versions (`keptRevs`) on
-each item. A writer still on an earlier version that edits an item drops that list, and the
-versions it named are then never pruned or removed. So deploy with `history: { keep: 0 }` first,
-and turn history on once every process that writes the table (admin API, publish runner, import
-tools) runs this version. A reader on an earlier version shows `keptRevs` as an extra field on
-items with history.
+0.7 keeps earlier versions of articles and pages (see "Item history"), and history is on by
+default: each content change writes two more items, and storage grows with `keep`. The article and
+page repositories also gain `history`, `historyAt` and `restore`, so a host's own implementation
+or test fake of `ItemRepository` needs them.
+
+Only 0.7 keeps the list of kept versions (`keptRevs`) on each item. A writer still on 0.6 that
+edits an item drops that list, and the versions it named are then never pruned or removed. So
+deploy with `history: { keep: 0 }` first, and turn history on once every process that writes the
+table (admin API, publish runner, import tools) runs 0.7. A reader on 0.6 shows `keptRevs` as an
+extra field on items with history.
+
+Rolling back to 0.6 after history was on strands the same way: every item 0.6 edits keeps its
+versions for good, still listed by `history` and restorable once 0.7 is back, and `remove` leaves
+them in the table. To roll back cleanly, set `history: { keep: 0 }` and let edits drain the lists
+first, or accept the stray versions; they cost storage only.
 
 ## Upgrading from 0.6.7 or earlier
 
