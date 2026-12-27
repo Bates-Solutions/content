@@ -724,6 +724,96 @@ describe('createAdminApi: history', () => {
   });
 });
 
+describe('createAdminApi: working copy', () => {
+  it('saves, reads and replaces the working copy, leaving the item as it is', async () => {
+    const { call, seed } = setup();
+    const rev = await seed('a1', 'au', 'published');
+    const path = '/articles/a1/working';
+
+    expect((await call('au', 'GET', path)).status).toBe(404);
+    const saved = await call('au', 'PUT', path, { rev, title: 'Draft', excerpt: null });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toEqual({
+      changes: { title: 'Draft', excerpt: null },
+      baseRev: rev,
+      savedAt: NOW,
+      savedBy: 'au',
+    });
+    await call('ed', 'PUT', path, { rev, title: 'Newer' });
+    expect((await call('co', 'GET', path)).body).toMatchObject({
+      changes: { title: 'Newer' },
+      savedBy: 'ed',
+    });
+    expect((await call('au', 'GET', '/articles/a1')).body).toMatchObject({ item: { title: 'a1' } });
+  });
+
+  it('checks the body as PATCH does, needs a rev, and is for those who may edit', async () => {
+    const { call, seed } = setup();
+    const rev = await seed('a1', 'au', 'published');
+    const path = '/articles/a1/working';
+    expect((await call('au', 'PUT', path, { title: 'No rev' })).status).toBe(428);
+    const refused = await call('au', 'PUT', path, { rev, status: 'draft', ownerId: 'x', nope: 1 });
+    expect(refused.status).toBe(422);
+    expect((refused.body['issues'] as { path: string[] }[]).map((issue) => issue.path[0])).toEqual([
+      'status',
+      'ownerId',
+      'nope',
+    ]);
+    // A contributor can't edit a published item, so can't keep a working copy of it.
+    expect((await call('co', 'PUT', path, { rev, title: 'X' })).status).toBe(403);
+    expect((await call('au', 'PUT', '/articles/gone/working', { rev: 1, title: 'X' })).status).toBe(
+      404
+    );
+  });
+
+  it('discards the working copy for those who may edit', async () => {
+    const { call, seed } = setup();
+    const rev = await seed('a1', 'au', 'published');
+    const path = '/articles/a1/working';
+    await call('au', 'PUT', path, { rev, title: 'Draft' });
+    expect((await call('co', 'DELETE', path)).status).toBe(403);
+    expect((await call('au', 'DELETE', path)).status).toBe(204);
+    expect((await call('au', 'GET', path)).status).toBe(404);
+    expect((await call('au', 'DELETE', '/articles/gone/working')).status).toBe(404);
+  });
+
+  it('applies the copy as a PATCH, announcing a live change, and refuses a stale one', async () => {
+    const urlFor = ({ item }: ContentItem) => `/${item.slug}`;
+    const { call, seed, published, urlChanged } = setup({ urlFor });
+    const rev = await seed('a1', 'au', 'published');
+    await call('au', 'PUT', '/articles/a1/working', { rev, title: 'Draft', slug: 'moved' });
+
+    expect((await call('co', 'POST', '/articles/a1/working/apply', { rev })).status).toBe(403);
+    expect((await call('au', 'POST', '/articles/a1/working/apply', {})).status).toBe(428);
+    expect((await call('au', 'POST', '/articles/a1/working/apply', { rev: rev + 1 })).status).toBe(
+      409
+    );
+    const applied = await call('au', 'POST', '/articles/a1/working/apply', undefined, {
+      headers: { 'if-match': String(rev) },
+    });
+    expect(applied.status).toBe(200);
+    expect(applied.body).toMatchObject({ rev: rev + 1, item: { title: 'Draft', slug: 'moved' } });
+    expect(urlChanged.mock.calls.map(([event, previous]) => [event.item.slug, previous])).toEqual([
+      ['moved', '/a1'],
+    ]);
+    expect(published).not.toHaveBeenCalled();
+    expect((await call('au', 'GET', '/articles/a1/working')).status).toBe(404);
+    // Nothing left to apply.
+    expect((await call('au', 'POST', '/articles/a1/working/apply', { rev: rev + 1 })).status).toBe(
+      404
+    );
+  });
+
+  it('refuses to apply a copy made from an older rev', async () => {
+    const { call, seed } = setup();
+    const rev = await seed('a1', 'au');
+    await call('au', 'PUT', '/articles/a1/working', { rev, title: 'Draft' });
+    const edited = await call('au', 'PATCH', '/articles/a1', { rev, title: 'Other' });
+    const now = edited.body['rev'] as number;
+    expect((await call('au', 'POST', '/articles/a1/working/apply', { rev: now })).status).toBe(409);
+  });
+});
+
 describe('createAdminApi: remove', () => {
   it.each([
     ['co', 'co', 'draft', 204],

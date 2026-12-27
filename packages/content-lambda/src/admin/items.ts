@@ -90,7 +90,8 @@ export function canRemove(actor: Actor, item: Item): boolean {
 
 /**
  * The article and page routes: `/{articles|pages}`, `/{kind}/:id`,
- * `/{kind}/:id/actions` and the kept versions under `/{kind}/:id/history`.
+ * `/{kind}/:id/actions`, the kept versions under `/{kind}/:id/history` and
+ * the working copy at `/{kind}/:id/working`.
  */
 export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] {
   const { store, events, urlFor, maxBodyBytes, log } = options;
@@ -137,6 +138,28 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
         method: 'GET',
         pattern: `${one}/history/:rev`,
         handle: (_request, { id, rev }) => version(repo, id as string, rev as string),
+      },
+      {
+        method: 'GET',
+        pattern: `${one}/working`,
+        handle: (_request, { id }) => getWorking(repo, id as string),
+      },
+      {
+        method: 'PUT',
+        pattern: `${one}/working`,
+        handle: (request, { id }, context) =>
+          saveWorking(repo, shape, id as string, request, context),
+      },
+      {
+        method: 'DELETE',
+        pattern: `${one}/working`,
+        handle: (_request, { id }, context) => discardWorking(repo, id as string, context),
+      },
+      {
+        method: 'POST',
+        pattern: `${one}/working/apply`,
+        handle: (request, { id }, context) =>
+          applyWorking(repo, tag, id as string, request, context),
       },
       {
         method: 'POST',
@@ -233,16 +256,12 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     const { rev: revField, ...fields } = body.value;
     const rev = revisionOf(request, revField);
     if (typeof rev !== 'number') return rev;
-    const changes: Record<string, unknown> = {};
-    const issues: Issue[] = [];
-    for (const [field, value] of Object.entries(fields)) {
-      if (WORKFLOW_ONLY.has(field)) issues.push(refused(field, 'changes only through actions'));
-      else if (field === 'id' || field === 'ownerId') issues.push(refused(field, 'cannot change'));
-      else if (!shape.has(field)) issues.push(refused(field, 'is not a field'));
-      // JSON has no undefined: null clears an optional field.
-      else changes[field] = value ?? undefined;
-    }
-    if (issues.length > 0) return invalid(issues);
+    const checked = contentChanges(shape, fields);
+    if (!checked.ok) return invalid(checked.issues);
+    // JSON has no undefined: null clears an optional field.
+    const changes = Object.fromEntries(
+      Object.entries(checked.changes).map(([field, value]) => [field, value ?? undefined])
+    );
 
     const before = await current(repo, id, rev);
     if (!before.ok) return before.response;
@@ -272,6 +291,77 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
     }
   }
 
+  async function getWorking(repo: Repo, id: string): Promise<AdminResponse> {
+    const copy = await repo.getWorking(id);
+    return copy === undefined ? storeError({ ok: false, error: 'not_found' }) : json(200, copy);
+  }
+
+  /**
+   * Saves the item's working copy for anyone who may edit it. The body is the
+   * changes, as for `PATCH`, with the `rev` they were made from; a rev the item
+   * has moved on from is kept, and applying is then 409.
+   */
+  async function saveWorking(
+    repo: Repo,
+    shape: ReadonlySet<string>,
+    id: string,
+    request: AdminRequest,
+    { actor, now }: RequestContext
+  ): Promise<AdminResponse> {
+    const body = readJsonObject(request, maxBodyBytes);
+    if (!body.ok) return body.response;
+    const { rev: revField, ...fields } = body.value;
+    const rev = revisionOf(request, revField);
+    if (typeof rev !== 'number') return rev;
+    const checked = contentChanges(shape, fields);
+    if (!checked.ok) return invalid(checked.issues);
+    const found = await repo.get(id);
+    if (found === undefined) return storeError({ ok: false, error: 'not_found' });
+    if (!canEdit(actor, found.item)) return storeError({ ok: false, error: 'forbidden' });
+    const result = await repo.saveWorking(id, rev, checked.changes, actor.authorId, now);
+    return result.ok ? json(200, result.value) : storeError(result);
+  }
+
+  async function discardWorking(
+    repo: Repo,
+    id: string,
+    { actor }: RequestContext
+  ): Promise<AdminResponse> {
+    const found = await repo.get(id);
+    if (found === undefined) return storeError({ ok: false, error: 'not_found' });
+    if (!canEdit(actor, found.item)) return storeError({ ok: false, error: 'forbidden' });
+    const result = await repo.discardWorking(id);
+    return result.ok ? noContent() : storeError(result);
+  }
+
+  /** Applies the working copy to the item at the body's `rev` (or `If-Match`), as a `PATCH`. */
+  async function applyWorking(
+    repo: Repo,
+    tag: (item: Item) => ContentItem,
+    id: string,
+    request: AdminRequest,
+    { actor, now }: RequestContext
+  ): Promise<AdminResponse> {
+    const body = optionalBody(request);
+    if (!body.ok) return body.response;
+    const rev = revisionOf(request, body.value['rev']);
+    if (typeof rev !== 'number') return rev;
+    const before = await current(repo, id, rev);
+    if (!before.ok) return before.response;
+    if (!canEdit(actor, before.item)) return storeError({ ok: false, error: 'forbidden' });
+    const result = await repo.applyWorking(id, rev, now);
+    if (!result.ok) return storeError(result);
+    await announceEdit(tag, before.item, result.value.item);
+    return json(200, result.value);
+  }
+
+  /** A JSON object body, or `{}` when there is none: `If-Match` alone can carry the rev. */
+  function optionalBody(request: AdminRequest): ReturnType<typeof readJsonObject> {
+    return (request.body ?? '') === ''
+      ? { ok: true, value: {} }
+      : readJsonObject(request, maxBodyBytes);
+  }
+
   async function version(repo: Repo, id: string, param: string): Promise<AdminResponse> {
     const from = versionOf(param);
     if (from === undefined) return problem(400, 'bad_request', 'rev must be a whole number');
@@ -294,11 +384,7 @@ export function itemRoutes(options: ItemRoutesOptions): Route<RequestContext>[] 
   ): Promise<AdminResponse> {
     const from = versionOf(param);
     if (from === undefined) return problem(400, 'bad_request', 'rev must be a whole number');
-    // The body is optional: `If-Match` alone carries the rev.
-    const body =
-      (request.body ?? '') === ''
-        ? { ok: true as const, value: {} as Record<string, unknown> }
-        : readJsonObject(request, maxBodyBytes);
+    const body = optionalBody(request);
     if (!body.ok) return body.response;
     const rev = revisionOf(request, body.value['rev']);
     if (typeof rev !== 'number') return rev;
@@ -390,6 +476,25 @@ async function current(
   if (found.rev !== rev)
     return { ok: false, response: storeError({ ok: false, error: 'conflict' }) };
   return { ok: true, item: found.item };
+}
+
+/**
+ * The content fields of a `PATCH` or working copy body, `null` kept: the
+ * workflow fields, `id`, `ownerId` and unknown fields are refused.
+ */
+function contentChanges(
+  shape: ReadonlySet<string>,
+  fields: Record<string, unknown>
+): { ok: true; changes: Record<string, unknown> } | { ok: false; issues: Issue[] } {
+  const changes: Record<string, unknown> = {};
+  const issues: Issue[] = [];
+  for (const [field, value] of Object.entries(fields)) {
+    if (WORKFLOW_ONLY.has(field)) issues.push(refused(field, 'changes only through actions'));
+    else if (field === 'id' || field === 'ownerId') issues.push(refused(field, 'cannot change'));
+    else if (!shape.has(field)) issues.push(refused(field, 'is not a field'));
+    else changes[field] = value;
+  }
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, changes };
 }
 
 /** A version's rev from the path: a whole number from 1. */

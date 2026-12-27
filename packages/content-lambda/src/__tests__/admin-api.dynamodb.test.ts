@@ -222,4 +222,30 @@ describe.skipIf(endpoint === undefined)('admin API (DynamoDB Local)', () => {
       ],
     });
   });
+
+  it('saves a working copy of a page and applies it through the store', async () => {
+    const created = await call('ed', 'POST', '/pages', {
+      id: 'contact',
+      slug: 'contact',
+      title: 'Contact',
+      body,
+    });
+    const saved = await call('ed', 'PUT', '/pages/contact/working', {
+      rev: created.rev,
+      title: 'Contact us',
+    });
+    expect(saved).toMatchObject({ status: 200, baseRev: created.rev, savedBy: 'ed-1' });
+    expect((await local.store.pages.get('contact'))?.item.title).toBe('Contact');
+
+    const applied = await call('ed', 'POST', '/pages/contact/working/apply', { rev: created.rev });
+    expect(applied).toMatchObject({
+      status: 200,
+      rev: created.rev + 1,
+      item: { title: 'Contact us' },
+    });
+    expect((await call('ed', 'GET', '/pages/contact/working')).status).toBe(404);
+    expect(await call('ed', 'GET', '/pages/contact/history')).toMatchObject({
+      items: [{ rev: created.rev, title: 'Contact' }],
+    });
+  });
 });

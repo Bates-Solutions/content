@@ -136,6 +136,10 @@ or another server. CORS is left to API Gateway.
 | `GET /{kind}/{id}/history?limit=&cursor=`    | Kept versions, newest first, without bodies      | 200 `{ items, cursor? }` |
 | `GET /{kind}/{id}/history/{rev}`             | One kept version                                 | 200 `{ item, rev }`      |
 | `POST /{kind}/{id}/history/{rev}/restore`    | Writes that version back, `{ rev }`              | 200 `{ item, rev }`      |
+| `GET /{kind}/{id}/working`                   | The working copy                                 | 200 working copy         |
+| `PUT /{kind}/{id}/working`                   | Saves it, `{ rev, ...fields }`                   | 200 working copy         |
+| `DELETE /{kind}/{id}/working`                | Drops it                                         | 204                      |
+| `POST /{kind}/{id}/working/apply`            | Applies it to the item, `{ rev }`                | 200 `{ item, rev }`      |
 | `DELETE /{kind}/{id}?rev=`                   | Removes an item that isn't live                  | 204                      |
 
 ### Articles and pages
@@ -166,8 +170,16 @@ or another server. CORS is left to API Gateway.
   change: the body's `rev` (or `If-Match`, with no body needed) is the item's current revision, only those who may edit
   the item may do it, and it is refused as a `PATCH` would be. A version not kept is 404, and a
   path `{rev}` that isn't a whole number from 1 is 400.
+- **Working copy.** One per item, for autosave (see content-dynamodb's "Working copy"). `GET`
+  gives `{ changes, baseRev, savedAt, savedBy }`, or 404 when there is none; anyone signed in may
+  read it. `PUT` takes the fields to change as `PATCH` does (checked the same way for unknown or
+  workflow fields, 422) and the `rev` they were made from, and keeps the save even when that rev is
+  stale; `savedBy` is the actor's author id. Saving, dropping and applying need the right to edit
+  the item. Applying is a content change like `PATCH`: the body's `rev` (or `If-Match`, with no
+  body needed) is the item's current revision, a copy made from another one is 409, and it is
+  refused as a `PATCH` would be. A refused apply keeps the copy.
 - **Events.** `publish` fires `published`; `unpublish`, or `archive` from published, fires
-  `unpublished`. A change to a published item (an update or a restore) fires `published`, or `urlChanged` with the old URL
+  `unpublished`. A change to a published item (an update, a restore or an applied working copy) fires `published`, or `urlChanged` with the old URL
   when its slug (or a page's parent) changed and both `urlFor` and a `urlChanged` handler are given.
 
 ### Terms and redirects
