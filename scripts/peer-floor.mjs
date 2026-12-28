@@ -7,7 +7,7 @@
 //
 // The install is --no-save: package.json and the lockfile stay as they are.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -66,6 +66,55 @@ function installedVersion(root, pkg, name) {
   return 'nothing';
 }
 
+/**
+ * Every package installed under `dir`'s node_modules, at any depth, as
+ * `{ name, version, path }`. Symlinks (the workspace packages) are skipped:
+ * their own node_modules are walked from packages/ instead.
+ */
+export function installedPackages(dir) {
+  const found = [];
+  const walk = (base) => {
+    const modules = join(base, 'node_modules');
+    if (!existsSync(modules)) return;
+    for (const entry of readdirSync(modules, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const dirs = entry.name.startsWith('@')
+        ? readdirSync(join(modules, entry.name), { withFileTypes: true })
+            .filter((inner) => inner.isDirectory())
+            .map((inner) => join(modules, entry.name, inner.name))
+        : [join(modules, entry.name)];
+      for (const path of dirs) {
+        const file = join(path, 'package.json');
+        if (!existsSync(file)) continue;
+        const { name, version } = JSON.parse(readFileSync(file, 'utf8'));
+        found.push({ name, version, path });
+        walk(path);
+      }
+    }
+  };
+  walk(dir);
+  return found;
+}
+
+/**
+ * The installed packages that break the floor: a pinned package at another
+ * version, or, in a scope whose pins share one version, any package of that
+ * scope at another version (such as a `@tiptap` extension that starter-kit
+ * pulls in), wherever it sits in node_modules.
+ */
+export function offFloor(installed, pins) {
+  const scopes = new Map(); // scope -> Set of pinned versions
+  for (const [name, version] of pins) {
+    const scope = scopeOf(name);
+    if (scope !== undefined) scopes.set(scope, (scopes.get(scope) ?? new Set()).add(version));
+  }
+  return installed.filter(({ name, version }) => {
+    if (pins.has(name)) return version !== pins.get(name);
+    const scoped = scopes.get(scopeOf(name));
+    return scoped?.size === 1 && !scoped.has(version);
+  });
+}
+
 export function run(args, root = join(dirname(fileURLToPath(import.meta.url)), '..')) {
   const [pkg] = args.filter((arg) => !arg.startsWith('--'));
   if (pkg === undefined)
@@ -80,17 +129,20 @@ export function run(args, root = join(dirname(fileURLToPath(import.meta.url)), '
     cwd: root,
     stdio: 'inherit',
   });
-  // npm can keep a newer copy where something else asks for it: check what Node resolves.
+  // npm can keep a newer copy where something else asks for it: check what
+  // Node resolves, then every copy anywhere in node_modules.
   const wrong = [...pins]
     .map(([name, version]) => [name, version, installedVersion(root, pkg, name)])
-    .filter(([, version, installed]) => installed !== version);
-  if (wrong.length > 0) {
-    throw new Error(
-      wrong
-        .map(([name, version, installed]) => `${name}: wanted ${version}, got ${installed}`)
-        .join('\n')
-    );
+    .filter(([, version, installed]) => installed !== version)
+    .map(([name, version, installed]) => `${name}: wanted ${version}, got ${installed}`);
+  const trees = [
+    root,
+    ...readdirSync(join(root, 'packages')).map((dir) => join(root, 'packages', dir)),
+  ];
+  for (const { name, version, path } of offFloor(trees.flatMap(installedPackages), pins)) {
+    wrong.push(`${name}@${version} at ${path} is off the floor`);
   }
+  if (wrong.length > 0) throw new Error(wrong.join('\n'));
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

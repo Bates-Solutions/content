@@ -1,10 +1,12 @@
 // Run with `npm run test:scripts` (node --test).
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { describe, it } from 'node:test';
+import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { floorOf, floorPins } from './peer-floor.mjs';
+import { floorOf, floorPins, installedPackages, offFloor } from './peer-floor.mjs';
 import { readPackageJson } from './packages.mjs';
 
 describe('floorOf', () => {
@@ -62,5 +64,57 @@ describe('floorPins', () => {
     assert.ok(pins.has('@tiptap/extension-table'));
     assert.ok(pins.has('@tiptap/html'));
     assert.equal(new Set(pins.values()).size, 1);
+  });
+});
+
+describe('offFloor', () => {
+  const pins = new Map([
+    ['@a/core', '1.2.3'],
+    ['@a/pm', '1.2.3'],
+    ['zod', '4.1.0'],
+  ]);
+  const at = (name, version) => ({ name, version, path: `node_modules/${name}` });
+
+  it('passes a tree with every pin and scope at the floor', () => {
+    assert.deepEqual(
+      offFloor([at('@a/core', '1.2.3'), at('@a/bold', '1.2.3'), at('zod', '4.1.0')], pins),
+      []
+    );
+  });
+
+  it('flags a pinned package at another version', () => {
+    assert.deepEqual(offFloor([at('zod', '4.3.0')], pins), [at('zod', '4.3.0')]);
+  });
+
+  it('flags an unpinned package of a pinned scope, such as a transitive extension', () => {
+    assert.deepEqual(offFloor([at('@a/bold', '1.5.0')], pins), [at('@a/bold', '1.5.0')]);
+  });
+
+  it('ignores packages outside the pinned scopes', () => {
+    assert.deepEqual(offFloor([at('@b/other', '9.0.0'), at('vitest', '5.0.0')], pins), []);
+  });
+});
+
+describe('installedPackages', () => {
+  const dirs = [];
+  after(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('finds scoped, unscoped and nested copies', () => {
+    const root = mkdtempSync(join(tmpdir(), 'peer-floor-'));
+    dirs.push(root);
+    const add = (path, name, version) => {
+      mkdirSync(join(root, path), { recursive: true });
+      writeFileSync(join(root, path, 'package.json'), JSON.stringify({ name, version }));
+    };
+    add('node_modules/@a/core', '@a/core', '1.2.3');
+    add('node_modules/zod', 'zod', '4.1.0');
+    add('node_modules/@a/kit/node_modules/@a/bold', '@a/bold', '1.5.0');
+    add('node_modules/@a/kit', '@a/kit', '1.2.3');
+    const found = installedPackages(root)
+      .map(({ name, version }) => `${name}@${version}`)
+      .sort();
+    assert.deepEqual(found, ['@a/bold@1.5.0', '@a/core@1.2.3', '@a/kit@1.2.3', 'zod@4.1.0']);
   });
 });
