@@ -94,3 +94,38 @@ jobs:
             (cd "$dir" && npx --yes jsr@0.14.3 publish --dry-run --allow-dirty)
             echo "::endgroup::"
           done
+
+  # content-tiptap promises hosts its @tiptap peers from the floor of their
+  # ranges, but the lockfile installs the newest. This job installs every
+  # @tiptap package at that floor and runs the package's checks against it.
+  peer-floor:
+    name: peer floor (content-tiptap)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the peers at their floor
+        run: node scripts/peer-floor.mjs content-tiptap
+
+      - name: Build content-core
+        run: npm run build -w packages/content-core
+
+      - name: Type check
+        run: npm run typecheck -w packages/content-tiptap
+
+      - name: Build
+        run: npm run build -w packages/content-tiptap
+
+      - name: Test
+        run: npm test -w packages/content-tiptap
